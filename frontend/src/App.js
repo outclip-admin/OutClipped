@@ -13,6 +13,7 @@ import Leaderboard from "@/pages/Leaderboard";
 import Resources from "@/pages/Resources";
 import Profile, { PublicProfile } from "@/pages/Profile";
 import Settings from "@/pages/Settings";
+import ContactUs from "@/pages/ContactUs";
 import "@/App.css";
 
 const Protected = ({ children, role }) => {
@@ -40,6 +41,7 @@ function Router() {
       <Route path="/app/leaderboard" element={<Protected><AppLayout><Leaderboard /></AppLayout></Protected>} />
       <Route path="/app/resources" element={<Protected><AppLayout><Resources /></AppLayout></Protected>} />
       <Route path="/app/profile" element={<Protected><AppLayout><Profile /></AppLayout></Protected>} />
+      <Route path="/app/contact" element={<Protected><AppLayout><ContactUs /></AppLayout></Protected>} />
       <Route path="/app/settings" element={<Protected><AppLayout><Settings /></AppLayout></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

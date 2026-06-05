@@ -3,7 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { getCampaign, joinCampaign, publishCampaign, cancelCampaign, approvePayout,
          submitClip, listClips, lbCampaign, ytFetch, uploadFile } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { ArrowLeft, Upload, Play, Trophy } from "lucide-react";
+import { ArrowLeft, Upload, Play, Trophy, Youtube } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 
@@ -148,32 +148,71 @@ export default function CampaignDetail() {
 }
 
 const JoinModal = ({ busy, onClose, onJoin }) => {
+  const [stage, setStage] = useState("intro"); // intro | connect
   const [channel, setChannel] = useState("");
   return (
     <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="join-modal">
-      <div className="oc-card w-full max-w-lg bg-white">
-        <h2 className="font-display text-2xl font-black">Connect your YouTube channel</h2>
-        <p className="text-sm text-[#2D2D2D] mt-2">
-          To verify that every clip you submit is uploaded from your own channel, paste the YouTube channel
-          you'll use for this campaign. You can use a different channel for different campaigns.
-        </p>
-        <label className="block mt-5">
-          <span className="font-mono text-[10px] tracking-[0.2em]">YOUTUBE CHANNEL URL OR @HANDLE</span>
-          <input value={channel} onChange={e => setChannel(e.target.value)}
-                 placeholder="@scortamo  or  https://youtube.com/@scortamo"
-                 className="w-full mt-1 p-3 border-2 border-black rounded-lg font-mono text-sm"
-                 data-testid="join-channel-input" autoFocus />
-        </label>
-        <p className="font-mono text-[10px] tracking-[0.15em] text-[#2D2D2D] mt-2">
-          ACCEPTED: https://youtube.com/@handle · https://youtube.com/channel/UC… · @handle
-        </p>
-        <div className="mt-6 flex gap-3 justify-end">
-          <button onClick={onClose} className="oc-btn oc-btn-ghost" data-testid="join-cancel">Cancel</button>
-          <button onClick={() => onJoin(channel)} disabled={busy || !channel.trim()}
-                  className="oc-btn oc-btn-primary" data-testid="join-confirm">
-            {busy ? "Connecting…" : "Connect & join"}
-          </button>
+      <div className="bg-white w-full max-w-md rounded-2xl border-2 border-black overflow-hidden">
+        {/* OAuth-style header */}
+        <div className="px-6 py-4 border-b-2 border-black flex items-center gap-3 bg-[#F8F8F8]">
+          <svg width="20" height="20" viewBox="0 0 48 48">
+            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+          </svg>
+          <span className="font-mono text-xs tracking-[0.15em] text-[#2D2D2D]">accounts.google.com</span>
         </div>
+
+        {stage === "intro" ? (
+          <div className="p-6">
+            <h2 className="font-display text-2xl font-black">Connect your YouTube channel</h2>
+            <p className="text-sm text-[#2D2D2D] mt-2">
+              Outclip will use your channel to verify that submitted clips were uploaded by you.
+              You can use a different channel for each campaign.
+            </p>
+            <div className="mt-5 p-4 border-2 border-black rounded-lg bg-[#FAFAFA]">
+              <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D] mb-2">OUTCLIP WILL BE ABLE TO:</p>
+              <ul className="text-sm space-y-1.5">
+                <li className="flex items-start gap-2"><span className="text-[#2CFF05] mt-0.5">✓</span> See your YouTube channel ID & display name</li>
+                <li className="flex items-start gap-2"><span className="text-[#2CFF05] mt-0.5">✓</span> Verify clip uploads originate from your channel</li>
+                <li className="flex items-start gap-2"><span className="text-[#2D2D2D] mt-0.5">✗</span> Post, edit or delete videos on your behalf</li>
+              </ul>
+            </div>
+            <div className="mt-6 flex gap-3">
+              <button onClick={onClose} className="oc-btn oc-btn-ghost flex-1" data-testid="join-cancel">Cancel</button>
+              <button onClick={() => setStage("connect")} className="oc-btn oc-btn-primary flex-1" data-testid="join-continue">
+                Continue with Google
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="p-6">
+            <h2 className="font-display text-2xl font-black">Choose your channel</h2>
+            <p className="text-sm text-[#2D2D2D] mt-2">
+              Paste your channel URL or <span className="font-mono">@handle</span>. We'll verify it against YouTube.
+            </p>
+            <label className="block mt-5">
+              <span className="font-mono text-[10px] tracking-[0.2em]">YOUTUBE CHANNEL</span>
+              <input value={channel} onChange={e => setChannel(e.target.value)}
+                     placeholder="@scortamo  or  https://youtube.com/@scortamo"
+                     className="w-full mt-1 p-3 border-2 border-black rounded-lg font-mono text-sm"
+                     data-testid="join-channel-input" autoFocus />
+            </label>
+            <div className="mt-2 p-2.5 rounded-md bg-[#FFF8E5] border border-[#E8C500]">
+              <p className="font-mono text-[10px] tracking-[0.1em] text-[#7A5A00]">
+                MVP NOTE: full Google consent flow ships when OAuth credentials are configured. For now, we verify your handle directly via YouTube Data API.
+              </p>
+            </div>
+            <div className="mt-6 flex gap-3">
+              <button onClick={() => setStage("intro")} className="oc-btn oc-btn-ghost flex-1" data-testid="join-back">← Back</button>
+              <button onClick={() => onJoin(channel)} disabled={busy || !channel.trim()}
+                      className="oc-btn oc-btn-primary flex-1" data-testid="join-confirm">
+                {busy ? "Verifying…" : "Connect & join"}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -209,6 +248,9 @@ const CampaignBoard = ({ rows, meId }) => (
           const isMe = r.editor?.user_id === meId;
           const bg = r.rank === 1 ? "#2CFF05" : r.rank === 2 ? "#BF00FF" : r.rank === 3 ? "#2D2D2D" : (isMe ? "#000" : "#fff");
           const fg = r.rank <= 3 ? (r.rank === 1 ? "#000" : "#fff") : (isMe ? "#2CFF05" : "#000");
+          const ch = r.yt_channel || {};
+          const chLabel = ch.title || (ch.handle ? `@${ch.handle}` : null);
+          const chipBg = r.rank <= 3 ? "rgba(0,0,0,0.55)" : (isMe ? "#2D2D2D" : "#000");
           return (
             <li key={r.editor?.user_id} className="flex items-center gap-4 p-3 rounded-lg border-2 border-black"
               style={{ background: bg, color: fg }} data-testid={`lb-row-${r.rank}`}>
@@ -216,7 +258,20 @@ const CampaignBoard = ({ rows, meId }) => (
               <img src={r.editor?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor?.name}`} className="w-9 h-9 rounded-full border-2 border-black" alt="" />
               <div className="flex-1 min-w-0">
                 <p className="font-bold truncate">{r.editor?.name} {isMe && <span className="font-mono text-[10px]">(YOU)</span>}</p>
-                <p className="font-mono text-[10px] opacity-80">{r.clips_submitted} clips</p>
+                <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                  <p className="font-mono text-[10px] opacity-80">{r.clips_submitted} clips</p>
+                  {chLabel && (
+                    <a href={ch.url || (ch.handle ? `https://youtube.com/@${ch.handle}` : "#")}
+                       target="_blank" rel="noreferrer"
+                       onClick={(e) => e.stopPropagation()}
+                       className="oc-chip inline-flex items-center gap-1"
+                       style={{ background: chipBg, color: "#2CFF05", fontSize: "0.6rem" }}
+                       data-testid={`lb-channel-${r.rank}`}>
+                      <Youtube size={10}/> {chLabel}
+                      {ch.verified && <span title="API-verified">✓</span>}
+                    </a>
+                  )}
+                </div>
               </div>
               <div className="text-right">
                 <p className="font-display font-black">{fmt(r.total_points)} pts</p>
@@ -231,7 +286,6 @@ const CampaignBoard = ({ rows, meId }) => (
 
 const SubmitClipModal = ({ campaign, onClose, onDone }) => {
   const [form, setForm] = useState({ platform: "YOUTUBE_SHORTS", clip_url: "", views: 0, retention_pct: 0, engagement_pct: 0 });
-  const [screenshot, setScreenshot] = useState(null);
   const [busy, setBusy] = useState(false);
   const [autoMsg, setAutoMsg] = useState("");
 
@@ -250,15 +304,9 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
   const submit = async () => {
     setBusy(true);
     try {
-      let path = null;
-      if (screenshot) {
-        const up = await uploadFile(screenshot);
-        path = up.path;
-      }
       await submitClip({
         campaign_id: campaign.campaign_id, ...form,
         views: Number(form.views), retention_pct: Number(form.retention_pct), engagement_pct: Number(form.engagement_pct),
-        analytics_screen_path: path,
       });
       onDone();
     } catch (e) { alert(e.response?.data?.detail || "Failed"); }
@@ -268,7 +316,8 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
   return (
     <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="submit-modal">
       <div className="oc-card w-full max-w-2xl bg-white max-h-[90vh] overflow-y-auto">
-        <h2 className="font-display text-2xl font-black mb-4">Submit a clip</h2>
+        <h2 className="font-display text-2xl font-black mb-1">Submit a clip</h2>
+        <p className="text-sm text-[#2D2D2D] mb-4">Just the URL — we'll verify the channel & fetch metrics automatically.</p>
         <div className="space-y-3 text-sm">
           <label className="block">
             <span className="font-mono text-[10px] tracking-[0.2em]">PLATFORM</span>
@@ -295,11 +344,6 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
               </label>
             ))}
           </div>
-          <label className="block">
-            <span className="font-mono text-[10px] tracking-[0.2em]">ANALYTICS SCREENSHOT (proof)</span>
-            <input type="file" accept="image/*" onChange={e => setScreenshot(e.target.files[0])}
-              className="w-full mt-1 p-3 border-2 border-dashed border-[#2D2D2D] rounded-lg" data-testid="clip-screenshot" />
-          </label>
         </div>
         <div className="mt-5 flex gap-3 justify-end">
           <button onClick={onClose} className="oc-btn oc-btn-ghost" data-testid="cancel-submit">Cancel</button>

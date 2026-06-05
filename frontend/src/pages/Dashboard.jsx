@@ -1,11 +1,17 @@
 import React, { useEffect, useState } from "react";
-import { getDashboard, cashout } from "@/lib/api";
+import { getDashboard, cashout, listWithdrawals } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Cell } from "recharts";
-import { ArrowUpRight, Plus, Wallet as WalletIcon } from "lucide-react";
+import { ArrowUpRight, Plus, Wallet as WalletIcon, Receipt, CheckCircle2, X } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
+const fmtDate = (iso) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleDateString("en-US", { day: "2-digit", month: "short" }) + " · " +
+         d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+};
 
 const Stat = ({ label, value, bg, color, tid }) => (
   <div className="oc-card oc-card-offset" style={{ background: bg, color, borderColor: "#000" }} data-testid={tid}>
@@ -31,6 +37,16 @@ const Wallet = ({ balance, onCashedOut }) => {
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [history, setHistory] = useState(null);
+
+  const openHistory = async () => {
+    setShowHistory(true);
+    if (history === null) {
+      const data = await listWithdrawals();
+      setHistory(data);
+    }
+  };
 
   const submit = async () => {
     const a = Number(amount);
@@ -40,6 +56,7 @@ const Wallet = ({ balance, onCashedOut }) => {
     try {
       const r = await cashout(a);
       setAmount(""); setMsg({ err: false, text: `Sent! Remaining ₹${fmt(r.remaining_balance)}` });
+      setHistory(null); // force refetch on next open
       onCashedOut();
     } catch (e) {
       setMsg({ err: true, text: e.response?.data?.detail || "Failed" });
@@ -67,10 +84,60 @@ const Wallet = ({ balance, onCashedOut }) => {
               className="oc-btn oc-btn-secondary w-full mt-3" data-testid="cashout-btn">
         {busy ? "Processing…" : "Cash Out"}
       </button>
+      <button onClick={openHistory}
+              className="mt-3 w-full text-center oc-link font-mono text-xs tracking-[0.2em] text-[#BF00FF] hover:text-[#000] flex items-center justify-center gap-1.5"
+              data-testid="withdrawal-history-link">
+        <Receipt size={13} /> WITHDRAWAL HISTORY
+      </button>
       {msg && (
         <p className={`mt-3 font-mono text-[11px] tracking-[0.1em] ${msg.err ? "text-[#BF00FF]" : "text-[#000]"}`}
            data-testid="cashout-msg">{msg.text}</p>
       )}
+      {showHistory && <WithdrawalHistoryModal history={history} onClose={() => setShowHistory(false)} />}
+    </div>
+  );
+};
+
+const WithdrawalHistoryModal = ({ history, onClose }) => {
+  const total = (history || []).reduce((s, w) => s + (w.amount || 0), 0);
+  return (
+    <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="wd-modal">
+      <div className="oc-card bg-white w-full max-w-lg max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="font-display text-2xl font-black">Withdrawal history</h2>
+          <button onClick={onClose} data-testid="wd-modal-close" aria-label="Close"><X size={20} /></button>
+        </div>
+        {history === null ? (
+          <p className="font-mono text-xs tracking-[0.2em] py-6 oc-pulse">LOADING…</p>
+        ) : history.length === 0 ? (
+          <div className="text-center py-10 border-2 border-dashed border-[#2D2D2D] rounded-lg">
+            <Receipt size={28} className="mx-auto text-[#2D2D2D]" />
+            <p className="font-mono text-[10px] tracking-[0.25em] text-[#2D2D2D] mt-3">NO WITHDRAWALS YET</p>
+          </div>
+        ) : (
+          <>
+            <div className="oc-card oc-card-offset mb-4" style={{ background: "#BF00FF", color: "#fff", borderColor: "#000" }}>
+              <p className="font-mono text-[10px] tracking-[0.25em]">TOTAL WITHDRAWN</p>
+              <p className="font-display text-3xl font-black mt-2">₹ {fmt(total)}</p>
+              <p className="font-mono text-[10px] mt-1 opacity-80">{history.length} TRANSACTIONS</p>
+            </div>
+            <ul className="space-y-2">
+              {history.map(w => (
+                <li key={w.withdrawal_id} className="border-2 border-black rounded-lg p-3 flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-full bg-[#2CFF05] text-black flex items-center justify-center flex-shrink-0">
+                    <CheckCircle2 size={18} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-display font-black text-lg">₹ {fmt(w.amount)}</p>
+                    <p className="font-mono text-[10px] text-[#2D2D2D]">{fmtDate(w.created_at)}</p>
+                  </div>
+                  <span className="oc-chip" style={{ background: "#000", color: "#2CFF05" }}>{w.status}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
     </div>
   );
 };

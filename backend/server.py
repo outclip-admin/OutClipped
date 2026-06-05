@@ -202,6 +202,8 @@ def fetch_youtube_stats(url: str):
         return {
             "video_id": vid,
             "title": sn.get("title", ""),
+            "channel_id": sn.get("channelId"),
+            "channel_title": sn.get("channelTitle"),
             "views": int(s.get("viewCount", 0)),
             "likes": int(s.get("likeCount", 0)),
             "comments": int(s.get("commentCount", 0)),
@@ -745,6 +747,26 @@ async def submit_clip(payload: SubmitClipIn, request: Request,
     pts = calc_points(payload.views, payload.retention_pct, payload.engagement_pct)
     yt_meta = fetch_youtube_stats(payload.clip_url) if payload.platform == "YOUTUBE_SHORTS" else None
 
+    # Auto-verify clip channel matches editor's connected channel for this campaign
+    if payload.platform == "YOUTUBE_SHORTS" and yt_meta and yt_meta.get("channel_id"):
+        connected = (part or {}).get("yt_channel") or {}
+        connected_id = connected.get("channel_id")
+        connected_handle = (connected.get("handle") or "").lstrip("@").lower()
+        clip_channel_id = yt_meta["channel_id"]
+        clip_channel_title = (yt_meta.get("channel_title") or "").lower()
+        ok = False
+        if connected_id and connected_id == clip_channel_id:
+            ok = True
+        elif connected_handle and connected_handle in clip_channel_title:
+            ok = True
+        if not ok:
+            raise HTTPException(
+                400,
+                f"Channel mismatch — clip is from '{yt_meta.get('channel_title')}' "
+                f"but your connected channel is '{connected.get('title') or connected.get('handle')}'. "
+                f"Upload from your connected channel or reconnect a different channel for this campaign."
+            )
+
     doc = {
         "clip_id": new_id("clip"),
         "campaign_id": payload.campaign_id,
@@ -814,6 +836,7 @@ async def leaderboard_campaign(campaign_id: str):
         share = (p["total_points"] / total) if total > 0 else 0.0
         out.append({
             "rank": i, "editor": clean_doc(ed),
+            "yt_channel": p.get("yt_channel"),
             "total_points": p["total_points"], "clips_submitted": len(clips),
             "best_clip": {"points": best["points"], "views": best["views"]} if best else None,
             "reward_share_pct": round(share * 100, 2),
