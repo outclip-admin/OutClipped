@@ -1,56 +1,64 @@
-import { useEffect } from "react";
+import React from "react";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { AuthProvider, useAuth } from "@/contexts/AuthContext";
+import { AppLayout } from "@/components/layout/AppLayout";
+import Landing from "@/pages/Landing";
+import AuthCallback from "@/pages/AuthCallback";
+import Onboarding from "@/pages/Onboarding";
+import Dashboard from "@/pages/Dashboard";
+import Campaigns from "@/pages/Campaigns";
+import CampaignDetail from "@/pages/CampaignDetail";
+import CreateCampaign from "@/pages/CreateCampaign";
+import Leaderboard from "@/pages/Leaderboard";
+import Resources from "@/pages/Resources";
+import Profile from "@/pages/Profile";
+import Settings from "@/pages/Settings";
 import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import axios from "axios";
-import { HOME } from "@/constants/testIds";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
-
-const Home = () => {
-  const helloWorldApi = async () => {
-    try {
-      const response = await axios.get(`${API}/`);
-      console.log(response.data.message);
-    } catch (e) {
-      console.error(e, `errored out requesting / api`);
-    }
-  };
-
-  useEffect(() => {
-    helloWorldApi();
-  }, []);
-
-  return (
-    <div>
-      <header className="App-header">
-        <a
-          data-testid={HOME.emergentLink}
-          className="App-link"
-          href="https://emergent.sh"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img src="https://avatars.githubusercontent.com/in/1201222?s=120&u=2686cf91179bbafbc7a71bfbc43004cf9ae1acea&v=4" />
-        </a>
-        <p className="mt-5">Building something incredible ~!</p>
-      </header>
-    </div>
-  );
+const Protected = ({ children, role }) => {
+  const { user, loading } = useAuth();
+  if (loading) return <p className="font-mono text-sm p-10">LOADING…</p>;
+  if (!user) return <Navigate to="/" replace />;
+  if (!user.role) return <Navigate to="/onboarding" replace />;
+  if (role && user.role !== role && user.role !== "ADMIN") return <Navigate to="/app/dashboard" replace />;
+  return children;
 };
 
-function App() {
+function Router() {
+  const location = useLocation();
+  if (location.hash?.includes("session_id=")) return <AuthCallback />;
   return (
-    <div className="App">
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Home />}>
-            <Route index element={<Home />} />
-          </Route>
-        </Routes>
-      </BrowserRouter>
-    </div>
+    <Routes>
+      <Route path="/" element={<Landing />} />
+      <Route path="/auth/callback" element={<AuthCallback />} />
+      <Route path="/onboarding" element={<OnboardingGate />} />
+      <Route path="/app/dashboard" element={<Protected><AppLayout><Dashboard /></AppLayout></Protected>} />
+      <Route path="/app/campaigns" element={<Protected><AppLayout><Campaigns /></AppLayout></Protected>} />
+      <Route path="/app/campaigns/new" element={<Protected role="CREATOR"><AppLayout><CreateCampaign /></AppLayout></Protected>} />
+      <Route path="/app/campaigns/:id" element={<Protected><AppLayout><CampaignDetail /></AppLayout></Protected>} />
+      <Route path="/app/leaderboard" element={<Protected><AppLayout><Leaderboard /></AppLayout></Protected>} />
+      <Route path="/app/resources" element={<Protected><AppLayout><Resources /></AppLayout></Protected>} />
+      <Route path="/app/profile" element={<Protected><AppLayout><Profile /></AppLayout></Protected>} />
+      <Route path="/app/settings" element={<Protected><AppLayout><Settings /></AppLayout></Protected>} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }
 
-export default App;
+const OnboardingGate = () => {
+  const { user, loading } = useAuth();
+  if (loading) return <p className="font-mono text-sm p-10">LOADING…</p>;
+  if (!user) return <Navigate to="/" replace />;
+  if (user.role) return <Navigate to="/app/dashboard" replace />;
+  return <Onboarding />;
+};
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Router />
+      </AuthProvider>
+    </BrowserRouter>
+  );
+}

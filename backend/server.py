@@ -1,73 +1,770 @@
-from fastapi import FastAPI, APIRouter
+"""Outclip backend - merit-based bounty marketplace for short-form video editors.
+
+Stack: FastAPI + MongoDB + Emergent Google OAuth + Emergent Object Storage + YouTube Data API v3.
+Razorpay escrow & payouts are MOCKED for MVP.
+"""
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, UploadFile, File, Form, Cookie, Header, Query
+from fastapi.responses import StreamingResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
+import os, io, uuid, logging, re, requests
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
-
+from pydantic import BaseModel, Field
+from typing import List, Optional, Any
+from datetime import datetime, timezone, timedelta
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+# ---------------- Config ----------------
+MONGO_URL = os.environ['MONGO_URL']
+DB_NAME = os.environ['DB_NAME']
+EMERGENT_KEY = os.environ.get('EMERGENT_LLM_KEY')
+APP_NAME = os.environ.get('APP_NAME', 'outclip')
+YOUTUBE_API_KEY = os.environ.get('YOUTUBE_API_KEY', '')
+PLATFORM_FEE = float(os.environ.get('PLATFORM_FEE_PERCENT', '15'))
 
-# Create the main app without a prefix
-app = FastAPI()
+EMERGENT_AUTH_SESSION_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
+STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+client = AsyncIOMotorClient(MONGO_URL)
+db = client[DB_NAME]
 
+app = FastAPI(title="Outclip API")
+api = APIRouter(prefix="/api")
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger("outclip")
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+# ---------------- Storage ----------------
+_storage_key: Optional[str] = None
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
+def init_storage():
+    global _storage_key
+    if _storage_key:
+        return _storage_key
+    if not EMERGENT_KEY:
+        raise RuntimeError("EMERGENT_LLM_KEY missing")
+    resp = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_KEY}, timeout=30)
+    resp.raise_for_status()
+    _storage_key = resp.json()["storage_key"]
+    return _storage_key
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
+def put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = init_storage()
+    resp = requests.put(f"{STORAGE_URL}/objects/{path}",
+                        headers={"X-Storage-Key": key, "Content-Type": content_type},
+                        data=data, timeout=120)
+    resp.raise_for_status()
+    return resp.json()
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
+def get_object(path: str):
+    key = init_storage()
+    resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    resp.raise_for_status()
+    return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
 
-# Include the router in the main app
-app.include_router(api_router)
+# ---------------- Helpers ----------------
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+def parse_dt(v):
+    if isinstance(v, datetime):
+        if v.tzinfo is None:
+            v = v.replace(tzinfo=timezone.utc)
+        return v
+    if isinstance(v, str):
+        d = datetime.fromisoformat(v.replace('Z', '+00:00'))
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        return d
+    return None
+
+def clean_doc(d):
+    if not d:
+        return d
+    d.pop('_id', None)
+    return d
+
+# ---------------- Points engine ----------------
+def retention_mult(p: float) -> float:
+    if p < 20: return 0.8
+    if p < 35: return 1.0
+    if p < 50: return 1.2
+    if p < 65: return 1.4
+    if p < 80: return 1.5
+    return 1.6
+
+def engagement_mult(p: float) -> float:
+    if p < 1: return 0.95
+    if p < 3: return 1.0
+    if p < 5: return 1.1
+    if p < 8: return 1.15
+    if p < 12: return 1.2
+    return 1.25
+
+def hit_mult(views: int) -> float:
+    if views >= 1_000_000: return 1.50
+    if views >= 500_000:   return 1.25
+    if views >= 100_000:   return 1.10
+    if views >= 50_000:    return 1.05
+    return 1.0
+
+def calc_points(views: int, retention_pct: float, engagement_pct: float):
+    rm = retention_mult(retention_pct)
+    em = engagement_mult(engagement_pct)
+    hm = hit_mult(views)
+    pts = float(views) * rm * em * hm
+    return {"points": round(pts, 2), "retention_mult": rm, "engagement_mult": em, "hit_mult": hm}
+
+# ---------------- YouTube ----------------
+YT_ID_RE = re.compile(r"(?:youtube\.com/(?:shorts/|watch\?v=)|youtu\.be/)([A-Za-z0-9_-]{11})")
+
+def yt_video_id(url: str) -> Optional[str]:
+    m = YT_ID_RE.search(url or "")
+    return m.group(1) if m else None
+
+def fetch_youtube_stats(url: str):
+    vid = yt_video_id(url)
+    if not vid or not YOUTUBE_API_KEY:
+        return None
+    try:
+        r = requests.get("https://www.googleapis.com/youtube/v3/videos",
+                         params={"id": vid, "part": "statistics,snippet", "key": YOUTUBE_API_KEY},
+                         timeout=15)
+        r.raise_for_status()
+        items = r.json().get("items", [])
+        if not items:
+            return None
+        s = items[0].get("statistics", {})
+        sn = items[0].get("snippet", {})
+        return {
+            "video_id": vid,
+            "title": sn.get("title", ""),
+            "views": int(s.get("viewCount", 0)),
+            "likes": int(s.get("likeCount", 0)),
+            "comments": int(s.get("commentCount", 0)),
+        }
+    except Exception as e:
+        logger.warning(f"YouTube fetch failed: {e}")
+        return None
+
+# ---------------- Auth ----------------
+async def get_current_user(request: Request, session_token: Optional[str] = Cookie(None),
+                           authorization: Optional[str] = Header(None)):
+    token = session_token
+    if not token and authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ", 1)[1]
+    if not token:
+        raise HTTPException(401, "Not authenticated")
+    sess = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+    if not sess:
+        raise HTTPException(401, "Invalid session")
+    exp = parse_dt(sess.get("expires_at"))
+    if exp and exp < datetime.now(timezone.utc):
+        raise HTTPException(401, "Session expired")
+    user = await db.users.find_one({"user_id": sess["user_id"]}, {"_id": 0})
+    if not user:
+        raise HTTPException(401, "User not found")
+    return user
+
+async def require_role(user: dict, role: str):
+    if user.get("role") != role and user.get("role") != "ADMIN":
+        raise HTTPException(403, f"Requires role: {role}")
+
+# ---------------- Schemas ----------------
+class SetRoleIn(BaseModel):
+    role: str  # EDITOR | CREATOR
+
+class UpdateProfileIn(BaseModel):
+    username: Optional[str] = None
+    bio: Optional[str] = None
+    active_platforms: Optional[List[str]] = None
+    is_earnings_public: Optional[bool] = None
+    payout_upi: Optional[str] = None
+
+class CashoutIn(BaseModel):
+    amount: float
+
+class CreateCampaignIn(BaseModel):
+    title: str
+    content_type: str  # GAMING | PODCAST | COMMENTARY | IRL | SPORTS | OTHER
+    description: str
+    clip_guidelines: str
+    bounty_pool: float
+    max_clips_per_editor: int = 10
+    start_date: str  # ISO
+    end_date: str
+    source_video_urls: List[str] = []  # Google Drive links
+    allowed_platforms: List[str] = ["YOUTUBE_SHORTS", "TIKTOK", "INSTAGRAM_REELS"]
+
+class SubmitClipIn(BaseModel):
+    campaign_id: str
+    platform: str
+    clip_url: str
+    views: int
+    retention_pct: float
+    engagement_pct: float
+    analytics_screen_path: Optional[str] = None
+
+# ---------------- Auth routes ----------------
+@api.post("/auth/session")
+async def auth_session(request: Request, response: Response):
+    body = await request.json()
+    session_id = body.get("session_id")
+    if not session_id:
+        raise HTTPException(400, "session_id required")
+    r = requests.get(EMERGENT_AUTH_SESSION_URL, headers={"X-Session-ID": session_id}, timeout=15)
+    if r.status_code != 200:
+        raise HTTPException(401, "Invalid session_id")
+    data = r.json()
+    email = data["email"]
+    existing = await db.users.find_one({"email": email}, {"_id": 0})
+    if existing:
+        user = existing
+        await db.users.update_one({"user_id": user["user_id"]},
+                                  {"$set": {"name": data.get("name"), "avatar_url": data.get("picture")}})
+        user["name"] = data.get("name")
+        user["avatar_url"] = data.get("picture")
+    else:
+        user = {
+            "user_id": new_id("user"),
+            "email": email,
+            "name": data.get("name") or email.split("@")[0],
+            "username": (data.get("name") or email.split("@")[0]).replace(" ", "_").lower() + "_" + uuid.uuid4().hex[:4],
+            "avatar_url": data.get("picture"),
+            "role": None,  # set during onboarding
+            "bio": "",
+            "lifetime_points": 0.0,
+            "total_earnings": 0.0,
+            "active_platforms": [],
+            "is_earnings_public": False,
+            "payout_upi": "",
+            "created_at": now_iso(),
+        }
+        await db.users.insert_one(dict(user))
+    token = data["session_token"]
+    expires = datetime.now(timezone.utc) + timedelta(days=7)
+    await db.user_sessions.insert_one({
+        "user_id": user["user_id"], "session_token": token,
+        "expires_at": expires.isoformat(), "created_at": now_iso(),
+    })
+    response.set_cookie("session_token", token, httponly=True, secure=True,
+                        samesite="none", path="/", max_age=7 * 24 * 60 * 60)
+    return clean_doc(user)
+
+@api.get("/auth/me")
+async def auth_me(request: Request, session_token: Optional[str] = Cookie(None),
+                  authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    return clean_doc(user)
+
+@api.post("/auth/logout")
+async def auth_logout(response: Response, session_token: Optional[str] = Cookie(None)):
+    if session_token:
+        await db.user_sessions.delete_one({"session_token": session_token})
+    response.delete_cookie("session_token", path="/")
+    return {"ok": True}
+
+@api.post("/auth/set-role")
+async def set_role(payload: SetRoleIn, request: Request,
+                   session_token: Optional[str] = Cookie(None),
+                   authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    if payload.role not in ("EDITOR", "CREATOR"):
+        raise HTTPException(400, "Invalid role")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"role": payload.role}})
+    user["role"] = payload.role
+    return clean_doc(user)
+
+@api.put("/auth/profile")
+async def update_profile(payload: UpdateProfileIn, request: Request,
+                         session_token: Optional[str] = Cookie(None),
+                         authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    upd = {k: v for k, v in payload.model_dump(exclude_none=True).items()}
+    if upd:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
+    user2 = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return clean_doc(user2)
+
+# ---------------- Upload ----------------
+@api.post("/wallet/cashout")
+async def cashout(payload: CashoutIn, request: Request,
+                  session_token: Optional[str] = Cookie(None),
+                  authorization: Optional[str] = Header(None)):
+    """MOCK cashout — debits user's total_earnings and creates a withdrawal record."""
+    user = await get_current_user(request, session_token, authorization)
+    amt = float(payload.amount)
+    if amt <= 0:
+        raise HTTPException(400, "Amount must be > 0")
+    bal = float(user.get("total_earnings", 0))
+    if amt > bal:
+        raise HTTPException(400, f"Insufficient balance. Available: ₹{bal:.2f}")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"total_earnings": -amt}})
+    rec = {
+        "withdrawal_id": new_id("wd"), "user_id": user["user_id"],
+        "amount": round(amt, 2), "status": "COMPLETED",
+        "razorpay_payout_id": f"pout_mock_{uuid.uuid4().hex[:8]}",
+        "created_at": now_iso(),
+    }
+    await db.withdrawals.insert_one(dict(rec))
+    return {"ok": True, "withdrawal": clean_doc(rec), "remaining_balance": round(bal - amt, 2)}
+
+@api.post("/upload")
+async def upload_file(request: Request, file: UploadFile = File(...),
+                      session_token: Optional[str] = Cookie(None),
+                      authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    ext = (file.filename or "bin").rsplit(".", 1)[-1].lower()
+    path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.{ext}"
+    data = await file.read()
+    if len(data) > 8 * 1024 * 1024:
+        raise HTTPException(400, "File too large (max 8MB)")
+    result = put_object(path, data, file.content_type or "application/octet-stream")
+    await db.files.insert_one({
+        "file_id": new_id("file"), "owner_id": user["user_id"],
+        "storage_path": result["path"], "original_filename": file.filename,
+        "content_type": file.content_type, "size": result["size"],
+        "is_deleted": False, "created_at": now_iso(),
+    })
+    return {"path": result["path"], "size": result["size"]}
+
+@api.get("/files/{path:path}")
+async def serve_file(path: str):
+    data, ct = get_object(path)
+    return Response(content=data, media_type=ct)
+
+# ---------------- Campaigns ----------------
+@api.get("/campaigns")
+async def list_campaigns(status: Optional[str] = None, content_type: Optional[str] = None,
+                         sort_by: str = "bounty_desc", mine: bool = False,
+                         request: Request = None,
+                         session_token: Optional[str] = Cookie(None),
+                         authorization: Optional[str] = Header(None)):
+    q = {}
+    if status:
+        q["status"] = status
+    if content_type:
+        q["content_type"] = content_type
+    if mine:
+        user = await get_current_user(request, session_token, authorization)
+        q["creator_id"] = user["user_id"]
+    sort_map = {
+        "bounty_desc": [("bounty_pool", -1)],
+        "ending_soon": [("end_date", 1)],
+        "newest": [("created_at", -1)],
+    }
+    docs = await db.campaigns.find(q, {"_id": 0}).sort(sort_map.get(sort_by, [("bounty_pool", -1)])).to_list(100)
+    # enrich with creator
+    for d in docs:
+        creator = await db.users.find_one({"user_id": d["creator_id"]}, {"_id": 0, "user_id": 1, "name": 1, "avatar_url": 1, "username": 1})
+        d["creator"] = clean_doc(creator) if creator else None
+        d["participant_count"] = await db.participations.count_documents({"campaign_id": d["campaign_id"]})
+    return docs
+
+@api.get("/campaigns/{campaign_id}")
+async def get_campaign(campaign_id: str):
+    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    if not c:
+        raise HTTPException(404, "Campaign not found")
+    creator = await db.users.find_one({"user_id": c["creator_id"]}, {"_id": 0})
+    c["creator"] = clean_doc(creator)
+    c["participant_count"] = await db.participations.count_documents({"campaign_id": campaign_id})
+    c["clip_count"] = await db.clips.count_documents({"campaign_id": campaign_id})
+    return c
+
+@api.post("/campaigns")
+async def create_campaign(payload: CreateCampaignIn, request: Request,
+                          session_token: Optional[str] = Cookie(None),
+                          authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "CREATOR")
+    cid = new_id("camp")
+    doc = {
+        "campaign_id": cid,
+        "creator_id": user["user_id"],
+        "title": payload.title,
+        "content_type": payload.content_type,
+        "description": payload.description,
+        "clip_guidelines": payload.clip_guidelines,
+        "bounty_pool": float(payload.bounty_pool),
+        "max_clips_per_editor": payload.max_clips_per_editor,
+        "platform_fee_percent": PLATFORM_FEE,
+        "escrow_funded": False,
+        "escrow_order_id": None,
+        "status": "DRAFT",
+        "start_date": payload.start_date,
+        "end_date": payload.end_date,
+        "source_video_urls": payload.source_video_urls,
+        "allowed_platforms": payload.allowed_platforms,
+        "total_points": 0.0,
+        "created_at": now_iso(),
+    }
+    await db.campaigns.insert_one(dict(doc))
+    return clean_doc(doc)
+
+@api.post("/campaigns/{campaign_id}/publish")
+async def publish_campaign(campaign_id: str, request: Request,
+                           session_token: Optional[str] = Cookie(None),
+                           authorization: Optional[str] = Header(None)):
+    """MOCK Razorpay escrow funding — instantly funds escrow & opens campaign."""
+    user = await get_current_user(request, session_token, authorization)
+    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    if not c:
+        raise HTTPException(404, "Not found")
+    if c["creator_id"] != user["user_id"]:
+        raise HTTPException(403, "Not your campaign")
+    if c["status"] != "DRAFT":
+        raise HTTPException(400, "Already published")
+    mock_order = f"order_mock_{uuid.uuid4().hex[:10]}"
+    await db.campaigns.update_one({"campaign_id": campaign_id},
+                                  {"$set": {"status": "OPEN", "escrow_funded": True,
+                                            "escrow_order_id": mock_order,
+                                            "published_at": now_iso()}})
+    return {"campaign_id": campaign_id, "escrow_order_id": mock_order, "status": "OPEN"}
+
+@api.post("/campaigns/{campaign_id}/cancel")
+async def cancel_campaign(campaign_id: str, request: Request,
+                          session_token: Optional[str] = Cookie(None),
+                          authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    if not c or c["creator_id"] != user["user_id"]:
+        raise HTTPException(403, "Forbidden")
+    await db.campaigns.update_one({"campaign_id": campaign_id}, {"$set": {"status": "CANCELLED"}})
+    return {"ok": True}
+
+@api.post("/campaigns/{campaign_id}/approve-payout")
+async def approve_payout(campaign_id: str, request: Request,
+                         session_token: Optional[str] = Cookie(None),
+                         authorization: Optional[str] = Header(None)):
+    """MOCK payout: computes proportional payouts based on totals and marks COMPLETED."""
+    user = await get_current_user(request, session_token, authorization)
+    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    if not c or c["creator_id"] != user["user_id"]:
+        raise HTTPException(403, "Forbidden")
+    if c["status"] not in ("OPEN", "CLOSING_SOON", "UNDER_REVIEW"):
+        raise HTTPException(400, "Cannot payout this campaign yet")
+    await recompute_campaign(campaign_id)
+    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    total = c.get("total_points", 0.0)
+    pool_net = c["bounty_pool"] * (1 - PLATFORM_FEE / 100.0)
+    parts = await db.participations.find({"campaign_id": campaign_id}, {"_id": 0}).to_list(1000)
+    for p in parts:
+        share = (p["total_points"] / total) if total > 0 else 0.0
+        amount = round(pool_net * share, 2)
+        await db.participations.update_one(
+            {"participation_id": p["participation_id"]},
+            {"$set": {"reward_share_pct": round(share * 100, 2),
+                      "payout_amount": amount, "payout_status": "COMPLETED"}})
+        await db.payouts.insert_one({
+            "payout_id": new_id("pay"), "campaign_id": campaign_id,
+            "editor_id": p["editor_id"], "amount": amount,
+            "status": "COMPLETED", "razorpay_payout_id": f"pout_mock_{uuid.uuid4().hex[:8]}",
+            "created_at": now_iso(), "processed_at": now_iso(),
+        })
+        await db.users.update_one({"user_id": p["editor_id"]}, {"$inc": {"total_earnings": amount}})
+    await db.campaigns.update_one({"campaign_id": campaign_id}, {"$set": {"status": "COMPLETED"}})
+    return {"ok": True, "distributed": pool_net}
+
+# ---------------- Participations ----------------
+@api.post("/campaigns/{campaign_id}/join")
+async def join_campaign(campaign_id: str, request: Request,
+                        session_token: Optional[str] = Cookie(None),
+                        authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "EDITOR")
+    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    if not c:
+        raise HTTPException(404, "Not found")
+    if c["status"] not in ("OPEN", "CLOSING_SOON"):
+        raise HTTPException(400, "Campaign not joinable")
+    existing = await db.participations.find_one({"campaign_id": campaign_id, "editor_id": user["user_id"]}, {"_id": 0})
+    if existing:
+        return clean_doc(existing)
+    doc = {
+        "participation_id": new_id("part"),
+        "campaign_id": campaign_id,
+        "editor_id": user["user_id"],
+        "joined_at": now_iso(),
+        "total_points": 0.0,
+        "rank": None,
+        "reward_share_pct": None,
+        "payout_amount": 0.0,
+        "payout_status": "PENDING",
+    }
+    await db.participations.insert_one(dict(doc))
+    return clean_doc(doc)
+
+# ---------------- Clips ----------------
+async def recompute_campaign(campaign_id: str):
+    clips = await db.clips.find({"campaign_id": campaign_id}, {"_id": 0}).to_list(10000)
+    editor_totals = {}
+    total = 0.0
+    for clip in clips:
+        editor_totals[clip["editor_id"]] = editor_totals.get(clip["editor_id"], 0.0) + clip["points"]
+        total += clip["points"]
+    await db.campaigns.update_one({"campaign_id": campaign_id}, {"$set": {"total_points": round(total, 2)}})
+    # update participations and ranks
+    sorted_parts = sorted(editor_totals.items(), key=lambda x: x[1], reverse=True)
+    for rank, (editor_id, pts) in enumerate(sorted_parts, start=1):
+        share = (pts / total * 100) if total > 0 else 0.0
+        await db.participations.update_one(
+            {"campaign_id": campaign_id, "editor_id": editor_id},
+            {"$set": {"total_points": round(pts, 2), "rank": rank, "reward_share_pct": round(share, 2)}})
+
+@api.post("/clips")
+async def submit_clip(payload: SubmitClipIn, request: Request,
+                      session_token: Optional[str] = Cookie(None),
+                      authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "EDITOR")
+    c = await db.campaigns.find_one({"campaign_id": payload.campaign_id}, {"_id": 0})
+    if not c:
+        raise HTTPException(404, "Campaign not found")
+    if c["status"] not in ("OPEN", "CLOSING_SOON"):
+        raise HTTPException(400, "Campaign not accepting clips")
+    # ensure joined
+    part = await db.participations.find_one({"campaign_id": payload.campaign_id, "editor_id": user["user_id"]}, {"_id": 0})
+    if not part:
+        raise HTTPException(400, "Join the campaign first")
+    existing_count = await db.clips.count_documents({"campaign_id": payload.campaign_id, "editor_id": user["user_id"]})
+    if existing_count >= c["max_clips_per_editor"]:
+        raise HTTPException(400, "Max clips reached")
+
+    pts = calc_points(payload.views, payload.retention_pct, payload.engagement_pct)
+    yt_meta = fetch_youtube_stats(payload.clip_url) if payload.platform == "YOUTUBE_SHORTS" else None
+
+    doc = {
+        "clip_id": new_id("clip"),
+        "campaign_id": payload.campaign_id,
+        "editor_id": user["user_id"],
+        "platform": payload.platform,
+        "clip_url": payload.clip_url,
+        "views": payload.views,
+        "retention_pct": payload.retention_pct,
+        "engagement_pct": payload.engagement_pct,
+        "points": pts["points"],
+        "retention_mult": pts["retention_mult"],
+        "engagement_mult": pts["engagement_mult"],
+        "hit_mult": pts["hit_mult"],
+        "analytics_screen_path": payload.analytics_screen_path,
+        "analytics_verified": bool(yt_meta),  # auto-verified if YT API confirmed
+        "yt_meta": yt_meta,
+        "submitted_at": now_iso(),
+    }
+    await db.clips.insert_one(dict(doc))
+    await recompute_campaign(payload.campaign_id)
+    # update lifetime points for editor
+    total_lifetime = 0.0
+    async for cl in db.clips.find({"editor_id": user["user_id"]}, {"_id": 0, "points": 1}):
+        total_lifetime += cl["points"]
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"lifetime_points": round(total_lifetime, 2)}})
+    return clean_doc(doc)
+
+@api.get("/clips")
+async def list_clips(campaign_id: Optional[str] = None, editor_id: Optional[str] = None):
+    q = {}
+    if campaign_id: q["campaign_id"] = campaign_id
+    if editor_id: q["editor_id"] = editor_id
+    clips = await db.clips.find(q, {"_id": 0}).sort([("submitted_at", -1)]).to_list(500)
+    for cl in clips:
+        ed = await db.users.find_one({"user_id": cl["editor_id"]}, {"_id": 0, "user_id": 1, "name": 1, "username": 1, "avatar_url": 1})
+        cl["editor"] = clean_doc(ed) if ed else None
+    return clips
+
+@api.post("/youtube/fetch")
+async def youtube_fetch(payload: dict, request: Request,
+                        session_token: Optional[str] = Cookie(None),
+                        authorization: Optional[str] = Header(None)):
+    _ = await get_current_user(request, session_token, authorization)
+    meta = fetch_youtube_stats(payload.get("clip_url", ""))
+    if not meta:
+        return {"ok": False, "message": "Could not fetch. Enter analytics manually."}
+    # estimated engagement %: (likes+comments)/views *100
+    engagement = 0.0
+    if meta["views"] > 0:
+        engagement = round((meta["likes"] + meta["comments"]) / meta["views"] * 100.0, 2)
+    return {"ok": True, "views": meta["views"], "likes": meta["likes"],
+            "comments": meta["comments"], "engagement_pct": engagement,
+            "title": meta["title"]}
+
+# ---------------- Leaderboard ----------------
+@api.get("/leaderboard/campaign/{campaign_id}")
+async def leaderboard_campaign(campaign_id: str):
+    parts = await db.participations.find({"campaign_id": campaign_id}, {"_id": 0}).sort([("total_points", -1)]).to_list(200)
+    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    pool_net = (c["bounty_pool"] * (1 - PLATFORM_FEE / 100.0)) if c else 0.0
+    total = c.get("total_points", 0.0) if c else 0.0
+    out = []
+    for i, p in enumerate(parts, start=1):
+        ed = await db.users.find_one({"user_id": p["editor_id"]}, {"_id": 0, "user_id": 1, "name": 1, "username": 1, "avatar_url": 1})
+        clips = await db.clips.find({"campaign_id": campaign_id, "editor_id": p["editor_id"]}, {"_id": 0}).to_list(100)
+        best = max(clips, key=lambda x: x["points"], default=None)
+        share = (p["total_points"] / total) if total > 0 else 0.0
+        out.append({
+            "rank": i, "editor": clean_doc(ed),
+            "total_points": p["total_points"], "clips_submitted": len(clips),
+            "best_clip": {"points": best["points"], "views": best["views"]} if best else None,
+            "reward_share_pct": round(share * 100, 2),
+            "projected_payout": round(pool_net * share, 2),
+        })
+    return out
+
+@api.get("/leaderboard/lifetime")
+async def leaderboard_lifetime(limit: int = 25):
+    users = await db.users.find({"role": "EDITOR"}, {"_id": 0}).sort([("lifetime_points", -1)]).limit(limit).to_list(limit)
+    out = []
+    for i, u in enumerate(users, start=1):
+        out.append({"rank": i, "editor": clean_doc(u),
+                    "lifetime_points": u.get("lifetime_points", 0.0),
+                    "total_earnings": u.get("total_earnings", 0.0)})
+    return out
+
+@api.get("/leaderboard/monthly")
+async def leaderboard_monthly(limit: int = 25):
+    start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    pipeline = [
+        {"$match": {"submitted_at": {"$gte": start.isoformat()}}},
+        {"$group": {"_id": "$editor_id", "points": {"$sum": "$points"}, "clips": {"$sum": 1}}},
+        {"$sort": {"points": -1}}, {"$limit": limit},
+    ]
+    docs = await db.clips.aggregate(pipeline).to_list(limit)
+    out = []
+    for i, d in enumerate(docs, start=1):
+        ed = await db.users.find_one({"user_id": d["_id"]}, {"_id": 0})
+        out.append({"rank": i, "editor": clean_doc(ed),
+                    "monthly_points": round(d["points"], 2), "clips": d["clips"]})
+    return out
+
+# ---------------- Dashboard ----------------
+@api.get("/dashboard")
+async def dashboard(request: Request, session_token: Optional[str] = Cookie(None),
+                    authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    if user.get("role") == "EDITOR":
+        parts = await db.participations.find({"editor_id": user["user_id"]}, {"_id": 0}).to_list(100)
+        active = []
+        for p in parts:
+            c = await db.campaigns.find_one({"campaign_id": p["campaign_id"]}, {"_id": 0})
+            if not c: continue
+            clips_n = await db.clips.count_documents({"campaign_id": p["campaign_id"], "editor_id": user["user_id"]})
+            active.append({"campaign": clean_doc(c), "participation": p, "my_clips": clips_n})
+        # lifetime rank
+        higher = await db.users.count_documents({"role": "EDITOR", "lifetime_points": {"$gt": user.get("lifetime_points", 0)}})
+        # clips for chart
+        my_clips = await db.clips.find({"editor_id": user["user_id"]}, {"_id": 0}).sort([("submitted_at", -1)]).limit(12).to_list(12)
+        return {
+            "role": "EDITOR",
+            "stats": {
+                "total_points": user.get("lifetime_points", 0.0),
+                "campaigns_joined": len(parts),
+                "current_rank": higher + 1,
+                "total_earnings": user.get("total_earnings", 0.0),
+            },
+            "active_campaigns": active, "recent_clips": my_clips,
+        }
+    elif user.get("role") == "CREATOR":
+        camps = await db.campaigns.find({"creator_id": user["user_id"]}, {"_id": 0}).to_list(100)
+        total_clips = 0; total_paid = 0.0; total_pool = 0.0; total_points = 0.0
+        for c in camps:
+            total_clips += await db.clips.count_documents({"campaign_id": c["campaign_id"]})
+            total_pool += c["bounty_pool"]
+            total_points += c.get("total_points", 0.0)
+            payouts = await db.payouts.find({"campaign_id": c["campaign_id"]}, {"_id": 0}).to_list(500)
+            total_paid += sum(p.get("amount", 0) for p in payouts)
+        # top editors across creator's campaigns
+        camp_ids = [c["campaign_id"] for c in camps]
+        pipeline = [
+            {"$match": {"campaign_id": {"$in": camp_ids}}},
+            {"$group": {"_id": "$editor_id", "points": {"$sum": "$points"}}},
+            {"$sort": {"points": -1}}, {"$limit": 3},
+        ]
+        top = await db.clips.aggregate(pipeline).to_list(3)
+        top_editors = []
+        for t in top:
+            ed = await db.users.find_one({"user_id": t["_id"]}, {"_id": 0})
+            top_editors.append({"editor": clean_doc(ed), "points": round(t["points"], 2)})
+        return {
+            "role": "CREATOR",
+            "stats": {
+                "campaigns_posted": len(camps),
+                "total_clips": total_clips,
+                "total_paid_out": round(total_paid, 2),
+                "in_escrow": round(total_pool - total_paid, 2),
+                "total_points": round(total_points, 2),
+            },
+            "my_campaigns": camps,
+            "top_editors": top_editors,
+        }
+    else:
+        return {"role": None, "needs_role": True}
+
+# ---------------- Profile ----------------
+@api.get("/users/{user_id}")
+async def get_user_profile(user_id: str):
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not u:
+        raise HTTPException(404, "Not found")
+    if u.get("role") == "EDITOR":
+        clips = await db.clips.find({"editor_id": user_id}, {"_id": 0}).sort([("points", -1)]).limit(12).to_list(12)
+        camps_played = await db.participations.count_documents({"editor_id": user_id})
+        u["clips"] = clips
+        u["campaigns_played"] = camps_played
+    elif u.get("role") == "CREATOR":
+        camps = await db.campaigns.find({"creator_id": user_id}, {"_id": 0}).to_list(50)
+        u["campaigns"] = camps
+        total_paid = 0.0
+        for c in camps:
+            payouts = await db.payouts.find({"campaign_id": c["campaign_id"]}, {"_id": 0}).to_list(200)
+            total_paid += sum(p.get("amount", 0) for p in payouts)
+        u["total_paid_out"] = round(total_paid, 2)
+    return clean_doc(u)
+
+# ---------------- Resources (static seed) ----------------
+@api.get("/resources")
+async def list_resources():
+    return [
+        {"id": "yt-algo-2026", "category": "Platform Guides",
+         "title": "YouTube Shorts Algorithm — 2026 Edition",
+         "summary": "How retention swipe-away, Average View Duration and hook strength move you up the curve.",
+         "read_minutes": 8, "tag": "YOUTUBE"},
+        {"id": "tiktok-2026", "category": "Platform Guides",
+         "title": "TikTok For You Page Mechanics",
+         "summary": "Why first-3-seconds retention matters more than likes. Practical hooks that work today.",
+         "read_minutes": 6, "tag": "TIKTOK"},
+        {"id": "hook-construction", "category": "Editing Techniques",
+         "title": "Hook Construction in 7 Patterns",
+         "summary": "Pattern library: pattern interrupt, controversy, payoff promise, contrast cut, etc.",
+         "read_minutes": 10, "tag": "CRAFT"},
+        {"id": "cut-timing", "category": "Editing Techniques",
+         "title": "Cut Timing & Rhythm",
+         "summary": "Beat-mapped cuts, J-cuts, L-cuts — when and why.", "read_minutes": 7, "tag": "CRAFT"},
+        {"id": "points-system", "category": "Outclip Guides",
+         "title": "The Outclip Points Formula Explained",
+         "summary": "Views × Retention × Engagement × Hit Multiplier. What moves the needle the most.",
+         "read_minutes": 5, "tag": "OUTCLIP"},
+        {"id": "analytics-screens", "category": "Outclip Guides",
+         "title": "Submitting Verifiable Analytics Screenshots",
+         "summary": "What we need to see, how to capture it, common mistakes.",
+         "read_minutes": 4, "tag": "OUTCLIP"},
+        {"id": "captions-overlays", "category": "Editing Techniques",
+         "title": "Captions & Overlays That Convert",
+         "summary": "Font weight, position, color contrast — measurable retention gains.",
+         "read_minutes": 6, "tag": "CRAFT"},
+        {"id": "ig-reels-2026", "category": "Platform Guides",
+         "title": "Instagram Reels — Native vs Repurposed",
+         "summary": "Why a TikTok watermark can suppress reach. How to repackage cleanly.",
+         "read_minutes": 5, "tag": "INSTAGRAM"},
+    ]
+
+# ---------------- Mount ----------------
+app.include_router(api)
 
 app.add_middleware(
     CORSMiddleware,
@@ -77,13 +774,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+@app.on_event("startup")
+async def startup():
+    try:
+        init_storage()
+        logger.info("Storage initialized")
+    except Exception as e:
+        logger.warning(f"Storage init failed (will retry on first upload): {e}")
 
 @app.on_event("shutdown")
-async def shutdown_db_client():
+async def shutdown():
     client.close()
