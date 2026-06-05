@@ -11,7 +11,7 @@ import CampaignDetail from "@/pages/CampaignDetail";
 import CreateCampaign from "@/pages/CreateCampaign";
 import Leaderboard from "@/pages/Leaderboard";
 import Resources from "@/pages/Resources";
-import Profile from "@/pages/Profile";
+import Profile, { PublicProfile } from "@/pages/Profile";
 import Settings from "@/pages/Settings";
 import "@/App.css";
 
@@ -30,6 +30,7 @@ function Router() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
+      <Route path="/u/:username" element={<PublicProfile />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
       <Route path="/onboarding" element={<OnboardingGate />} />
       <Route path="/app/dashboard" element={<Protected><AppLayout><Dashboard /></AppLayout></Protected>} />

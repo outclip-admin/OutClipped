@@ -25,7 +25,7 @@ export const createCampaign = (data) => api.post("/campaigns", data).then(r => r
 export const publishCampaign = (id) => api.post(`/campaigns/${id}/publish`).then(r => r.data);
 export const cancelCampaign = (id) => api.post(`/campaigns/${id}/cancel`).then(r => r.data);
 export const approvePayout = (id) => api.post(`/campaigns/${id}/approve-payout`).then(r => r.data);
-export const joinCampaign = (id) => api.post(`/campaigns/${id}/join`).then(r => r.data);
+export const joinCampaign = (id, youtube_channel) => api.post(`/campaigns/${id}/join`, { youtube_channel }).then(r => r.data);
 
 // Clips
 export const submitClip = (data) => api.post("/clips", data).then(r => r.data);
@@ -40,6 +40,10 @@ export const lbMonthly = () => api.get("/leaderboard/monthly").then(r => r.data)
 // Resources / profile
 export const listResources = () => api.get("/resources").then(r => r.data);
 export const getUser = (id) => api.get(`/users/${id}`).then(r => r.data);
+export const getMyFullProfile = () => api.get("/profile/me/full").then(r => r.data);
+export const getProfileByUsername = (u) => api.get(`/profile/by-username/${u}`).then(r => r.data);
+export const addFeaturedClip = (data) => api.post("/profile/featured-clips", data).then(r => r.data);
+export const removeFeaturedClip = (clipId) => api.delete(`/profile/featured-clips/${clipId}`).then(r => r.data);
 
 // Upload
 export const uploadFile = (file) => {

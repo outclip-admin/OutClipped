@@ -16,6 +16,7 @@ export default function CampaignDetail() {
   const [lb, setLb] = useState([]);
   const [tab, setTab] = useState("OVERVIEW");
   const [showSubmit, setShowSubmit] = useState(false);
+  const [showJoin, setShowJoin] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const refresh = async () => {
@@ -32,7 +33,15 @@ export default function CampaignDetail() {
   const joined = !!myPart;
   const acceptingClips = ["OPEN", "CLOSING_SOON"].includes(c.status);
 
-  const handleJoin = async () => { setBusy(true); try { await joinCampaign(id); await refresh(); } finally { setBusy(false); } };
+  const handleJoin = async (channel) => {
+    setBusy(true);
+    try {
+      await joinCampaign(id, channel);
+      setShowJoin(false);
+      await refresh();
+    } catch (e) { alert(e.response?.data?.detail || "Failed"); }
+    finally { setBusy(false); }
+  };
   const handlePublish = async () => { setBusy(true); try { await publishCampaign(id); await refresh(); } finally { setBusy(false); } };
   const handleCancel = async () => { setBusy(true); try { await cancelCampaign(id); await refresh(); } finally { setBusy(false); } };
   const handlePayout = async () => { setBusy(true); try { await approvePayout(id); await refresh(); } finally { setBusy(false); } };
@@ -79,7 +88,7 @@ export default function CampaignDetail() {
 
         <div className="space-y-4">
           {isEditor && acceptingClips && !joined && (
-            <button onClick={handleJoin} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="join-btn">
+            <button onClick={() => setShowJoin(true)} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="join-btn">
               {busy ? "Joining…" : "Join campaign"}
             </button>
           )}
@@ -133,9 +142,42 @@ export default function CampaignDetail() {
       )}
 
       {showSubmit && <SubmitClipModal campaign={c} onClose={() => setShowSubmit(false)} onDone={async () => { setShowSubmit(false); await refresh(); }} />}
+      {showJoin && <JoinModal busy={busy} onClose={() => setShowJoin(false)} onJoin={handleJoin} />}
     </div>
   );
 }
+
+const JoinModal = ({ busy, onClose, onJoin }) => {
+  const [channel, setChannel] = useState("");
+  return (
+    <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="join-modal">
+      <div className="oc-card w-full max-w-lg bg-white">
+        <h2 className="font-display text-2xl font-black">Connect your YouTube channel</h2>
+        <p className="text-sm text-[#2D2D2D] mt-2">
+          To verify that every clip you submit is uploaded from your own channel, paste the YouTube channel
+          you'll use for this campaign. You can use a different channel for different campaigns.
+        </p>
+        <label className="block mt-5">
+          <span className="font-mono text-[10px] tracking-[0.2em]">YOUTUBE CHANNEL URL OR @HANDLE</span>
+          <input value={channel} onChange={e => setChannel(e.target.value)}
+                 placeholder="@scortamo  or  https://youtube.com/@scortamo"
+                 className="w-full mt-1 p-3 border-2 border-black rounded-lg font-mono text-sm"
+                 data-testid="join-channel-input" autoFocus />
+        </label>
+        <p className="font-mono text-[10px] tracking-[0.15em] text-[#2D2D2D] mt-2">
+          ACCEPTED: https://youtube.com/@handle · https://youtube.com/channel/UC… · @handle
+        </p>
+        <div className="mt-6 flex gap-3 justify-end">
+          <button onClick={onClose} className="oc-btn oc-btn-ghost" data-testid="join-cancel">Cancel</button>
+          <button onClick={() => onJoin(channel)} disabled={busy || !channel.trim()}
+                  className="oc-btn oc-btn-primary" data-testid="join-confirm">
+            {busy ? "Connecting…" : "Connect & join"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 const ClipsList = ({ clips }) => (
   <div className="oc-card" data-testid="clips-list">

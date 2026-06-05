@@ -1,45 +1,508 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { useParams } from "react-router-dom";
+import { getMyFullProfile, getProfileByUsername, updateProfile,
+         addFeaturedClip, removeFeaturedClip, uploadFile } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
+import { Share2, Pencil, Plus, Trash2, Lock, ChevronDown, ChevronUp,
+         Youtube, Instagram, Twitter, MessageCircle, Music2, Check, X, ExternalLink } from "lucide-react";
 
+const fmtViews = (n) => {
+  n = Number(n || 0);
+  if (n >= 1e9) return (n / 1e9).toFixed(1).replace(/\.0$/, "") + "B";
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "K";
+  return String(n);
+};
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 
-export default function Profile() {
-  const { user } = useAuth();
-  if (!user) return null;
-  return (
-    <div data-testid="profile-page">
-      <header className="mb-8 flex items-end justify-between flex-wrap gap-4">
-        <div>
-          <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">PROFILE</p>
-          <h1 className="font-display text-4xl md:text-5xl font-black mt-1">{user.name}</h1>
-          <p className="font-mono text-xs tracking-[0.2em] mt-1">@{user.username} · <span className="text-[#BF00FF]">{user.role}</span></p>
-        </div>
-        <img src={user.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${user.name}`} className="w-24 h-24 rounded-full border-4 border-black" alt="" />
-      </header>
+const PLATFORMS = [
+  { key: "youtube",   label: "YouTube",  Icon: Youtube,        color: "#FF0033" },
+  { key: "tiktok",    label: "TikTok",   Icon: Music2,         color: "#2CFF05" },
+  { key: "instagram", label: "Instagram",Icon: Instagram,      color: "#BF00FF" },
+  { key: "twitter",   label: "Twitter/X",Icon: Twitter,        color: "#2CFF05" },
+  { key: "discord",   label: "Discord",  Icon: MessageCircle,  color: "#BF00FF" },
+];
 
-      <div className="grid md:grid-cols-4 gap-5 mb-8">
-        <div className="oc-card oc-card-offset" style={{ background: "#2CFF05", color: "#000" }}>
-          <p className="font-mono text-[10px] tracking-[0.25em]">LIFETIME POINTS</p>
-          <p className="font-display text-4xl font-black mt-2">{fmt(user.lifetime_points)}</p>
-        </div>
-        <div className="oc-card oc-card-offset" style={{ background: "#BF00FF", color: "#fff" }}>
-          <p className="font-mono text-[10px] tracking-[0.25em]">TOTAL EARNINGS</p>
-          <p className="font-display text-4xl font-black mt-2">₹{fmt(user.total_earnings)}</p>
-        </div>
-        <div className="oc-card oc-card-offset" style={{ background: "#2D2D2D", color: "#fff" }}>
-          <p className="font-mono text-[10px] tracking-[0.25em]">EMAIL</p>
-          <p className="font-display text-lg font-black mt-2 truncate">{user.email}</p>
-        </div>
-        <div className="oc-card">
-          <p className="font-mono text-[10px] tracking-[0.25em] text-[#2D2D2D]">JOINED</p>
-          <p className="font-display text-lg font-black mt-2">{(user.created_at || "").slice(0, 10)}</p>
-        </div>
-      </div>
+const CLIP_PLATFORMS = [
+  { value: "YOUTUBE_SHORTS",   label: "YouTube Shorts", Icon: Youtube },
+  { value: "TIKTOK",           label: "TikTok",         Icon: Music2 },
+  { value: "INSTAGRAM_REELS",  label: "Instagram Reels", Icon: Instagram },
+];
 
-      <div className="oc-card max-w-3xl">
-        <h3 className="font-display text-xl font-black mb-3">Bio</h3>
-        <p className="text-sm text-[#2D2D2D]">{user.bio || "No bio yet — update from Settings."}</p>
+// ===== Public profile page wrapper =====
+export function PublicProfile() {
+  const { username } = useParams();
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    getProfileByUsername(username).then(setData).catch(() => setErr("not found"));
+  }, [username]);
+  if (err) return (
+    <div className="min-h-screen bg-black text-white flex items-center justify-center" data-testid="public-404">
+      <div className="text-center">
+        <p className="font-display text-5xl font-black">404</p>
+        <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D] mt-3">EDITOR NOT FOUND</p>
+        <a href="/" className="oc-btn oc-btn-primary mt-6">Go home</a>
       </div>
     </div>
   );
+  if (!data) return <div className="min-h-screen bg-black text-white p-10 font-mono text-sm oc-pulse">LOADING…</div>;
+  return (
+    <div className="min-h-screen bg-black text-white" data-testid="public-profile">
+      <header className="max-w-6xl mx-auto px-6 py-6 flex items-center justify-between">
+        <a href="/" className="font-display font-black text-xl tracking-tight">
+          OUT<span className="text-[#2CFF05]">CLIP</span>
+        </a>
+        <a href="/" className="font-mono text-xs tracking-[0.2em] text-[#2D2D2D] hover:text-[#2CFF05]" data-testid="public-back">
+          ← BACK TO OUTCLIP
+        </a>
+      </header>
+      <ProfileView data={data} editable={false} />
+    </div>
+  );
 }
+
+// ===== Editable profile page (in /app shell) =====
+export default function Profile() {
+  const { user, setUser } = useAuth();
+  const [data, setData] = useState(null);
+  const load = () => getMyFullProfile().then(setData);
+  useEffect(() => { load(); }, []);
+  if (!data) return <p className="font-mono text-sm oc-pulse">LOADING PROFILE…</p>;
+  return (
+    <div className="-mx-6 md:-mx-12 -my-8 md:-my-10 min-h-[calc(100vh-4rem)] bg-black text-white px-6 md:px-12 py-8 md:py-10">
+      <ProfileView data={data} editable={true} onReload={load} setUser={setUser} currentUser={user} />
+    </div>
+  );
+}
+
+// ===== Shared view =====
+const ProfileView = ({ data, editable, onReload, setUser, currentUser }) => {
+  const [editing, setEditing] = useState({ name: false, bio: false, socials: false, avatar: false });
+  const [draft, setDraft] = useState({ display_name: data.display_name, bio: data.bio, socials: { ...(data.socials || {}) } });
+  const [toast, setToast] = useState(null);
+  const [showAddClip, setShowAddClip] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+
+  useEffect(() => {
+    setDraft({ display_name: data.display_name, bio: data.bio, socials: { ...(data.socials || {}) } });
+  }, [data]);
+
+  const flash = (msg) => { setToast(msg); setTimeout(() => setToast(null), 1800); };
+
+  const saveField = async (patch) => {
+    const u = await updateProfile(patch);
+    if (setUser) setUser(u);
+    if (onReload) await onReload();
+    flash("Saved");
+  };
+
+  const copyShare = () => {
+    const url = `${window.location.origin}/u/${data.username}`;
+    navigator.clipboard.writeText(url).then(() => flash("Link copied!"));
+  };
+
+  const handleAvatarUpload = async (file) => {
+    if (!file) return;
+    try {
+      const up = await uploadFile(file);
+      const src = `/api/files/${up.path}`;
+      await saveField({ avatar_url: src });
+    } catch { flash("Upload failed"); }
+  };
+
+  const removeClip = async (id) => {
+    await removeFeaturedClip(id);
+    if (onReload) await onReload();
+    flash("Removed");
+  };
+
+  return (
+    <div className={editable ? "" : "max-w-6xl mx-auto px-6 pb-20"} data-testid={editable ? "profile-edit" : "profile-view"}>
+      {toast && (
+        <div className="fixed top-6 right-6 z-50 px-5 py-3 rounded-full font-bold text-sm"
+             style={{ background: "#2CFF05", color: "#000", boxShadow: "0 4px 0 #000" }} data-testid="profile-toast">
+          {toast}
+        </div>
+      )}
+
+      {/* HERO */}
+      <section className={`${editable ? "oc-card-portfolio" : "oc-card-portfolio"} mb-8`} data-testid="hero">
+        <div className="flex flex-col md:flex-row items-start gap-7">
+          <div className="relative flex-shrink-0">
+            <img src={data.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${data.display_name || data.name}`}
+                 className="w-32 h-32 md:w-40 md:h-40 rounded-2xl object-cover border-2 border-[#2CFF05]"
+                 alt="" data-testid="profile-avatar" />
+            {editable && (
+              <label className="absolute -bottom-2 -right-2 w-10 h-10 rounded-full bg-[#2CFF05] text-black border-2 border-black flex items-center justify-center cursor-pointer hover:scale-110 transition-transform"
+                     data-testid="avatar-upload">
+                <Pencil size={16} />
+                <input type="file" accept="image/*" className="hidden"
+                       onChange={e => handleAvatarUpload(e.target.files[0])} />
+              </label>
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0 w-full">
+            {/* display name */}
+            {editing.name ? (
+              <div className="flex items-center gap-2">
+                <input value={draft.display_name || ""}
+                       onChange={e => setDraft({ ...draft, display_name: e.target.value })}
+                       className="bg-transparent border-b-2 border-[#2CFF05] font-display text-3xl md:text-5xl font-black text-white outline-none flex-1"
+                       data-testid="name-input" />
+                <button onClick={async () => { await saveField({ display_name: draft.display_name }); setEditing({ ...editing, name: false }); }}
+                        className="text-[#2CFF05]"><Check /></button>
+                <button onClick={() => setEditing({ ...editing, name: false })} className="text-[#2D2D2D]"><X /></button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 flex-wrap">
+                <h1 className="font-display text-3xl md:text-5xl font-black text-white tracking-tight uppercase break-words"
+                    data-testid="display-name">{data.display_name || data.name}</h1>
+                {editable && (
+                  <button onClick={() => setEditing({ ...editing, name: true })} className="text-[#2D2D2D] hover:text-[#2CFF05]"
+                          data-testid="edit-name-btn"><Pencil size={16} /></button>
+                )}
+              </div>
+            )}
+
+            <div className="mt-3 flex items-center gap-3 flex-wrap">
+              <p className="font-mono text-sm text-[#2CFF05]" data-testid="username">@{data.username}</p>
+              <span className="oc-chip border border-[#2D2D2D] text-[#2CFF05]" style={{ background: "transparent" }}>
+                {data.role || "—"}
+              </span>
+            </div>
+
+            {/* bio */}
+            <div className="mt-4">
+              {editing.bio ? (
+                <div>
+                  <textarea value={draft.bio || ""}
+                            maxLength={160}
+                            onChange={e => setDraft({ ...draft, bio: e.target.value })}
+                            rows={2}
+                            className="w-full p-3 bg-black border-2 border-[#2CFF05] rounded-lg text-white resize-none"
+                            data-testid="bio-input" />
+                  <div className="flex items-center justify-between mt-2">
+                    <span className="font-mono text-[10px] text-[#2D2D2D]">{(draft.bio || "").length}/160</span>
+                    <div className="flex gap-2">
+                      <button onClick={() => setEditing({ ...editing, bio: false })} className="font-mono text-xs text-[#2D2D2D]">CANCEL</button>
+                      <button onClick={async () => { await saveField({ bio: draft.bio }); setEditing({ ...editing, bio: false }); }}
+                              className="font-mono text-xs text-[#2CFF05]">SAVE</button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2">
+                  <p className="text-base text-gray-300 max-w-2xl" data-testid="bio-text">
+                    {data.bio || (editable ? <span className="italic text-[#2D2D2D]">Add a bio…</span> : "")}
+                  </p>
+                  {editable && (
+                    <button onClick={() => setEditing({ ...editing, bio: true })} className="text-[#2D2D2D] hover:text-[#2CFF05] mt-1"
+                            data-testid="edit-bio-btn"><Pencil size={14} /></button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-6 flex items-center gap-3">
+              <button onClick={copyShare} className="oc-btn oc-btn-primary" data-testid="share-btn">
+                <Share2 size={16} /> Share profile
+              </button>
+              {editable && (
+                <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">
+                  /u/{data.username}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* PORTFOLIO METRICS */}
+      <section className="grid sm:grid-cols-2 gap-5 mb-8" data-testid="metrics">
+        <div className="oc-card-portfolio">
+          <p className="font-mono text-[10px] tracking-[0.3em] text-[#2D2D2D]">TOTAL VIEWS GENERATED</p>
+          <p className="font-display text-5xl md:text-6xl font-black mt-2 text-white">{fmtViews(data.total_views_generated)}</p>
+          <p className="font-mono text-xs text-[#2CFF05] mt-2">↗ ALL-TIME</p>
+        </div>
+        <div className="oc-card-portfolio">
+          <p className="font-mono text-[10px] tracking-[0.3em] text-[#2D2D2D]">OUTCLIP POINTS EARNED</p>
+          <p className="font-display text-5xl md:text-6xl font-black mt-2 text-white">{fmt(data.total_points_earned)}</p>
+          <p className="font-mono text-xs text-[#2CFF05] mt-2">LIFETIME</p>
+        </div>
+      </section>
+
+      {/* SOCIALS */}
+      <section className="oc-card-portfolio mb-8" data-testid="socials">
+        <h3 className="font-display text-2xl font-black text-white mb-5">Socials</h3>
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+          {PLATFORMS.map(({ key, label, Icon, color }) => {
+            const url = (data.socials || {})[key];
+            if (!editable && !url) return null;
+            return (
+              <SocialItem key={key} editable={editable} platformKey={key} label={label} Icon={Icon} color={color}
+                          url={url}
+                          onSave={async (v) => {
+                            const next = { ...(data.socials || {}), [key]: v };
+                            await saveField({ socials: next });
+                          }} />
+            );
+          })}
+        </div>
+        {!editable && Object.values(data.socials || {}).filter(Boolean).length === 0 && (
+          <p className="font-mono text-xs tracking-[0.2em] text-[#2D2D2D] py-4">NO SOCIALS LISTED</p>
+        )}
+      </section>
+
+      {/* BEST CLIPS */}
+      <section className="mb-8" data-testid="featured-clips">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="font-display text-3xl font-black text-white">Best Clips</h2>
+          {editable && (data.featured_clips?.length || 0) < 6 && (
+            <button onClick={() => setShowAddClip(true)} className="oc-btn oc-btn-primary" data-testid="add-clip-btn">
+              <Plus size={16} /> Add clip
+            </button>
+          )}
+        </div>
+        {(data.featured_clips || []).length === 0 ? (
+          <div className="oc-card-portfolio text-center py-14" data-testid="clips-empty">
+            <p className="font-mono text-xs tracking-[0.25em] text-[#2D2D2D]">NO FEATURED CLIPS YET</p>
+            {editable && <p className="text-sm text-gray-400 mt-2">Add up to 6 of your best clips.</p>}
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-5">
+            {(data.featured_clips || []).map(c => (
+              <FeaturedClipCard key={c.id} clip={c} editable={editable} onRemove={() => removeClip(c.id)} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* AWARDS */}
+      <section className="mb-8" data-testid="awards">
+        <h2 className="font-display text-3xl font-black text-white mb-4">Awards</h2>
+        <div className="flex gap-4 overflow-x-auto pb-3 -mx-2 px-2" data-testid="awards-row">
+          {(data.badges || []).map(b => (
+            <div key={b.id}
+                 className="flex-shrink-0 w-52 oc-card-portfolio relative"
+                 style={{ opacity: b.earned ? 1 : 0.4, borderColor: b.earned ? "#2CFF05" : "#2D2D2D" }}
+                 data-testid={`badge-${b.id}`}>
+              {!b.earned && <Lock size={14} className="absolute top-3 right-3 text-[#2D2D2D]" />}
+              <div className="text-4xl">{b.icon}</div>
+              <p className="font-display font-black text-lg mt-2 text-white">{b.name}</p>
+              <p className="text-xs text-gray-400 mt-1">{b.description}</p>
+              {b.earned && <p className="font-mono text-[10px] tracking-[0.2em] text-[#2CFF05] mt-3">EARNED</p>}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* CAMPAIGN HISTORY — edit only */}
+      {editable && (
+        <section data-testid="campaign-history">
+          <button onClick={() => setShowHistory(!showHistory)}
+                  className="oc-btn oc-btn-ghost border-[#2D2D2D] text-white hover:bg-[#2D2D2D]" data-testid="toggle-history">
+            View Campaign History {showHistory ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </button>
+          {showHistory && (
+            <div className="mt-4 oc-card-portfolio">
+              {(data.campaign_history || []).length === 0 ? (
+                <p className="font-mono text-xs tracking-[0.2em] text-[#2D2D2D] py-6 text-center">NO CAMPAIGN HISTORY YET</p>
+              ) : (
+                <table className="w-full text-sm" data-testid="history-table">
+                  <thead>
+                    <tr className="text-left font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">
+                      <th className="pb-3">CAMPAIGN</th>
+                      <th className="pb-3 text-right">RANK</th>
+                      <th className="pb-3 text-right">POINTS</th>
+                      <th className="pb-3 text-right">PAYOUT</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.campaign_history.map(h => (
+                      <tr key={h.campaign_id} className="border-t border-[#2D2D2D]">
+                        <td className="py-3 text-white">{h.title}</td>
+                        <td className="py-3 text-right font-display font-black text-[#2CFF05]">{h.rank ? `#${h.rank}` : "—"}</td>
+                        <td className="py-3 text-right text-white">{fmt(h.points)}</td>
+                        <td className="py-3 text-right text-white">₹{fmt(h.payout)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {showAddClip && <AddClipModal onClose={() => setShowAddClip(false)}
+                                    onDone={async () => { setShowAddClip(false); if (onReload) await onReload(); flash("Clip added"); }} />}
+
+      {/* portfolio card style */}
+      <style>{`
+        .oc-card-portfolio { background:#0A0A0A; border:1px solid #2D2D2D; border-radius:16px; padding:1.5rem; transition: border-color .2s; }
+        .oc-card-portfolio:hover { border-color: #2D2D2D; }
+      `}</style>
+    </div>
+  );
+};
+
+// ===== Featured clip card =====
+const FeaturedClipCard = ({ clip, editable, onRemove }) => {
+  const Plat = CLIP_PLATFORMS.find(p => p.value === clip.platform)?.Icon || Youtube;
+  return (
+    <div className="oc-card-portfolio group relative" data-testid={`clip-card-${clip.id}`}>
+      {editable && (
+        <button onClick={onRemove}
+                className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black border border-[#2D2D2D] flex items-center justify-center text-[#BF00FF] opacity-0 group-hover:opacity-100 transition-opacity z-10"
+                data-testid={`remove-clip-${clip.id}`}>
+          <Trash2 size={14} />
+        </button>
+      )}
+      <div className="aspect-video rounded-lg overflow-hidden bg-black border border-[#2D2D2D] mb-4 flex items-center justify-center relative">
+        {clip.thumbnail_url ? (
+          <img src={clip.thumbnail_url} className="w-full h-full object-cover" alt="" />
+        ) : clip.video_url ? (
+          <a href={clip.video_url} target="_blank" rel="noreferrer" className="text-[#2CFF05] hover:scale-110 transition-transform flex flex-col items-center">
+            <ExternalLink size={32} />
+            <span className="font-mono text-[10px] mt-2 tracking-[0.2em]">OPEN VIDEO</span>
+          </a>
+        ) : (
+          <Plat size={48} className="text-[#2D2D2D]" />
+        )}
+        <span className="absolute bottom-3 left-3 oc-chip" style={{ background: "rgba(0,0,0,0.85)", color: "#fff" }}>
+          <Plat size={12} /> {(clip.platform || "").replace("_", " ")}
+        </span>
+      </div>
+      <h3 className="font-display text-lg font-black text-white leading-tight">{clip.title}</h3>
+      <div className="mt-3 flex items-center justify-between">
+        <p className="font-mono text-xs text-gray-400">{fmtViews(clip.views)} views</p>
+        <span className="oc-chip" style={{ background: "#2CFF05", color: "#000" }}>+{fmt(clip.points)} POINTS</span>
+      </div>
+    </div>
+  );
+};
+
+// ===== Social item =====
+const SocialItem = ({ editable, platformKey, label, Icon, color, url, onSave }) => {
+  const [open, setOpen] = useState(false);
+  const [val, setVal] = useState(url || "");
+  const active = !!url;
+  if (!editable) {
+    return (
+      <a href={url} target="_blank" rel="noreferrer"
+         className="oc-card-portfolio hover:border-[#2CFF05] flex items-center gap-3 transition-colors"
+         data-testid={`social-${platformKey}-public`}>
+        <Icon size={20} style={{ color }} />
+        <span className="font-mono text-xs tracking-[0.1em] text-white">{label.toUpperCase()}</span>
+      </a>
+    );
+  }
+  return (
+    <div>
+      {!open ? (
+        <button onClick={() => setOpen(true)}
+                className={`oc-card-portfolio w-full flex items-center gap-3 transition-colors ${active ? "border-[#2CFF05]" : ""}`}
+                style={{ borderColor: active ? "#2CFF05" : "#2D2D2D" }}
+                data-testid={`social-${platformKey}`}>
+          <Icon size={20} style={{ color: active ? "#2CFF05" : color }} />
+          <span className="font-mono text-xs tracking-[0.1em] text-white truncate">{label.toUpperCase()}</span>
+          {active && <Check size={14} className="ml-auto text-[#2CFF05]" />}
+        </button>
+      ) : (
+        <div className="oc-card-portfolio">
+          <div className="flex items-center gap-2 mb-2">
+            <Icon size={18} style={{ color }} />
+            <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">{label.toUpperCase()} URL</span>
+          </div>
+          <input value={val} onChange={e => setVal(e.target.value)}
+                 placeholder={`https://${platformKey}.com/...`}
+                 className="w-full p-2 bg-black border border-[#2D2D2D] rounded text-white text-sm"
+                 data-testid={`social-${platformKey}-input`} />
+          <div className="flex gap-2 mt-2 justify-end">
+            <button onClick={() => { setOpen(false); setVal(url || ""); }} className="font-mono text-xs text-[#2D2D2D]">CANCEL</button>
+            <button onClick={async () => { await onSave(val.trim()); setOpen(false); }}
+                    className="font-mono text-xs text-[#2CFF05]" data-testid={`social-${platformKey}-save`}>SAVE</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ===== Add clip modal =====
+const AddClipModal = ({ onClose, onDone }) => {
+  const [form, setForm] = useState({
+    title: "", platform: "YOUTUBE_SHORTS", views: 0, points: 0, video_url: "", thumbnail_url: "",
+  });
+  const [file, setFile] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (!form.title) return;
+    setBusy(true);
+    try {
+      let thumbnail_url = form.thumbnail_url;
+      if (file) {
+        const up = await uploadFile(file);
+        thumbnail_url = `/api/files/${up.path}`;
+      }
+      await addFeaturedClip({
+        title: form.title, platform: form.platform,
+        views: Number(form.views), points: Number(form.points),
+        video_url: form.video_url || null, thumbnail_url: thumbnail_url || null,
+      });
+      onDone();
+    } catch (e) { alert(e.response?.data?.detail || "Failed"); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="add-clip-modal">
+      <div className="oc-card-portfolio w-full max-w-lg max-h-[90vh] overflow-y-auto">
+        <h2 className="font-display text-2xl font-black text-white mb-4">Add featured clip</h2>
+        <div className="space-y-3">
+          <Field label="CLIP TITLE">
+            <input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className="oc-dark-input" data-testid="add-title" />
+          </Field>
+          <Field label="PLATFORM">
+            <select value={form.platform} onChange={e => setForm({ ...form, platform: e.target.value })} className="oc-dark-input" data-testid="add-platform">
+              {CLIP_PLATFORMS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="VIEW COUNT">
+              <input type="number" value={form.views} onChange={e => setForm({ ...form, views: e.target.value })} className="oc-dark-input" data-testid="add-views" />
+            </Field>
+            <Field label="OUTCLIP POINTS">
+              <input type="number" value={form.points} onChange={e => setForm({ ...form, points: e.target.value })} className="oc-dark-input" data-testid="add-points" />
+            </Field>
+          </div>
+          <Field label="VIDEO URL (optional)">
+            <input value={form.video_url} onChange={e => setForm({ ...form, video_url: e.target.value })}
+                   placeholder="https://youtube.com/shorts/..." className="oc-dark-input" data-testid="add-url" />
+          </Field>
+          <Field label="THUMBNAIL UPLOAD (optional)">
+            <input type="file" accept="image/*" onChange={e => setFile(e.target.files[0])}
+                   className="oc-dark-input" data-testid="add-thumbnail" />
+          </Field>
+        </div>
+        <div className="mt-5 flex gap-3 justify-end">
+          <button onClick={onClose} className="font-mono text-xs text-[#2D2D2D]" data-testid="cancel-add">CANCEL</button>
+          <button onClick={submit} disabled={busy || !form.title} className="oc-btn oc-btn-primary" data-testid="save-add">
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </div>
+        <style>{`.oc-dark-input{width:100%;padding:.6rem .85rem;background:#000;border:1px solid #2D2D2D;border-radius:.5rem;color:#fff;font-size:.9rem;}`}</style>
+      </div>
+    </div>
+  );
+};
+
+const Field = ({ label, children }) => (
+  <label className="block">
+    <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">{label}</span>
+    <div className="mt-1">{children}</div>
+  </label>
+);

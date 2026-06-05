@@ -123,10 +123,67 @@ def calc_points(views: int, retention_pct: float, engagement_pct: float):
 
 # ---------------- YouTube ----------------
 YT_ID_RE = re.compile(r"(?:youtube\.com/(?:shorts/|watch\?v=)|youtu\.be/)([A-Za-z0-9_-]{11})")
+YT_CHANNEL_HANDLE_RE = re.compile(r"youtube\.com/@([A-Za-z0-9._-]+)")
+YT_CHANNEL_ID_RE = re.compile(r"youtube\.com/channel/(UC[A-Za-z0-9_-]{22})")
 
 def yt_video_id(url: str) -> Optional[str]:
     m = YT_ID_RE.search(url or "")
     return m.group(1) if m else None
+
+def fetch_youtube_channel(url_or_handle: str):
+    """Fetch channel info by URL/@handle/UC id. Falls back to manual storage if API key absent."""
+    s = (url_or_handle or "").strip()
+    if not s:
+        return None
+    handle = None
+    channel_id = None
+    m = YT_CHANNEL_ID_RE.search(s)
+    if m:
+        channel_id = m.group(1)
+    else:
+        m = YT_CHANNEL_HANDLE_RE.search(s)
+        if m:
+            handle = m.group(1)
+        elif s.startswith("@"):
+            handle = s[1:]
+        elif s.startswith("UC") and len(s) >= 24:
+            channel_id = s[:24]
+
+    if not YOUTUBE_API_KEY:
+        # Fallback: trust user input, no verification
+        return {
+            "channel_id": channel_id, "handle": handle, "title": handle or "YouTube Channel",
+            "thumbnail": None, "url": s if s.startswith("http") else (f"https://youtube.com/@{handle}" if handle else None),
+            "verified": False,
+        }
+    try:
+        params = {"part": "snippet,statistics", "key": YOUTUBE_API_KEY}
+        if channel_id:
+            params["id"] = channel_id
+        elif handle:
+            params["forHandle"] = "@" + handle
+        else:
+            return None
+        r = requests.get("https://www.googleapis.com/youtube/v3/channels", params=params, timeout=15)
+        r.raise_for_status()
+        items = r.json().get("items", [])
+        if not items:
+            return None
+        it = items[0]
+        sn = it.get("snippet", {})
+        st = it.get("statistics", {})
+        ch_id = it.get("id")
+        return {
+            "channel_id": ch_id, "handle": sn.get("customUrl", handle),
+            "title": sn.get("title", ""),
+            "thumbnail": (sn.get("thumbnails") or {}).get("default", {}).get("url"),
+            "url": f"https://youtube.com/channel/{ch_id}",
+            "subscribers": int(st.get("subscriberCount", 0)) if not st.get("hiddenSubscriberCount") else None,
+            "verified": True,
+        }
+    except Exception as e:
+        logger.warning(f"YouTube channel fetch failed: {e}")
+        return None
 
 def fetch_youtube_stats(url: str):
     vid = yt_video_id(url)
@@ -182,10 +239,24 @@ class SetRoleIn(BaseModel):
 
 class UpdateProfileIn(BaseModel):
     username: Optional[str] = None
+    display_name: Optional[str] = None
     bio: Optional[str] = None
     active_platforms: Optional[List[str]] = None
     is_earnings_public: Optional[bool] = None
     payout_upi: Optional[str] = None
+    avatar_url: Optional[str] = None
+    socials: Optional[dict] = None  # {tiktok, youtube, instagram, twitter, discord}
+
+class FeaturedClipIn(BaseModel):
+    title: str
+    platform: str  # YOUTUBE_SHORTS | TIKTOK | INSTAGRAM_REELS
+    views: int = 0
+    points: float = 0
+    thumbnail_url: Optional[str] = None
+    video_url: Optional[str] = None
+
+class JoinCampaignIn(BaseModel):
+    youtube_channel: str  # URL or @handle
 
 class CashoutIn(BaseModel):
     amount: float
@@ -287,10 +358,128 @@ async def update_profile(payload: UpdateProfileIn, request: Request,
                          authorization: Optional[str] = Header(None)):
     user = await get_current_user(request, session_token, authorization)
     upd = {k: v for k, v in payload.model_dump(exclude_none=True).items()}
+    # username uniqueness
+    if "username" in upd and upd["username"] != user.get("username"):
+        if await db.users.find_one({"username": upd["username"], "user_id": {"$ne": user["user_id"]}}, {"_id": 0}):
+            raise HTTPException(400, "Username already taken")
+    if "bio" in upd and len(upd["bio"]) > 160:
+        raise HTTPException(400, "Bio too long (max 160)")
     if upd:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
     user2 = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
     return clean_doc(user2)
+
+# ---------------- Featured clips on profile ----------------
+@api.post("/profile/featured-clips")
+async def add_featured_clip(payload: FeaturedClipIn, request: Request,
+                            session_token: Optional[str] = Cookie(None),
+                            authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    fc = user.get("featured_clips") or []
+    if len(fc) >= 6:
+        raise HTTPException(400, "Max 6 featured clips")
+    item = dict(payload.model_dump())
+    item["id"] = new_id("fc")
+    fc.append(item)
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"featured_clips": fc}})
+    return item
+
+@api.delete("/profile/featured-clips/{clip_id}")
+async def remove_featured_clip(clip_id: str, request: Request,
+                               session_token: Optional[str] = Cookie(None),
+                               authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    fc = [c for c in (user.get("featured_clips") or []) if c.get("id") != clip_id]
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"featured_clips": fc}})
+    return {"ok": True}
+
+# ---------------- Badges ----------------
+BADGES = [
+    {"id": "first_blood", "name": "First Blood", "icon": "🏆", "description": "Submitted your first clip"},
+    {"id": "viral_hit",   "name": "Viral Hit",   "icon": "⚡", "description": "A clip crossed 100K views"},
+    {"id": "hot_streak",  "name": "Hot Streak",  "icon": "🔥", "description": "Submitted clips in 3 campaigns consecutively"},
+    {"id": "top_3",       "name": "Top 3 Finish","icon": "💎", "description": "Finished Top 3 in any campaign"},
+    {"id": "winner",      "name": "Campaign Winner","icon":"👑", "description": "Finished #1 in a campaign"},
+    {"id": "midnight",    "name": "Midnight Grinder","icon":"🌙","description": "Submitted a clip between 12am–4am"},
+]
+
+async def compute_badges(user_id: str):
+    clips = await db.clips.find({"editor_id": user_id}, {"_id": 0}).to_list(2000)
+    parts = await db.participations.find({"editor_id": user_id}, {"_id": 0}).to_list(2000)
+    earned = set()
+    if clips:
+        earned.add("first_blood")
+    if any(c.get("views", 0) >= 100_000 for c in clips):
+        earned.add("viral_hit")
+    if len(parts) >= 3:
+        earned.add("hot_streak")
+    ranks = [p.get("rank") for p in parts if p.get("rank")]
+    if any(r <= 3 for r in ranks):
+        earned.add("top_3")
+    if any(r == 1 for r in ranks):
+        earned.add("winner")
+    for c in clips:
+        ts = c.get("submitted_at", "")
+        try:
+            hour = datetime.fromisoformat(ts.replace("Z", "+00:00")).hour
+            if 0 <= hour < 4:
+                earned.add("midnight"); break
+        except Exception:
+            pass
+    return [{**b, "earned": b["id"] in earned} for b in BADGES]
+
+# ---------------- Public profile by username ----------------
+async def build_public_profile(user: dict):
+    uid = user["user_id"]
+    clips = await db.clips.find({"editor_id": uid}, {"_id": 0}).to_list(2000)
+    parts = await db.participations.find({"editor_id": uid}, {"_id": 0}).to_list(2000)
+    total_views = sum(c.get("views", 0) for c in clips) + sum((fc.get("views") or 0) for fc in (user.get("featured_clips") or []))
+    total_points = user.get("lifetime_points") or sum(c.get("points", 0) for c in clips)
+    badges = await compute_badges(uid)
+    # campaign history
+    history = []
+    for p in parts:
+        c = await db.campaigns.find_one({"campaign_id": p["campaign_id"]}, {"_id": 0, "campaign_id": 1, "title": 1, "status": 1})
+        if not c: continue
+        history.append({
+            "campaign_id": c["campaign_id"], "title": c["title"], "status": c["status"],
+            "rank": p.get("rank"), "points": p.get("total_points", 0),
+            "payout": p.get("payout_amount", 0),
+        })
+    history.sort(key=lambda x: (x.get("rank") or 999))
+    return {
+        "user_id": uid,
+        "username": user.get("username"),
+        "display_name": user.get("display_name") or user.get("name"),
+        "name": user.get("name"),
+        "avatar_url": user.get("avatar_url"),
+        "bio": user.get("bio", ""),
+        "role": user.get("role"),
+        "socials": user.get("socials") or {},
+        "featured_clips": user.get("featured_clips") or [],
+        "total_views_generated": total_views,
+        "total_points_earned": round(total_points, 2),
+        "badges": badges,
+        "campaign_history": history,
+        "created_at": user.get("created_at"),
+    }
+
+@api.get("/profile/me/full")
+async def my_full_profile(request: Request,
+                          session_token: Optional[str] = Cookie(None),
+                          authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    return await build_public_profile(user)
+
+@api.get("/profile/by-username/{username}")
+async def profile_by_username(username: str):
+    user = await db.users.find_one({"username": username}, {"_id": 0})
+    if not user:
+        raise HTTPException(404, "User not found")
+    p = await build_public_profile(user)
+    # public view: never expose campaign history (per spec)
+    p.pop("campaign_history", None)
+    return p
 
 # ---------------- Upload ----------------
 @api.post("/wallet/cashout")
@@ -482,7 +671,7 @@ async def approve_payout(campaign_id: str, request: Request,
 
 # ---------------- Participations ----------------
 @api.post("/campaigns/{campaign_id}/join")
-async def join_campaign(campaign_id: str, request: Request,
+async def join_campaign(payload: JoinCampaignIn, campaign_id: str, request: Request,
                         session_token: Optional[str] = Cookie(None),
                         authorization: Optional[str] = Header(None)):
     user = await get_current_user(request, session_token, authorization)
@@ -492,13 +681,21 @@ async def join_campaign(campaign_id: str, request: Request,
         raise HTTPException(404, "Not found")
     if c["status"] not in ("OPEN", "CLOSING_SOON"):
         raise HTTPException(400, "Campaign not joinable")
+    channel = fetch_youtube_channel(payload.youtube_channel)
+    if not channel:
+        raise HTTPException(400, "Could not resolve YouTube channel. Paste full channel URL or @handle.")
     existing = await db.participations.find_one({"campaign_id": campaign_id, "editor_id": user["user_id"]}, {"_id": 0})
     if existing:
+        await db.participations.update_one(
+            {"participation_id": existing["participation_id"]},
+            {"$set": {"yt_channel": channel}})
+        existing["yt_channel"] = channel
         return clean_doc(existing)
     doc = {
         "participation_id": new_id("part"),
         "campaign_id": campaign_id,
         "editor_id": user["user_id"],
+        "yt_channel": channel,
         "joined_at": now_iso(),
         "total_points": 0.0,
         "rank": None,
