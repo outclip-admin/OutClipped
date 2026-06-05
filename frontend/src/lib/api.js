@@ -49,3 +49,4 @@ export const uploadFile = (file) => {
 
 // Wallet
 export const cashout = (amount) => api.post("/wallet/cashout", { amount }).then(r => r.data);
+export const listWithdrawals = () => api.get("/wallet/withdrawals").then(r => r.data);

@@ -315,6 +315,14 @@ async def cashout(payload: CashoutIn, request: Request,
     await db.withdrawals.insert_one(dict(rec))
     return {"ok": True, "withdrawal": clean_doc(rec), "remaining_balance": round(bal - amt, 2)}
 
+@api.get("/wallet/withdrawals")
+async def list_withdrawals(request: Request,
+                           session_token: Optional[str] = Cookie(None),
+                           authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    docs = await db.withdrawals.find({"user_id": user["user_id"]}, {"_id": 0}).sort([("created_at", -1)]).to_list(200)
+    return docs
+
 @api.post("/upload")
 async def upload_file(request: Request, file: UploadFile = File(...),
                       session_token: Optional[str] = Cookie(None),
