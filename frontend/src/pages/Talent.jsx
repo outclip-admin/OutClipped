@@ -33,7 +33,7 @@ export default function Talent() {
     listTalent(params).then(setItems);
   };
 
-  useEffect(load, [tier, niche, minViews, minRet, sort]);
+  useEffect(() => { load(); }, [tier, niche, minViews, minRet, sort]);
 
   return (
     <div data-testid="talent-page">

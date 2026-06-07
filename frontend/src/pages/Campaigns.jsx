@@ -38,7 +38,7 @@ export default function Campaigns() {
     listCampaigns(params).then(setItems);
   };
 
-  useEffect(load, [editorTab, status, sort, mine, isEditor]);
+  useEffect(() => { load(); }, [editorTab, status, sort, mine, isEditor]);
 
   return (
     <div data-testid="campaigns-page">

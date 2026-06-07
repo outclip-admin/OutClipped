@@ -20,7 +20,7 @@ export default function CreatorCampaigns() {
   const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const load = () => listCampaigns({ mine: true }).then(setItems);
-  useEffect(load, []);
+  useEffect(() => { load(); }, []);
 
   const active = items.filter(c => ["OPEN", "CLOSING_SOON", "UNDER_REVIEW"].includes(c.status));
   const totalBudget = items.filter(c => c.escrow_funded).reduce((s, c) => s + (c.bounty_pool || 0), 0);
