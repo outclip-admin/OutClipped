@@ -125,21 +125,43 @@ export default function CampaignDetail() {
         </div>
       </div>
 
-      <div className="flex gap-2 mb-6">
-        {["OVERVIEW", "CLIPS", "LEADERBOARD"].map(t => (
+      <div className="flex gap-2 mb-6 flex-wrap">
+        {["OVERVIEW", "BRIEF", "ASSETS", "REWARDS", "LEADERBOARD", "SUBMISSIONS"].map(t => (
           <button key={t} onClick={() => setTab(t)} className={`oc-tab ${tab === t ? "active" : ""}`} data-testid={`tab-${t}`}>{t}</button>
         ))}
       </div>
 
-      {tab === "CLIPS" && <ClipsList clips={clips} />}
+      {tab === "SUBMISSIONS" && <ClipsList clips={clips} />}
       {tab === "LEADERBOARD" && <CampaignBoard rows={lb} meId={user?.user_id} />}
       {tab === "OVERVIEW" && (
-        <div className="oc-card">
-          <h3 className="font-display text-xl font-black mb-3">Points formula</h3>
-          <p className="font-mono text-sm">Points = Views × RetentionMult × EngagementMult × HitMult</p>
-          <p className="text-sm text-[#2D2D2D] mt-2">Reward share = your points ÷ total campaign points. Pool net of {c.platform_fee_percent}% platform fee.</p>
+        <div className="oc-card space-y-4">
+          <div>
+            <h3 className="font-display text-xl font-black">Description</h3>
+            <p className="text-sm whitespace-pre-wrap mt-2">{c.description || "—"}</p>
+          </div>
+          <div className="grid sm:grid-cols-3 gap-3 pt-3 border-t-2 border-black">
+            <div><p className="font-mono text-[10px] text-[#2D2D2D]">START</p><p className="font-display font-black">{(c.start_date || "").slice(0,10)}</p></div>
+            <div><p className="font-mono text-[10px] text-[#2D2D2D]">END</p><p className="font-display font-black">{(c.end_date || "").slice(0,10)}</p></div>
+            <div><p className="font-mono text-[10px] text-[#2D2D2D]">MAX CLIPS / EDITOR</p><p className="font-display font-black">{c.max_clips_per_editor}</p></div>
+          </div>
+          <div className="pt-3 border-t-2 border-black">
+            <h3 className="font-display text-xl font-black">Points formula</h3>
+            <p className="font-mono text-sm mt-2">Points = Views × RetentionMult × EngagementMult × HitMult</p>
+            <p className="text-sm text-[#2D2D2D] mt-2">Reward share = your points ÷ total campaign points. Pool net of {c.platform_fee_percent || 15}% platform fee.</p>
+          </div>
+          {(c.min_duration_days || c.early_close_penalty_pct) && (
+            <div className="pt-3 border-t-2 border-black">
+              <h3 className="font-display text-xl font-black">Lock window</h3>
+              <p className="text-sm text-[#2D2D2D] mt-2">
+                Minimum duration: <b>{c.min_duration_days || 7} days</b> · Early-close penalty: <b>{c.early_close_penalty_pct || 20}%</b>
+              </p>
+            </div>
+          )}
         </div>
       )}
+      {tab === "BRIEF" && <BriefView brief={c.brief || {}} clipGuidelines={c.clip_guidelines} />}
+      {tab === "ASSETS" && <AssetsView assets={c.assets || {}} sourceUrls={c.source_video_urls || []} />}
+      {tab === "REWARDS" && <RewardsView c={c} />}
 
       {showSubmit && <SubmitClipModal campaign={c} onClose={() => setShowSubmit(false)} onDone={async () => { setShowSubmit(false); await refresh(); }} />}
       {showJoin && <JoinModal busy={busy} onClose={() => setShowJoin(false)} onJoin={handleJoin} />}
@@ -239,6 +261,103 @@ const ClipsList = ({ clips }) => (
       </ul>}
   </div>
 );
+
+const BriefView = ({ brief, clipGuidelines }) => {
+  const rows = [
+    ["Objective", brief.objective],
+    ["Target audience", brief.target_audience],
+    ["Content style", brief.content_style],
+    ["Topics to focus on", brief.topics_focus],
+    ["Topics to avoid", brief.topics_avoid],
+    ["Hook style", brief.hook_style],
+    ["Clip length", brief.length_guidelines],
+    ["Caption guidelines", brief.caption_guidelines || clipGuidelines],
+    ["Video type wanted", brief.video_type],
+  ];
+  const hasAny = rows.some(([_, v]) => v);
+  return (
+    <div className="oc-card" data-testid="brief-view">
+      <h3 className="font-display text-xl font-black mb-4">Campaign brief</h3>
+      {!hasAny ? (
+        <p className="font-mono text-xs tracking-[0.2em] py-6 text-center text-[#2D2D2D]">NO BRIEF PROVIDED</p>
+      ) : (
+        <div className="space-y-4">
+          {rows.map(([label, value]) => value ? (
+            <div key={label} className="border-b border-[#2D2D2D] pb-3 last:border-0">
+              <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">{label.toUpperCase()}</p>
+              <p className="text-sm mt-1.5 whitespace-pre-wrap">{value}</p>
+            </div>
+          ) : null)}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const AssetsView = ({ assets, sourceUrls }) => (
+  <div className="oc-card" data-testid="assets-view">
+    <h3 className="font-display text-xl font-black mb-4">Assets</h3>
+    {sourceUrls.length > 0 && (
+      <div className="mb-5">
+        <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D] mb-2">SOURCE VIDEOS</p>
+        <ul className="space-y-1.5">
+          {sourceUrls.map((u, i) => (
+            <li key={i}>
+              <a href={u} target="_blank" rel="noreferrer" className="oc-link font-mono text-sm break-all text-[#BF00FF]">{u}</a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )}
+    {Object.entries({
+      "Raw footage notes": assets.raw_footage,
+      "Logos": assets.logos,
+      "Brand assets": assets.brand_assets,
+      "Additional notes": assets.notes,
+    }).map(([k, v]) => v ? (
+      <div key={k} className="border-t-2 border-black pt-3 mt-3">
+        <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">{k.toUpperCase()}</p>
+        <p className="text-sm mt-1.5 whitespace-pre-wrap break-words">{v}</p>
+      </div>
+    ) : null)}
+    {sourceUrls.length === 0 && !Object.values(assets).some(Boolean) && (
+      <p className="font-mono text-xs tracking-[0.2em] py-6 text-center text-[#2D2D2D]">NO ASSETS UPLOADED</p>
+    )}
+  </div>
+);
+
+const RewardsView = ({ c }) => {
+  const pool = c.bounty_pool || 0;
+  const fee = pool * (c.platform_fee_percent || 15) / 100;
+  const net = pool - fee;
+  const ep = c.editor_pool_pct || 60;
+  const pp = c.performance_pool_pct || 30;
+  const bp = c.bonus_pool_pct || 10;
+  const items = [
+    { label: "CAMPAIGN BUDGET", value: pool, color: "#000", fg: "#fff" },
+    { label: `PLATFORM FEE (${c.platform_fee_percent || 15}%)`, value: fee, color: "#2D2D2D", fg: "#fff" },
+    { label: `EDITOR POOL (${ep}%)`, value: net * ep / 100, color: "#2CFF05", fg: "#000" },
+    { label: `PERFORMANCE POOL (${pp}%)`, value: net * pp / 100, color: "#BF00FF", fg: "#fff" },
+    { label: `BONUS POOL (${bp}%)`, value: net * bp / 100, color: "#fff", fg: "#000" },
+  ];
+  return (
+    <div className="oc-card" data-testid="rewards-view">
+      <h3 className="font-display text-xl font-black mb-4">Reward structure</h3>
+      <div className="grid sm:grid-cols-5 gap-3">
+        {items.map((it, i) => (
+          <div key={i} className="p-4 rounded-lg" style={{ background: it.color, color: it.fg, border: it.color === "#fff" ? "2px solid #000" : "none" }}>
+            <p className="font-mono text-[9px] tracking-[0.15em] opacity-80">{it.label}</p>
+            <p className="font-display text-xl font-black mt-1">₹{fmt(it.value)}</p>
+          </div>
+        ))}
+      </div>
+      <p className="text-sm text-[#2D2D2D] mt-5">
+        Reward per editor = (your points ÷ total campaign points) × Editor Pool. Performance and Bonus pools
+        may be triggered by additional thresholds set by the creator.
+      </p>
+    </div>
+  );
+};
 
 const CampaignBoard = ({ rows, meId }) => (
   <div className="oc-card" data-testid="campaign-leaderboard">

@@ -265,15 +265,26 @@ class CashoutIn(BaseModel):
 
 class CreateCampaignIn(BaseModel):
     title: str
-    content_type: str  # GAMING | PODCAST | COMMENTARY | IRL | SPORTS | OTHER
+    content_type: str
     description: str
-    clip_guidelines: str
+    clip_guidelines: str = ""
     bounty_pool: float
     max_clips_per_editor: int = 10
-    start_date: str  # ISO
+    start_date: str
     end_date: str
-    source_video_urls: List[str] = []  # Google Drive links
+    source_video_urls: List[str] = []
     allowed_platforms: List[str] = ["YOUTUBE_SHORTS", "TIKTOK", "INSTAGRAM_REELS"]
+    # Brief
+    brief: Optional[dict] = None  # { objective, target_audience, content_style, topics_focus, topics_avoid, hook_style, length_guidelines, caption_guidelines, video_type }
+    # Assets
+    assets: Optional[dict] = None  # { drive_links, raw_footage, logos, brand_assets, notes }
+    # Funding split (optional; if absent computed from bounty_pool)
+    editor_pool_pct: float = 60.0
+    performance_pool_pct: float = 30.0
+    bonus_pool_pct: float = 10.0
+    # Lock window
+    min_duration_days: int = 7
+    early_close_penalty_pct: float = 20.0
 
 class SubmitClipIn(BaseModel):
     campaign_id: str
@@ -584,6 +595,8 @@ async def create_campaign(payload: CreateCampaignIn, request: Request,
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "CREATOR")
     cid = new_id("camp")
+    fee = float(payload.bounty_pool) * PLATFORM_FEE / 100.0
+    net = float(payload.bounty_pool) - fee
     doc = {
         "campaign_id": cid,
         "creator_id": user["user_id"],
@@ -594,6 +607,13 @@ async def create_campaign(payload: CreateCampaignIn, request: Request,
         "bounty_pool": float(payload.bounty_pool),
         "max_clips_per_editor": payload.max_clips_per_editor,
         "platform_fee_percent": PLATFORM_FEE,
+        "platform_fee_amount": round(fee, 2),
+        "net_pool": round(net, 2),
+        "editor_pool_pct": payload.editor_pool_pct,
+        "performance_pool_pct": payload.performance_pool_pct,
+        "bonus_pool_pct": payload.bonus_pool_pct,
+        "min_duration_days": payload.min_duration_days,
+        "early_close_penalty_pct": payload.early_close_penalty_pct,
         "escrow_funded": False,
         "escrow_order_id": None,
         "status": "DRAFT",
@@ -601,17 +621,43 @@ async def create_campaign(payload: CreateCampaignIn, request: Request,
         "end_date": payload.end_date,
         "source_video_urls": payload.source_video_urls,
         "allowed_platforms": payload.allowed_platforms,
+        "brief": payload.brief or {},
+        "assets": payload.assets or {},
         "total_points": 0.0,
+        "total_views": 0,
         "created_at": now_iso(),
     }
     await db.campaigns.insert_one(dict(doc))
     return clean_doc(doc)
 
+@api.post("/campaigns/{campaign_id}/clone")
+async def clone_campaign(campaign_id: str, request: Request,
+                         session_token: Optional[str] = Cookie(None),
+                         authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "CREATOR")
+    src = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    if not src:
+        raise HTTPException(404, "Not found")
+    new_doc = dict(src)
+    new_doc["campaign_id"] = new_id("camp")
+    new_doc["creator_id"] = user["user_id"]
+    new_doc["title"] = f"{src['title']} (Copy)"
+    new_doc["status"] = "DRAFT"
+    new_doc["escrow_funded"] = False
+    new_doc["escrow_order_id"] = None
+    new_doc["total_points"] = 0.0
+    new_doc["total_views"] = 0
+    new_doc["created_at"] = now_iso()
+    new_doc.pop("published_at", None)
+    await db.campaigns.insert_one(dict(new_doc))
+    return clean_doc(new_doc)
+
 @api.post("/campaigns/{campaign_id}/publish")
 async def publish_campaign(campaign_id: str, request: Request,
                            session_token: Optional[str] = Cookie(None),
                            authorization: Optional[str] = Header(None)):
-    """MOCK Razorpay escrow funding — instantly funds escrow & opens campaign."""
+    """Publish campaign — debits creator's wallet for the bounty pool (mock escrow)."""
     user = await get_current_user(request, session_token, authorization)
     c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
     if not c:
@@ -620,7 +666,16 @@ async def publish_campaign(campaign_id: str, request: Request,
         raise HTTPException(403, "Not your campaign")
     if c["status"] != "DRAFT":
         raise HTTPException(400, "Already published")
+    bal = float(user.get("wallet_balance", 0))
+    if bal < c["bounty_pool"]:
+        raise HTTPException(400, f"Insufficient wallet balance. Need ₹{c['bounty_pool']:.2f}, have ₹{bal:.2f}. Add funds first.")
     mock_order = f"order_mock_{uuid.uuid4().hex[:10]}"
+    await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"wallet_balance": -c["bounty_pool"]}})
+    await db.transactions.insert_one({
+        "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "CAMPAIGN_FUNDING",
+        "amount": -float(c["bounty_pool"]), "campaign_id": campaign_id,
+        "description": f"Funded campaign '{c['title']}'", "created_at": now_iso(),
+    })
     await db.campaigns.update_one({"campaign_id": campaign_id},
                                   {"$set": {"status": "OPEN", "escrow_funded": True,
                                             "escrow_order_id": mock_order,
@@ -635,14 +690,44 @@ async def cancel_campaign(campaign_id: str, request: Request,
     c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
     if not c or c["creator_id"] != user["user_id"]:
         raise HTTPException(403, "Forbidden")
+    # Early-close penalty if within min_duration window after publish
+    refund = 0.0
+    penalty = 0.0
+    if c.get("escrow_funded"):
+        published = parse_dt(c.get("published_at"))
+        min_days = int(c.get("min_duration_days", 7))
+        early = published and (datetime.now(timezone.utc) - published).days < min_days
+        pool = float(c.get("bounty_pool", 0))
+        if early:
+            penalty_pct = float(c.get("early_close_penalty_pct", 20.0))
+            penalty = round(pool * penalty_pct / 100.0, 2)
+            refund = round(pool - penalty, 2)
+        else:
+            refund = pool
+        if refund > 0:
+            await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"wallet_balance": refund}})
+            await db.transactions.insert_one({
+                "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "REFUND",
+                "amount": refund, "campaign_id": campaign_id,
+                "description": f"Refund for cancelled campaign '{c['title']}'"
+                               + (f" (early-close penalty ₹{penalty:.2f})" if penalty > 0 else ""),
+                "created_at": now_iso(),
+            })
+        if penalty > 0:
+            await db.transactions.insert_one({
+                "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "PENALTY",
+                "amount": -penalty, "campaign_id": campaign_id,
+                "description": f"Early-close penalty ({c.get('early_close_penalty_pct', 20)}%)",
+                "created_at": now_iso(),
+            })
     await db.campaigns.update_one({"campaign_id": campaign_id}, {"$set": {"status": "CANCELLED"}})
-    return {"ok": True}
+    return {"ok": True, "refund": refund, "penalty": penalty}
 
 @api.post("/campaigns/{campaign_id}/approve-payout")
 async def approve_payout(campaign_id: str, request: Request,
                          session_token: Optional[str] = Cookie(None),
                          authorization: Optional[str] = Header(None)):
-    """MOCK payout: computes proportional payouts based on totals and marks COMPLETED."""
+    """Distribute payouts. Refund undistributed remainder to creator wallet."""
     user = await get_current_user(request, session_token, authorization)
     c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
     if not c or c["creator_id"] != user["user_id"]:
@@ -652,11 +737,15 @@ async def approve_payout(campaign_id: str, request: Request,
     await recompute_campaign(campaign_id)
     c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
     total = c.get("total_points", 0.0)
-    pool_net = c["bounty_pool"] * (1 - PLATFORM_FEE / 100.0)
+    fee_amt = float(c["bounty_pool"]) * PLATFORM_FEE / 100.0
+    pool_net = float(c["bounty_pool"]) - fee_amt
     parts = await db.participations.find({"campaign_id": campaign_id}, {"_id": 0}).to_list(1000)
+    distributed = 0.0
     for p in parts:
         share = (p["total_points"] / total) if total > 0 else 0.0
         amount = round(pool_net * share, 2)
+        if amount <= 0: continue
+        distributed += amount
         await db.participations.update_one(
             {"participation_id": p["participation_id"]},
             {"$set": {"reward_share_pct": round(share * 100, 2),
@@ -668,8 +757,220 @@ async def approve_payout(campaign_id: str, request: Request,
             "created_at": now_iso(), "processed_at": now_iso(),
         })
         await db.users.update_one({"user_id": p["editor_id"]}, {"$inc": {"total_earnings": amount}})
+        await db.transactions.insert_one({
+            "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "PAYOUT",
+            "amount": -amount, "campaign_id": campaign_id,
+            "description": f"Payout to editor for '{c['title']}'",
+            "created_at": now_iso(),
+        })
+    # Refund undistributed remainder
+    leftover = round(pool_net - distributed, 2)
+    if leftover > 0:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"wallet_balance": leftover}})
+        await db.transactions.insert_one({
+            "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "REFUND",
+            "amount": leftover, "campaign_id": campaign_id,
+            "description": f"Unused funds refunded from '{c['title']}'",
+            "created_at": now_iso(),
+        })
+    # Platform fee transaction record
+    await db.transactions.insert_one({
+        "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "PLATFORM_FEE",
+        "amount": -round(fee_amt, 2), "campaign_id": campaign_id,
+        "description": f"Platform fee ({PLATFORM_FEE}%) for '{c['title']}'",
+        "created_at": now_iso(),
+    })
     await db.campaigns.update_one({"campaign_id": campaign_id}, {"$set": {"status": "COMPLETED"}})
-    return {"ok": True, "distributed": pool_net}
+    return {"ok": True, "distributed": distributed, "refunded": leftover, "fee": fee_amt}
+
+# ---------------- Creator Wallet ----------------
+class AddFundsIn(BaseModel):
+    amount: float
+
+@api.post("/wallet/add-funds")
+async def add_funds(payload: AddFundsIn, request: Request,
+                    session_token: Optional[str] = Cookie(None),
+                    authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    amt = float(payload.amount)
+    if amt <= 0:
+        raise HTTPException(400, "Amount must be > 0")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"wallet_balance": amt}})
+    await db.transactions.insert_one({
+        "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "TOP_UP",
+        "amount": amt, "description": "Wallet top-up (mock)",
+        "razorpay_payment_id": f"pay_mock_{uuid.uuid4().hex[:10]}",
+        "created_at": now_iso(),
+    })
+    user2 = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return {"ok": True, "balance": user2.get("wallet_balance", 0)}
+
+@api.get("/wallet/transactions")
+async def wallet_transactions(request: Request, limit: int = 100,
+                              session_token: Optional[str] = Cookie(None),
+                              authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    docs = await db.transactions.find({"user_id": user["user_id"]}, {"_id": 0}).sort([("created_at", -1)]).limit(limit).to_list(limit)
+    return docs
+
+@api.get("/wallet/creator-summary")
+async def creator_wallet_summary(request: Request,
+                                 session_token: Optional[str] = Cookie(None),
+                                 authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    camps = await db.campaigns.find({"creator_id": user["user_id"]}, {"_id": 0}).to_list(500)
+    spend = 0.0
+    pending = 0.0
+    in_escrow = 0.0
+    for c in camps:
+        if c.get("escrow_funded"):
+            if c["status"] == "COMPLETED":
+                spend += float(c.get("bounty_pool", 0))
+            elif c["status"] in ("OPEN", "CLOSING_SOON", "UNDER_REVIEW"):
+                in_escrow += float(c.get("bounty_pool", 0))
+                pending += float(c.get("bounty_pool", 0))
+    return {
+        "balance": round(float(user.get("wallet_balance", 0)), 2),
+        "total_spend": round(spend, 2),
+        "in_escrow": round(in_escrow, 2),
+        "pending_payouts": round(pending, 2),
+    }
+
+# ---------------- Creator Dashboard ----------------
+def _tier(points: float) -> str:
+    if points >= 50000: return "DIAMOND"
+    if points >= 20000: return "PLATINUM"
+    if points >= 10000: return "GOLD"
+    if points >= 5000:  return "SILVER"
+    if points >= 1000:  return "BRONZE"
+    return "ROOKIE"
+
+def _elo(points: float) -> int:
+    # simple deterministic mapping
+    return int(1000 + min(points, 50000) * 0.06)
+
+@api.get("/dashboard/creator")
+async def creator_dashboard(request: Request,
+                            session_token: Optional[str] = Cookie(None),
+                            authorization: Optional[str] = Header(None)):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "CREATOR")
+    camps = await db.campaigns.find({"creator_id": user["user_id"]}, {"_id": 0}).to_list(500)
+    camp_ids = [c["campaign_id"] for c in camps]
+    clips = await db.clips.find({"campaign_id": {"$in": camp_ids}}, {"_id": 0}).to_list(5000)
+
+    total_views = sum(c.get("views", 0) for c in clips)
+    total_clips = len(clips)
+    editors_set = {c["editor_id"] for c in clips}
+    avg_ret = round(sum(c.get("retention_pct", 0) for c in clips) / len(clips), 2) if clips else 0.0
+    total_spend = sum(float(c.get("bounty_pool", 0)) for c in camps if c.get("escrow_funded"))
+
+    # Top performing clips
+    top_clips = sorted(clips, key=lambda x: x.get("points", 0), reverse=True)[:6]
+    enriched_clips = []
+    for cl in top_clips:
+        ed = await db.users.find_one({"user_id": cl["editor_id"]}, {"_id": 0, "name": 1, "username": 1, "avatar_url": 1, "user_id": 1})
+        enriched_clips.append({
+            "clip_id": cl["clip_id"], "clip_url": cl["clip_url"], "platform": cl["platform"],
+            "views": cl["views"], "retention_pct": cl["retention_pct"],
+            "engagement_pct": cl["engagement_pct"], "points": cl["points"],
+            "thumbnail": (cl.get("yt_meta") or {}).get("thumbnail"),
+            "editor": clean_doc(ed) if ed else None,
+        })
+
+    # Top editors aggregation
+    by_editor = {}
+    for cl in clips:
+        e = by_editor.setdefault(cl["editor_id"], {"views": 0, "points": 0, "earnings": 0.0, "clips": 0})
+        e["views"] += cl.get("views", 0)
+        e["points"] += cl.get("points", 0)
+        e["clips"] += 1
+    # earnings via participations
+    parts_all = await db.participations.find({"campaign_id": {"$in": camp_ids}}, {"_id": 0}).to_list(5000)
+    for p in parts_all:
+        if p["editor_id"] in by_editor:
+            by_editor[p["editor_id"]]["earnings"] += float(p.get("payout_amount", 0))
+    top_editors = sorted(by_editor.items(), key=lambda x: x[1]["points"], reverse=True)[:6]
+    enriched_editors = []
+    for eid, agg in top_editors:
+        ed = await db.users.find_one({"user_id": eid}, {"_id": 0})
+        lp = float((ed or {}).get("lifetime_points", 0))
+        enriched_editors.append({
+            "editor": clean_doc(ed) if ed else None,
+            "views_generated": agg["views"],
+            "earnings_generated": round(agg["earnings"], 2),
+            "points": round(agg["points"], 2),
+            "elo": _elo(lp), "tier": _tier(lp),
+        })
+
+    # Timeline by month for last 6 months
+    from collections import defaultdict
+    bucket = defaultdict(lambda: {"views": 0, "clips": 0, "points": 0})
+    for cl in clips:
+        ts = cl.get("submitted_at", "")
+        try:
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            key = dt.strftime("%Y-%m")
+            bucket[key]["views"] += cl.get("views", 0)
+            bucket[key]["clips"] += 1
+            bucket[key]["points"] += cl.get("points", 0)
+        except Exception:
+            pass
+    timeline = [{"month": k, **v} for k, v in sorted(bucket.items())][-6:]
+
+    # Content type distribution (for pie)
+    type_dist = defaultdict(int)
+    for c in camps:
+        type_dist[c.get("content_type", "OTHER")] += 1
+
+    return {
+        "stats": {
+            "total_views": total_views,
+            "total_clips": total_clips,
+            "total_editors": len(editors_set),
+            "avg_retention": avg_ret,
+            "total_spend": round(total_spend, 2),
+        },
+        "top_clips": enriched_clips,
+        "top_editors": enriched_editors,
+        "timeline": timeline,
+        "content_type_distribution": [{"name": k, "value": v} for k, v in type_dist.items()],
+    }
+
+# ---------------- Talent (editor discovery) ----------------
+@api.get("/talent")
+async def talent(niche: Optional[str] = None, tier: Optional[str] = None,
+                 min_lifetime_views: int = 0, min_retention: float = 0.0,
+                 sort_by: str = "elo_desc"):
+    users = await db.users.find({"role": "EDITOR"}, {"_id": 0}).to_list(500)
+    out = []
+    for u in users:
+        uid = u["user_id"]
+        clips = await db.clips.find({"editor_id": uid}, {"_id": 0}).to_list(2000)
+        lifetime_views = sum(c.get("views", 0) for c in clips)
+        avg_ret = round(sum(c.get("retention_pct", 0) for c in clips) / len(clips), 2) if clips else 0.0
+        camps_completed = await db.participations.count_documents({"editor_id": uid})
+        lp = float(u.get("lifetime_points", 0))
+        t = _tier(lp)
+        if tier and t != tier: continue
+        if niche and niche.lower() not in (u.get("bio", "") or "").lower(): continue
+        if lifetime_views < min_lifetime_views: continue
+        if avg_ret < min_retention: continue
+        out.append({
+            "user_id": uid, "name": u.get("display_name") or u.get("name"),
+            "username": u.get("username"), "avatar_url": u.get("avatar_url"),
+            "bio": u.get("bio", ""),
+            "lifetime_points": lp, "elo": _elo(lp), "tier": t,
+            "lifetime_views": lifetime_views, "lifetime_earnings": float(u.get("total_earnings", 0)),
+            "avg_retention": avg_ret, "campaigns_completed": camps_completed,
+        })
+    if sort_by == "elo_desc":
+        out.sort(key=lambda x: x["elo"], reverse=True)
+    elif sort_by == "views_desc":
+        out.sort(key=lambda x: x["lifetime_views"], reverse=True)
+    elif sort_by == "retention_desc":
+        out.sort(key=lambda x: x["avg_retention"], reverse=True)
+    return out
 
 # ---------------- Participations ----------------
 @api.post("/campaigns/{campaign_id}/join")

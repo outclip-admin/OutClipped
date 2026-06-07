@@ -5,8 +5,8 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import Landing from "@/pages/Landing";
 import AuthCallback from "@/pages/AuthCallback";
 import Onboarding from "@/pages/Onboarding";
-import Dashboard from "@/pages/Dashboard";
-import Campaigns from "@/pages/Campaigns";
+import DashboardRouter from "@/pages/DashboardRouter";
+import CampaignsRouter from "@/pages/CampaignsRouter";
 import CampaignDetail from "@/pages/CampaignDetail";
 import CreateCampaign from "@/pages/CreateCampaign";
 import Leaderboard from "@/pages/Leaderboard";
@@ -14,6 +14,8 @@ import Resources from "@/pages/Resources";
 import Profile, { PublicProfile } from "@/pages/Profile";
 import Settings from "@/pages/Settings";
 import ContactUs from "@/pages/ContactUs";
+import Talent from "@/pages/Talent";
+import CreatorWallet from "@/pages/CreatorWallet";
 import "@/App.css";
 
 const Protected = ({ children, role }) => {
@@ -34,15 +36,17 @@ function Router() {
       <Route path="/u/:username" element={<PublicProfile />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
       <Route path="/onboarding" element={<OnboardingGate />} />
-      <Route path="/app/dashboard" element={<Protected><AppLayout><Dashboard /></AppLayout></Protected>} />
-      <Route path="/app/campaigns" element={<Protected><AppLayout><Campaigns /></AppLayout></Protected>} />
+      <Route path="/app/dashboard"     element={<Protected><AppLayout><DashboardRouter /></AppLayout></Protected>} />
+      <Route path="/app/campaigns"     element={<Protected><AppLayout><CampaignsRouter /></AppLayout></Protected>} />
       <Route path="/app/campaigns/new" element={<Protected role="CREATOR"><AppLayout><CreateCampaign /></AppLayout></Protected>} />
       <Route path="/app/campaigns/:id" element={<Protected><AppLayout><CampaignDetail /></AppLayout></Protected>} />
-      <Route path="/app/leaderboard" element={<Protected><AppLayout><Leaderboard /></AppLayout></Protected>} />
-      <Route path="/app/resources" element={<Protected><AppLayout><Resources /></AppLayout></Protected>} />
-      <Route path="/app/profile" element={<Protected><AppLayout><Profile /></AppLayout></Protected>} />
-      <Route path="/app/contact" element={<Protected><AppLayout><ContactUs /></AppLayout></Protected>} />
-      <Route path="/app/settings" element={<Protected><AppLayout><Settings /></AppLayout></Protected>} />
+      <Route path="/app/leaderboard"   element={<Protected><AppLayout><Leaderboard /></AppLayout></Protected>} />
+      <Route path="/app/resources"     element={<Protected><AppLayout><Resources /></AppLayout></Protected>} />
+      <Route path="/app/talent"        element={<Protected role="CREATOR"><AppLayout><Talent /></AppLayout></Protected>} />
+      <Route path="/app/wallet"        element={<Protected role="CREATOR"><AppLayout><CreatorWallet /></AppLayout></Protected>} />
+      <Route path="/app/profile"       element={<Protected><AppLayout><Profile /></AppLayout></Protected>} />
+      <Route path="/app/contact"       element={<Protected><AppLayout><ContactUs /></AppLayout></Protected>} />
+      <Route path="/app/settings"      element={<Protected><AppLayout><Settings /></AppLayout></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
