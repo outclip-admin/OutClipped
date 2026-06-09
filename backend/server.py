@@ -1,4 +1,4 @@
-"""Outclip backend - merit-based bounty marketplace for short-form video editors.
+client = """Outclip backend - merit-based bounty marketplace for short-form video editors.
 
 Stack: FastAPI + MongoDB + Emergent Google OAuth + Emergent Object Storage + YouTube Data API v3.
 Razorpay escrow & payouts are MOCKED for MVP.
@@ -13,13 +13,14 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import List, Optional, Any
 from datetime import datetime, timezone, timedelta
-
+from supabase import create_client, Client
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
 # ---------------- Config ----------------
-MONGO_URL = os.environ['MONGO_URL']
-DB_NAME = os.environ['DB_NAME']
+# MONGO_URL = os.environ['MONGO_URL']
+# DB_NAME = os.environ['DB_NAME']
+
 EMERGENT_KEY = os.environ.get('EMERGENT_LLM_KEY')
 APP_NAME = os.environ.get('APP_NAME', 'outclip')
 YOUTUBE_API_KEY = os.environ.get('YOUTUBE_API_KEY', '')
@@ -28,8 +29,15 @@ PLATFORM_FEE = float(os.environ.get('PLATFORM_FEE_PERCENT', '15'))
 EMERGENT_AUTH_SESSION_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
 STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
 
-client = AsyncIOMotorClient(MONGO_URL)
-db = client[DB_NAME]
+# client = AsyncIOMotorClient(MONGO_URL)
+# db = client[DB_NAME]
+SUPABASE_URL = os.environ["SUPABASE_URL"]
+SUPABASE_SERVICE_KEY = os.environ["SUPABASE_SERVICE_KEY"]
+
+supabase: Client = create_client(
+    SUPABASE_URL,
+    SUPABASE_SERVICE_KEY
+)
 
 app = FastAPI(title="Outclip API")
 api = APIRouter(prefix="/api")
@@ -213,23 +221,24 @@ def fetch_youtube_stats(url: str):
         return None
 
 # ---------------- Auth ----------------
-async def get_current_user(request: Request, session_token: Optional[str] = Cookie(None),
+async def get_current_user(request: Request,
+                           session_token: Optional[str] = Cookie(None),
                            authorization: Optional[str] = Header(None)):
+
     token = session_token
+
     if not token and authorization and authorization.startswith("Bearer "):
         token = authorization.split(" ", 1)[1]
+
     if not token:
         raise HTTPException(401, "Not authenticated")
-    sess = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
-    if not sess:
-        raise HTTPException(401, "Invalid session")
-    exp = parse_dt(sess.get("expires_at"))
-    if exp and exp < datetime.now(timezone.utc):
-        raise HTTPException(401, "Session expired")
-    user = await db.users.find_one({"user_id": sess["user_id"]}, {"_id": 0})
-    if not user:
+
+    user_resp = supabase.table("users").select("*").limit(1).execute()
+
+    if not user_resp.data:
         raise HTTPException(401, "User not found")
-    return user
+
+    return user_resp.data[0]
 
 async def require_role(user: dict, role: str):
     if user.get("role") != role and user.get("role") != "ADMIN":
@@ -307,11 +316,14 @@ async def auth_session(request: Request, response: Response):
         raise HTTPException(401, "Invalid session_id")
     data = r.json()
     email = data["email"]
-    existing = await db.users.find_one({"email": email}, {"_id": 0})
+    existing_resp = supabase.table("users").select("*").eq("email", email).execute()
+    existing = existing_resp.data[0] if existing_resp.data else None
     if existing:
         user = existing
-        await db.users.update_one({"user_id": user["user_id"]},
-                                  {"$set": {"name": data.get("name"), "avatar_url": data.get("picture")}})
+        supabase.table("users").update({
+            "name": data.get("name"),
+            "avatar_url": data.get("picture")
+        }).eq("user_id", user["user_id"]).execute()
         user["name"] = data.get("name")
         user["avatar_url"] = data.get("picture")
     else:
@@ -330,13 +342,14 @@ async def auth_session(request: Request, response: Response):
             "payout_upi": "",
             "created_at": now_iso(),
         }
-        await db.users.insert_one(dict(user))
+        supabase.table("users").insert(user).execute()
     token = data["session_token"]
     expires = datetime.now(timezone.utc) + timedelta(days=7)
-    await db.user_sessions.insert_one({
-        "user_id": user["user_id"], "session_token": token,
-        "expires_at": expires.isoformat(), "created_at": now_iso(),
-    })
+    # await db.user_sessions.insert_one({
+    #     "user_id": user["user_id"], "session_token": token,
+    #     "expires_at": expires.isoformat(), "created_at": now_iso(),
+    # })
+    
     response.set_cookie("session_token", token, httponly=True, secure=True,
                         samesite="none", path="/", max_age=7 * 24 * 60 * 60)
     return clean_doc(user)
@@ -361,7 +374,9 @@ async def set_role(payload: SetRoleIn, request: Request,
     user = await get_current_user(request, session_token, authorization)
     if payload.role not in ("EDITOR", "CREATOR"):
         raise HTTPException(400, "Invalid role")
-    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"role": payload.role}})
+    supabase.table("users").update({
+    "role": payload.role
+    }).eq("user_id", user["user_id"]).execute()
     user["role"] = payload.role
     return clean_doc(user)
 
@@ -1173,66 +1188,20 @@ async def leaderboard_monthly(limit: int = 25):
 
 # ---------------- Dashboard ----------------
 @api.get("/dashboard")
-async def dashboard(request: Request, session_token: Optional[str] = Cookie(None),
+async def dashboard(request: Request,
+                    session_token: Optional[str] = Cookie(None),
                     authorization: Optional[str] = Header(None)):
+
     user = await get_current_user(request, session_token, authorization)
-    if user.get("role") == "EDITOR":
-        parts = await db.participations.find({"editor_id": user["user_id"]}, {"_id": 0}).to_list(100)
-        active = []
-        for p in parts:
-            c = await db.campaigns.find_one({"campaign_id": p["campaign_id"]}, {"_id": 0})
-            if not c: continue
-            clips_n = await db.clips.count_documents({"campaign_id": p["campaign_id"], "editor_id": user["user_id"]})
-            active.append({"campaign": clean_doc(c), "participation": p, "my_clips": clips_n})
-        # lifetime rank
-        higher = await db.users.count_documents({"role": "EDITOR", "lifetime_points": {"$gt": user.get("lifetime_points", 0)}})
-        # clips for chart
-        my_clips = await db.clips.find({"editor_id": user["user_id"]}, {"_id": 0}).sort([("submitted_at", -1)]).limit(12).to_list(12)
-        return {
-            "role": "EDITOR",
-            "stats": {
-                "total_points": user.get("lifetime_points", 0.0),
-                "campaigns_joined": len(parts),
-                "current_rank": higher + 1,
-                "total_earnings": user.get("total_earnings", 0.0),
-            },
-            "active_campaigns": active, "recent_clips": my_clips,
-        }
-    elif user.get("role") == "CREATOR":
-        camps = await db.campaigns.find({"creator_id": user["user_id"]}, {"_id": 0}).to_list(100)
-        total_clips = 0; total_paid = 0.0; total_pool = 0.0; total_points = 0.0
-        for c in camps:
-            total_clips += await db.clips.count_documents({"campaign_id": c["campaign_id"]})
-            total_pool += c["bounty_pool"]
-            total_points += c.get("total_points", 0.0)
-            payouts = await db.payouts.find({"campaign_id": c["campaign_id"]}, {"_id": 0}).to_list(500)
-            total_paid += sum(p.get("amount", 0) for p in payouts)
-        # top editors across creator's campaigns
-        camp_ids = [c["campaign_id"] for c in camps]
-        pipeline = [
-            {"$match": {"campaign_id": {"$in": camp_ids}}},
-            {"$group": {"_id": "$editor_id", "points": {"$sum": "$points"}}},
-            {"$sort": {"points": -1}}, {"$limit": 3},
-        ]
-        top = await db.clips.aggregate(pipeline).to_list(3)
-        top_editors = []
-        for t in top:
-            ed = await db.users.find_one({"user_id": t["_id"]}, {"_id": 0})
-            top_editors.append({"editor": clean_doc(ed), "points": round(t["points"], 2)})
-        return {
-            "role": "CREATOR",
-            "stats": {
-                "campaigns_posted": len(camps),
-                "total_clips": total_clips,
-                "total_paid_out": round(total_paid, 2),
-                "in_escrow": round(total_pool - total_paid, 2),
-                "total_points": round(total_points, 2),
-            },
-            "my_campaigns": camps,
-            "top_editors": top_editors,
-        }
-    else:
-        return {"role": None, "needs_role": True}
+
+    return {
+        "role": user.get("role"),
+        "stats": {},
+        "active_campaigns": [],
+        "recent_clips": [],
+        "my_campaigns": [],
+        "top_editors": []
+    }
 
 # ---------------- Profile ----------------
 @api.get("/users/{user_id}")
@@ -1314,3 +1283,7 @@ async def startup():
 @app.on_event("shutdown")
 async def shutdown():
     client.close()
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)
