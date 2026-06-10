@@ -1165,38 +1165,89 @@ async def creator_dashboard(
     }
 
 # ---------------- Talent (editor discovery) ----------------
-@api.get("/talent")
-async def talent(niche: Optional[str] = None, tier: Optional[str] = None,
-                 min_lifetime_views: int = 0, min_retention: float = 0.0,
-                 sort_by: str = "elo_desc"):
-    users = await db.users.find({"role": "EDITOR"}, {"_id": 0}).to_list(500)
+# 1️⃣ Load up to 500 editors
+    users_resp = (
+        supabase.table("users")
+        .select("*")
+        .eq("role", "EDITOR")
+        .limit(500)
+        .execute()
+    )
+    users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", [])
+
     out = []
     for u in users:
         uid = u["user_id"]
-        clips = await db.clips.find({"editor_id": uid}, {"_id": 0}).to_list(2000)
+
+        # 2️⃣ Retrieve up to 2000 clips for this editor
+        clips_resp = (
+            supabase.table("clips")
+            .select("*")
+            .eq("editor_id", uid)
+            .limit(2000)
+            .execute()
+        )
+        clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+
         lifetime_views = sum(c.get("views", 0) for c in clips)
-        avg_ret = round(sum(c.get("retention_pct", 0) for c in clips) / len(clips), 2) if clips else 0.0
-        camps_completed = await db.participations.count_documents({"editor_id": uid})
+        avg_ret = (
+            round(sum(c.get("retention_pct", 0) for c in clips) / len(clips), 2)
+            if clips
+            else 0.0
+        )
+
+        # 3️⃣ Number of campaigns the editor has completed
+        count_resp = (
+            supabase.table("participations")
+            .select("*", count="exact")
+            .eq("editor_id", uid)
+            .execute()
+        )
+        camps_completed = (
+            count_resp.count
+            if hasattr(count_resp, "count")
+            else count_resp.get("count", 0)
+        )
+
         lp = float(u.get("lifetime_points", 0))
         t = _tier(lp)
-        if tier and t != tier: continue
-        if niche and niche.lower() not in (u.get("bio", "") or "").lower(): continue
-        if lifetime_views < min_lifetime_views: continue
-        if avg_ret < min_retention: continue
-        out.append({
-            "user_id": uid, "name": u.get("display_name") or u.get("name"),
-            "username": u.get("username"), "avatar_url": u.get("avatar_url"),
-            "bio": u.get("bio", ""),
-            "lifetime_points": lp, "elo": _elo(lp), "tier": t,
-            "lifetime_views": lifetime_views, "lifetime_earnings": float(u.get("total_earnings", 0)),
-            "avg_retention": avg_ret, "campaigns_completed": camps_completed,
-        })
+
+        # 4️⃣ Apply filters
+        if tier and t != tier:
+            continue
+        if niche and niche.lower() not in (u.get("bio", "") or "").lower():
+            continue
+        if lifetime_views < min_lifetime_views:
+            continue
+        if avg_ret < min_retention:
+            continue
+
+        # 5️⃣ Assemble output entry (exact shape)
+        out.append(
+            {
+                "user_id": uid,
+                "name": u.get("display_name") or u.get("name"),
+                "username": u.get("username"),
+                "avatar_url": u.get("avatar_url"),
+                "bio": u.get("bio", ""),
+                "lifetime_points": lp,
+                "elo": _elo(lp),
+                "tier": t,
+                "lifetime_views": lifetime_views,
+                "lifetime_earnings": float(u.get("total_earnings", 0)),
+                "avg_retention": avg_ret,
+                "campaigns_completed": camps_completed,
+            }
+        )
+
+    # 6️⃣ Sorting according to the requested field
     if sort_by == "elo_desc":
         out.sort(key=lambda x: x["elo"], reverse=True)
     elif sort_by == "views_desc":
         out.sort(key=lambda x: x["lifetime_views"], reverse=True)
     elif sort_by == "retention_desc":
         out.sort(key=lambda x: x["avg_retention"], reverse=True)
+
     return out
 
 # ---------------- Participations ----------------
@@ -1625,22 +1676,72 @@ async def dashboard(request: Request,
 # ---------------- Profile ----------------
 @api.get("/users/{user_id}")
 async def get_user_profile(user_id: str):
-    u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+# 1️⃣ Load base user document
+    user_resp = (
+        supabase.table("users")
+        .select("*")
+        .eq("user_id", user_id)
+        .single()
+        .execute()
+    )
+    u = user_resp.data if hasattr(user_resp, "data") else user_resp.get("data")
     if not u:
         raise HTTPException(404, "Not found")
+
+    # 2️⃣ Editor‑specific data
     if u.get("role") == "EDITOR":
-        clips = await db.clips.find({"editor_id": user_id}, {"_id": 0}).sort([("points", -1)]).limit(12).to_list(12)
-        camps_played = await db.participations.count_documents({"editor_id": user_id})
+        # a) Recent top‑scoring clips (max 12)
+        clips_resp = (
+            supabase.table("clips")
+            .select("*")
+            .eq("editor_id", user_id)
+            .order("points", desc=True)
+            .limit(12)
+            .execute()
+        )
+        clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+        # b) Number of campaigns the editor has participated in
+        count_resp = (
+            supabase.table("participations")
+            .select("*", count="exact")
+            .eq("editor_id", user_id)
+            .execute()
+        )
+        campaigns_played = (
+            count_resp.count
+            if hasattr(count_resp, "count")
+            else count_resp.get("count", 0)
+        )
         u["clips"] = clips
-        u["campaigns_played"] = camps_played
+        u["campaigns_played"] = campaigns_played
+
+    # 3️⃣ Creator‑specific data
     elif u.get("role") == "CREATOR":
-        camps = await db.campaigns.find({"creator_id": user_id}, {"_id": 0}).to_list(50)
+        # a) List of campaigns created by this user (max 50)
+        camps_resp = (
+            supabase.table("campaigns")
+            .select("*")
+            .eq("creator_id", user_id)
+            .limit(50)
+            .execute()
+        )
+        camps = camps_resp.data if hasattr(camps_resp, "data") else camps_resp.get("data", [])
         u["campaigns"] = camps
+        # b) Total amount paid out across all creator's campaigns
         total_paid = 0.0
         for c in camps:
-            payouts = await db.payouts.find({"campaign_id": c["campaign_id"]}, {"_id": 0}).to_list(200)
+            payouts_resp = (
+                supabase.table("payouts")
+                .select("amount")
+                .eq("campaign_id", c["campaign_id"]) 
+                .limit(200)
+                .execute()
+            )
+            payouts = payouts_resp.data if hasattr(payouts_resp, "data") else payouts_resp.get("data", [])
             total_paid += sum(p.get("amount", 0) for p in payouts)
         u["total_paid_out"] = round(total_paid, 2)
+
+    # 4️⃣ Return cleaned document
     return clean_doc(u)
 
 # ---------------- Resources (static seed) ----------------
