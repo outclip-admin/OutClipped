@@ -1233,26 +1233,74 @@ async def talent(niche: Optional[str] = None, tier: Optional[str] = None,
 
 # ---------------- Participations ----------------
 @api.post("/campaigns/{campaign_id}/join")
-async def join_campaign(payload: JoinCampaignIn, campaign_id: str, request: Request,
-                        session_token: Optional[str] = Cookie(None),
-                        authorization: Optional[str] = Header(None)):
+async def join_campaign(
+    payload: JoinCampaignIn,
+    campaign_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """Join a campaign as an editor, linking a YouTube channel."""
+    # ------------------------------------------------------------------
+    # 1️⃣  Authentication & role check
+    # ------------------------------------------------------------------
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "EDITOR")
-    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
-    if not c:
+
+    # ------------------------------------------------------------------
+    # 2️⃣  Load the campaign (Supabase)
+    # ------------------------------------------------------------------
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .single()
+        .execute()
+    )
+    camp = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
+    if not camp:
         raise HTTPException(404, "Not found")
-    if c["status"] not in ("OPEN", "CLOSING_SOON"):
+
+    if camp.get("status") not in ("OPEN", "CLOSING_SOON"):
         raise HTTPException(400, "Campaign not joinable")
+
+    # ------------------------------------------------------------------
+    # 3️⃣  Resolve YouTube channel
+    # ------------------------------------------------------------------
     channel = fetch_youtube_channel(payload.youtube_channel)
     if not channel:
-        raise HTTPException(400, "Could not resolve YouTube channel. Paste full channel URL or @handle.")
-    existing = await db.participations.find_one({"campaign_id": campaign_id, "editor_id": user["user_id"]}, {"_id": 0})
+        raise HTTPException(
+            400,
+            "Could not resolve YouTube channel. Paste full channel URL or @handle.",
+        )
+
+    # ------------------------------------------------------------------
+    # 4️⃣  Check for an existing participation
+    # ------------------------------------------------------------------
+    part_resp = (
+        supabase.table("participations")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .eq("editor_id", user["user_id"])
+        .single()
+        .execute()
+    )
+    existing = part_resp.data if hasattr(part_resp, "data") else part_resp.get("data")
+
     if existing:
-        await db.participations.update_one(
-            {"participation_id": existing["participation_id"]},
-            {"$set": {"yt_channel": channel}})
+        # Update only the YouTube channel field
+        (
+            supabase.table("participations")
+            .update({"yt_channel": channel})
+            .eq("participation_id", existing["participation_id"])
+            .execute()
+        )
         existing["yt_channel"] = channel
         return clean_doc(existing)
+
+    # ------------------------------------------------------------------
+    # 5️⃣  Create a new participation document
+    # ------------------------------------------------------------------
     doc = {
         "participation_id": new_id("part"),
         "campaign_id": campaign_id,
@@ -1265,7 +1313,8 @@ async def join_campaign(payload: JoinCampaignIn, campaign_id: str, request: Requ
         "payout_amount": 0.0,
         "payout_status": "PENDING",
     }
-    await db.participations.insert_one(dict(doc))
+
+    supabase.table("participations").insert(doc).execute()
     return clean_doc(doc)
 
 # ---------------- Clips ----------------
