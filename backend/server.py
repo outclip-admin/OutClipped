@@ -1492,24 +1492,74 @@ async def build_public_profile(user: dict):
 # ---------------- Leaderboard ----------------
 @api.get("/leaderboard/campaign/{campaign_id}")
 async def leaderboard_campaign(campaign_id: str):
-    parts = await db.participations.find({"campaign_id": campaign_id}, {"_id": 0}).sort([("total_points", -1)]).to_list(200)
-    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
-    pool_net = (c["bounty_pool"] * (1 - PLATFORM_FEE / 100.0)) if c else 0.0
-    total = c.get("total_points", 0.0) if c else 0.0
+    # -------------------------------------------------
+    # 1️⃣  Fetch all participations for the campaign,
+    #    ordered by total points (descending).
+    # -------------------------------------------------
+    parts_resp = (
+        supabase.table("participations")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .order("total_points", desc=True)
+        .limit(200)
+        .execute()
+    )
+    parts = parts_resp.data if hasattr(parts_resp, "data") else parts_resp.get("data", [])
+
+    # -------------------------------------------------
+    # 2️⃣  Load the campaign document to compute pool & total.
+    # -------------------------------------------------
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("bounty_pool,total_points")
+        .eq("campaign_id", campaign_id)
+        .single()
+        .execute()
+    )
+    camp = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
+    pool_net = (camp["bounty_pool"] * (1 - PLATFORM_FEE / 100.0)) if camp else 0.0
+    total = camp.get("total_points", 0.0) if camp else 0.0
+
+    # -------------------------------------------------
+    # 3️⃣  Assemble the leaderboard entries.
+    # -------------------------------------------------
     out = []
     for i, p in enumerate(parts, start=1):
-        ed = await db.users.find_one({"user_id": p["editor_id"]}, {"_id": 0, "user_id": 1, "name": 1, "username": 1, "avatar_url": 1})
-        clips = await db.clips.find({"campaign_id": campaign_id, "editor_id": p["editor_id"]}, {"_id": 0}).to_list(100)
-        best = max(clips, key=lambda x: x["points"], default=None)
+        # Editor (user) info
+        editor_resp = (
+            supabase.table("users")
+            .select("user_id,name,username,avatar_url")
+            .eq("user_id", p["editor_id"]).single()
+            .execute()
+        )
+        editor = editor_resp.data if hasattr(editor_resp, "data") else editor_resp.get("data")
+        # Clips submitted by this editor in this campaign
+        clips_resp = (
+            supabase.table("clips")
+            .select("points,views")
+            .eq("campaign_id", campaign_id)
+            .eq("editor_id", p["editor_id"])
+            .limit(100)
+            .execute()
+        )
+        clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+        # Best clip (by points)
+        best = max(clips, key=lambda x: x.get("points", 0), default=None)
+        # Share of total points
         share = (p["total_points"] / total) if total > 0 else 0.0
-        out.append({
-            "rank": i, "editor": clean_doc(ed),
-            "yt_channel": p.get("yt_channel"),
-            "total_points": p["total_points"], "clips_submitted": len(clips),
-            "best_clip": {"points": best["points"], "views": best["views"]} if best else None,
-            "reward_share_pct": round(share * 100, 2),
-            "projected_payout": round(pool_net * share, 2),
-        })
+
+        out.append(
+            {
+                "rank": i,
+                "editor": clean_doc(editor) if editor else None,
+                "yt_channel": p.get("yt_channel"),
+                "total_points": p["total_points"],
+                "clips_submitted": len(clips),
+                "best_clip": {"points": best["points"], "views": best["views"]} if best else None,
+                "reward_share_pct": round(share * 100, 2),
+                "projected_payout": round(pool_net * share, 2),
+            }
+        )
     return out
 
 @api.get("/leaderboard/lifetime")
