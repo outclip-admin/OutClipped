@@ -525,13 +525,21 @@ async def my_full_profile(request: Request,
 
 @api.get("/profile/by-username/{username}")
 async def profile_by_username(username: str):
-    user = await db.users.find_one({"username": username}, {"_id": 0})
+    """
+    Retrieve a public profile by username.
+    Replaces the MongoDB lookup with a Supabase query.
+    """
+    # Fetch the user record from Supabase
+    resp = supabase.table("users").select("*").eq("username", username).execute()
+    user = resp.data[0] if resp.data else None
     if not user:
         raise HTTPException(404, "User not found")
-    p = await build_public_profile(user)
-    # public view: never expose campaign history (per spec)
-    p.pop("campaign_history", None)
-    return p
+    # Build the public profile using existing helper (which may query other tables)
+    public_profile = await build_public_profile(user)
+    # Ensure the campaign history is not exposed per spec
+    public_profile.pop("campaign_history", None)
+    return public_profile
+
 
 # ---------------- Upload ----------------
 @api.post("/wallet/cashout")
@@ -582,22 +590,39 @@ async def list_withdrawals(
     return docs
 
 @api.post("/upload")
-async def upload_file(request: Request, file: UploadFile = File(...),
-                      session_token: Optional[str] = Cookie(None),
-                      authorization: Optional[str] = Header(None)):
+async def upload_file(
+    request: Request,
+    file: UploadFile = File(...),
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """
+    Handle file uploads.
+    Replaces the MongoDB `insert_one` with a Supabase insert.
+    """
     user = await get_current_user(request, session_token, authorization)
+    # Determine file extension and storage path
     ext = (file.filename or "bin").rsplit(".", 1)[-1].lower()
     path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.{ext}"
+    # Read file contents
     data = await file.read()
     if len(data) > 8 * 1024 * 1024:
         raise HTTPException(400, "File too large (max 8MB)")
+    # Store the file in the object storage layer
     result = put_object(path, data, file.content_type or "application/octet-stream")
-    await db.files.insert_one({
-        "file_id": new_id("file"), "owner_id": user["user_id"],
-        "storage_path": result["path"], "original_filename": file.filename,
-        "content_type": file.content_type, "size": result["size"],
-        "is_deleted": False, "created_at": now_iso(),
-    })
+    # Insert metadata into Supabase instead of MongoDB
+    supabase.table("files").insert(
+        {
+            "file_id": new_id("file"),
+            "owner_id": user["user_id"],
+            "storage_path": result["path"],
+            "original_filename": file.filename,
+            "content_type": file.content_type,
+            "size": result["size"],
+            "is_deleted": False,
+            "created_at": now_iso(),
+        }
+    ).execute()
     return {"path": result["path"], "size": result["size"]}
 
 @api.get("/files/{path:path}")
