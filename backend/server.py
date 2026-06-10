@@ -456,30 +456,64 @@ BADGES = [
 ]
 
 async def compute_badges(user_id: str):
-    clips = await db.clips.find({"editor_id": user_id}, {"_id": 0}).to_list(2000)
-    parts = await db.participations.find({"editor_id": user_id}, {"_id": 0}).to_list(2000)
+    """
+    Compute badge earn‑status for a user.
+    Replaces the MongoDB `find` calls with Supabase queries.
+    """
+    # ------------------------------------------------------------------
+    # Fetch the user's clips from Supabase
+    # ------------------------------------------------------------------
+    clips_resp = (
+        supabase.table("clips")
+        .select("*")
+        .eq("editor_id", user_id)
+        .execute()
+    )
+    clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+
+    # ------------------------------------------------------------------
+    # Fetch the user's participations from Supabase
+    # ------------------------------------------------------------------
+    parts_resp = (
+        supabase.table("participations")
+        .select("*")
+        .eq("editor_id", user_id)
+        .execute()
+    )
+    parts = parts_resp.data if hasattr(parts_resp, "data") else parts_resp.get("data", [])
+
+    # ------------------------------------------------------------------
+    # Badge calculation logic (unchanged)
+    # ------------------------------------------------------------------
     earned = set()
+
     if clips:
         earned.add("first_blood")
+
     if any(c.get("views", 0) >= 100_000 for c in clips):
         earned.add("viral_hit")
+
     if len(parts) >= 3:
         earned.add("hot_streak")
+
     ranks = [p.get("rank") for p in parts if p.get("rank")]
     if any(r <= 3 for r in ranks):
         earned.add("top_3")
     if any(r == 1 for r in ranks):
         earned.add("winner")
+
     for c in clips:
         ts = c.get("submitted_at", "")
         try:
             hour = datetime.fromisoformat(ts.replace("Z", "+00:00")).hour
             if 0 <= hour < 4:
-                earned.add("midnight"); break
+                earned.add("midnight")
+                break
         except Exception:
             pass
-    return [{**b, "earned": b["id"] in earned} for b in BADGES]
 
+    # Return the badge list with an `earned` flag per badge
+    return [{**b, "earned": b["id"] in earned} for b in BADGES]
 # ---------------- Public profile by username ----------------
 async def build_public_profile(user: dict):
     uid = user["user_id"]
