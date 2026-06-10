@@ -399,26 +399,50 @@ async def update_profile(payload: UpdateProfileIn, request: Request,
 
 # ---------------- Featured clips on profile ----------------
 @api.post("/profile/featured-clips")
-async def add_featured_clip(payload: FeaturedClipIn, request: Request,
-                            session_token: Optional[str] = Cookie(None),
-                            authorization: Optional[str] = Header(None)):
+async def add_featured_clip(
+    payload: FeaturedClipIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """
+    Add a featured clip to the current user's profile.
+    Replaces the MongoDB `update_one` call with a Supabase update.
+    """
     user = await get_current_user(request, session_token, authorization)
+    # Current list of featured clips (may be empty)
     fc = user.get("featured_clips") or []
     if len(fc) >= 6:
         raise HTTPException(400, "Max 6 featured clips")
+    # Build the new featured‑clip entry
     item = dict(payload.model_dump())
     item["id"] = new_id("fc")
     fc.append(item)
-    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"featured_clips": fc}})
+    # Persist the updated list via Supabase
+    supabase.table("users").update({"featured_clips": fc}).eq(
+        "user_id", user["user_id"]
+    ).execute()
     return item
 
+
 @api.delete("/profile/featured-clips/{clip_id}")
-async def remove_featured_clip(clip_id: str, request: Request,
-                               session_token: Optional[str] = Cookie(None),
-                               authorization: Optional[str] = Header(None)):
+async def remove_featured_clip(
+    clip_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """
+    Remove a featured clip from the current user's profile.
+    Replaces the MongoDB `update_one` call with a Supabase update.
+    """
     user = await get_current_user(request, session_token, authorization)
+    # Filter out the clip to be removed
     fc = [c for c in (user.get("featured_clips") or []) if c.get("id") != clip_id]
-    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"featured_clips": fc}})
+    # Persist the updated list via Supabase
+    supabase.table("users").update({"featured_clips": fc}).eq(
+        "user_id", user["user_id"]
+    ).execute()
     return {"ok": True}
 
 # ---------------- Badges ----------------
@@ -532,12 +556,29 @@ async def cashout(payload: CashoutIn, request: Request,
     await db.withdrawals.insert_one(dict(rec))
     return {"ok": True, "withdrawal": clean_doc(rec), "remaining_balance": round(bal - amt, 2)}
 
+
 @api.get("/wallet/withdrawals")
-async def list_withdrawals(request: Request,
-                           session_token: Optional[str] = Cookie(None),
-                           authorization: Optional[str] = Header(None)):
+async def list_withdrawals(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """
+    List the current user's withdrawal records.
+    Replaces the MongoDB `find` + `sort` call with a Supabase query.
+    """
     user = await get_current_user(request, session_token, authorization)
-    docs = await db.withdrawals.find({"user_id": user["user_id"]}, {"_id": 0}).sort([("created_at", -1)]).to_list(200)
+    # Retrieve withdrawals for the user, most recent first, limit to 200
+    resp = (
+        supabase.table("withdrawals")
+        .select("*")
+        .eq("user_id", user["user_id"])
+        .order("created_at", desc=True)
+        .limit(200)
+        .execute()
+    )
+    # Supabase returns a dict with a `data` key containing the rows
+    docs = resp.data if hasattr(resp, "data") else resp.get("data", [])
     return docs
 
 @api.post("/upload")
