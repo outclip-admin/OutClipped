@@ -704,14 +704,25 @@ async def get_campaign(campaign_id: str):
     return c
 
 @api.post("/campaigns")
-async def create_campaign(payload: CreateCampaignIn, request: Request,
-                          session_token: Optional[str] = Cookie(None),
-                          authorization: Optional[str] = Header(None)):
+async def create_campaign(
+    payload: CreateCampaignIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """
+    Create a new campaign.
+    Replaces the MongoDB `insert_one` with a Supabase insert.
+    """
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "CREATOR")
+
+    # Generate a new campaign ID and calculate platform fees
     cid = new_id("camp")
     fee = float(payload.bounty_pool) * PLATFORM_FEE / 100.0
     net = float(payload.bounty_pool) - fee
+
+    # Assemble the campaign document
     doc = {
         "campaign_id": cid,
         "creator_id": user["user_id"],
@@ -742,7 +753,11 @@ async def create_campaign(payload: CreateCampaignIn, request: Request,
         "total_views": 0,
         "created_at": now_iso(),
     }
-    await db.campaigns.insert_one(dict(doc))
+
+    # Persist the new campaign using Supabase
+    supabase.table("campaigns").insert(doc).execute()
+
+    # Return a cleaned version of the inserted document
     return clean_doc(doc)
 
 @api.post("/campaigns/{campaign_id}/clone")
@@ -932,8 +947,20 @@ async def wallet_transactions(request: Request, limit: int = 100,
 async def creator_wallet_summary(request: Request,
                                  session_token: Optional[str] = Cookie(None),
                                  authorization: Optional[str] = Header(None)):
+    """Return a summary of the creator's wallet balances and pending payouts.
+    Mirrors the original MongoDB implementation, now using Supabase.
+    The campaign query is limited to 500 records to match prior behaviour.
+    """
     user = await get_current_user(request, session_token, authorization)
-    camps = await db.campaigns.find({"creator_id": user["user_id"]}, {"_id": 0}).to_list(500)
+    # Fetch up to 500 campaigns created by the user via Supabase
+    camps_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("creator_id", user["user_id"]) 
+        .limit(500)
+        .execute()
+    )
+    camps = camps_resp.data if hasattr(camps_resp, "data") else camps_resp.get("data", [])
     spend = 0.0
     pending = 0.0
     in_escrow = 0.0
