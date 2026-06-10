@@ -1022,9 +1022,9 @@ async def creator_dashboard(
     )
     clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
 
-    # ------------------------------------------------------------------
+    # ---------------------------------------------------------------------------------------------
     # 4️⃣  Core aggregates
-    # ------------------------------------------------------------------
+    # ---------------------------------------------------------------------------------------------
     total_views = sum(c.get("views", 0) for c in clips)
     total_clips = len(clips)
     editors_set = {c["editor_id"] for c in clips}
@@ -1338,20 +1338,62 @@ async def join_campaign(
 
 # ---------------- Clips ----------------
 async def recompute_campaign(campaign_id: str):
-    clips = await db.clips.find({"campaign_id": campaign_id}, {"_id": 0}).to_list(10000)
-    editor_totals = {}
-    total = 0.0
+    """
+    Recalculate the total points for a campaign and update each editor's
+    participation record (total_points, rank, reward_share_pct) using Supabase.
+    The response shape and business logic are identical to the original MongoDB version.
+    """
+    # ------------------------------------------------------------------
+    # 1️⃣ Fetch all clips for the campaign (max 10 000)
+    # ------------------------------------------------------------------
+    clips_resp = (
+        supabase.table("clips")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .limit(10000)
+        .execute()
+    )
+    clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+
+    # ------------------------------------------------------------------
+    # 2️⃣ Aggregate points per editor and total points
+    # ------------------------------------------------------------------
+    editor_totals: dict[str, float] = {}
+    total_points: float = 0.0
     for clip in clips:
-        editor_totals[clip["editor_id"]] = editor_totals.get(clip["editor_id"], 0.0) + clip["points"]
-        total += clip["points"]
-    await db.campaigns.update_one({"campaign_id": campaign_id}, {"$set": {"total_points": round(total, 2)}})
-    # update participations and ranks
+        pts = clip.get("points", 0.0)
+        editor_id = clip.get("editor_id")
+        editor_totals[editor_id] = editor_totals.get(editor_id, 0.0) + pts
+        total_points += pts
+
+    # ------------------------------------------------------------------
+    # 3️⃣ Update the campaign's total_points field
+    # ------------------------------------------------------------------
+    supabase.table("campaigns") \
+        .update({"total_points": round(total_points, 2)}) \
+        .eq("campaign_id", campaign_id) \
+        .execute()
+
+    # ------------------------------------------------------------------
+    # 4️⃣ Sort editors by points and write participation updates
+    # ------------------------------------------------------------------
     sorted_parts = sorted(editor_totals.items(), key=lambda x: x[1], reverse=True)
     for rank, (editor_id, pts) in enumerate(sorted_parts, start=1):
-        share = (pts / total * 100) if total > 0 else 0.0
-        await db.participations.update_one(
-            {"campaign_id": campaign_id, "editor_id": editor_id},
-            {"$set": {"total_points": round(pts, 2), "rank": rank, "reward_share_pct": round(share, 2)}})
+        share_pct = (pts / total_points * 100) if total_points > 0 else 0.0
+        supabase.table("participations") \
+            .update({
+                "total_points": round(pts, 2),
+                "rank": rank,
+                "reward_share_pct": round(share_pct, 2),
+            }) \
+            .eq("campaign_id", campaign_id) \
+            .eq("editor_id", editor_id) \
+            .execute()
+
+    # ------------------------------------------------------------------
+    # 5️⃣ Nothing to return (implicit None)
+    # ------------------------------------------------------------------
+    return
 
 @api.post("/clips")
 async def submit_clip(payload: SubmitClipIn, request: Request,
