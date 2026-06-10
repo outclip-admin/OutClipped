@@ -514,41 +514,9 @@ async def compute_badges(user_id: str):
 
     # Return the badge list with an `earned` flag per badge
     return [{**b, "earned": b["id"] in earned} for b in BADGES]
-# ---------------- Public profile by username ----------------
-async def build_public_profile(user: dict):
-    uid = user["user_id"]
-    clips = await db.clips.find({"editor_id": uid}, {"_id": 0}).to_list(2000)
-    parts = await db.participations.find({"editor_id": uid}, {"_id": 0}).to_list(2000)
-    total_views = sum(c.get("views", 0) for c in clips) + sum((fc.get("views") or 0) for fc in (user.get("featured_clips") or []))
-    total_points = user.get("lifetime_points") or sum(c.get("points", 0) for c in clips)
-    badges = await compute_badges(uid)
-    # campaign history
-    history = []
-    for p in parts:
-        c = await db.campaigns.find_one({"campaign_id": p["campaign_id"]}, {"_id": 0, "campaign_id": 1, "title": 1, "status": 1})
-        if not c: continue
-        history.append({
-            "campaign_id": c["campaign_id"], "title": c["title"], "status": c["status"],
-            "rank": p.get("rank"), "points": p.get("total_points", 0),
-            "payout": p.get("payout_amount", 0),
-        })
-    history.sort(key=lambda x: (x.get("rank") or 999))
-    return {
-        "user_id": uid,
-        "username": user.get("username"),
-        "display_name": user.get("display_name") or user.get("name"),
-        "name": user.get("name"),
-        "avatar_url": user.get("avatar_url"),
-        "bio": user.get("bio", ""),
-        "role": user.get("role"),
-        "socials": user.get("socials") or {},
-        "featured_clips": user.get("featured_clips") or [],
-        "total_views_generated": total_views,
-        "total_points_earned": round(total_points, 2),
-        "badges": badges,
-        "campaign_history": history,
-        "created_at": user.get("created_at"),
-    }
+# ---------------- Public profile ----------------
+    return clean_doc(doc)
+
 
 @api.get("/profile/me/full")
 async def my_full_profile(request: Request,
@@ -1449,6 +1417,77 @@ async def youtube_fetch(payload: dict, request: Request,
     return {"ok": True, "views": meta["views"], "likes": meta["likes"],
             "comments": meta["comments"], "engagement_pct": engagement,
             "title": meta["title"]}
+
+async def build_public_profile(user: dict):
+    """Return a public profile for the user (Supabase version)."""
+    uid = user["user_id"]
+    # Load editor's clips (Supabase)
+    clips_resp = (
+        supabase.table("clips")
+        .select("*")
+        .eq("editor_id", uid)
+        .limit(2000)
+        .execute()
+    )
+    clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+    # Load editor's participations (Supabase)
+    parts_resp = (
+        supabase.table("participations")
+        .select("*")
+        .eq("editor_id", uid)
+        .limit(2000)
+        .execute()
+    )
+    parts = parts_resp.data if hasattr(parts_resp, "data") else parts_resp.get("data", [])
+    # Core aggregates
+    total_views = sum(c.get("views", 0) for c in clips) + sum((fc.get("views") or 0) for fc in (user.get("featured_clips") or []))
+    total_points = user.get("lifetime_points") or sum(c.get("points", 0) for c in clips)
+    badges = await compute_badges(uid)
+    # Batch fetch campaigns referenced by participations
+    campaign_ids = list({p["campaign_id"] for p in parts if p.get("campaign_id")})
+    campaigns_map: dict[str, dict] = {}
+    if campaign_ids:
+        camps_resp = (
+            supabase.table("campaigns")
+            .select("campaign_id,title,status")
+            .in_("campaign_id", campaign_ids)
+            .execute()
+        )
+        camps = camps_resp.data if hasattr(camps_resp, "data") else camps_resp.get("data", [])
+        campaigns_map = {c["campaign_id"]: c for c in camps}
+    # Assemble campaign history (preserving original shape)
+    history = []
+    for p in parts:
+        cid = p.get("campaign_id")
+        c = campaigns_map.get(cid)
+        if not c:
+            continue
+        history.append({
+            "campaign_id": c["campaign_id"],
+            "title": c["title"],
+            "status": c["status"],
+            "rank": p.get("rank"),
+            "points": p.get("total_points", 0),
+            "payout": p.get("payout_amount", 0),
+        })
+    history.sort(key=lambda x: (x.get("rank") or 999))
+    # Return the exact payload expected by the client
+    return {
+        "user_id": uid,
+        "username": user.get("username"),
+        "display_name": user.get("display_name") or user.get("name"),
+        "name": user.get("name"),
+        "avatar_url": user.get("avatar_url"),
+        "bio": user.get("bio", ""),
+        "role": user.get("role"),
+        "socials": user.get("socials") or {},
+        "featured_clips": user.get("featured_clips") or [],
+        "total_views_generated": total_views,
+        "total_points_earned": round(total_points, 2),
+        "badges": badges,
+        "campaign_history": history,
+        "created_at": user.get("created_at"),
+    }
 
 # ---------------- Leaderboard ----------------
 @api.get("/leaderboard/campaign/{campaign_id}")
