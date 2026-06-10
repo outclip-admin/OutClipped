@@ -362,8 +362,6 @@ async def auth_me(request: Request, session_token: Optional[str] = Cookie(None),
 
 @api.post("/auth/logout")
 async def auth_logout(response: Response, session_token: Optional[str] = Cookie(None)):
-    if session_token:
-        await db.user_sessions.delete_one({"session_token": session_token})
     response.delete_cookie("session_token", path="/")
     return {"ok": True}
 
@@ -388,13 +386,15 @@ async def update_profile(payload: UpdateProfileIn, request: Request,
     upd = {k: v for k, v in payload.model_dump(exclude_none=True).items()}
     # username uniqueness
     if "username" in upd and upd["username"] != user.get("username"):
-        if await db.users.find_one({"username": upd["username"], "user_id": {"$ne": user["user_id"]}}, {"_id": 0}):
+        dup = supabase.table("users").select("user_id").eq("username", upd["username"]).neq("user_id", user["user_id"]).execute()
+        if dup.data:
             raise HTTPException(400, "Username already taken")
     if "bio" in upd and len(upd["bio"]) > 160:
         raise HTTPException(400, "Bio too long (max 160)")
     if upd:
-        await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
-    user2 = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+        supabase.table("users").update(upd).eq("user_id", user["user_id"]).execute()
+    user2_resp = supabase.table("users").select("*").eq("user_id", user["user_id"]).execute()
+    user2 = user2_resp.data[0] if user2_resp.data else {}
     return clean_doc(user2)
 
 # ---------------- Featured clips on profile ----------------
