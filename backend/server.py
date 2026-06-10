@@ -577,26 +577,48 @@ async def profile_by_username(username: str):
 
 # ---------------- Upload ----------------
 @api.post("/wallet/cashout")
-async def cashout(payload: CashoutIn, request: Request,
-                  session_token: Optional[str] = Cookie(None),
-                  authorization: Optional[str] = Header(None)):
-    """MOCK cashout — debits user's total_earnings and creates a withdrawal record."""
+async def cashout(
+    payload: CashoutIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """MOCK cashout — debits the user's `total_earnings` and creates a withdrawal record.
+    """
     user = await get_current_user(request, session_token, authorization)
+
     amt = float(payload.amount)
     if amt <= 0:
         raise HTTPException(400, "Amount must be > 0")
+
     bal = float(user.get("total_earnings", 0))
     if amt > bal:
-        raise HTTPException(400, f"Insufficient balance. Available: ₹{bal:.2f}")
-    await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"total_earnings": -amt}})
+        raise HTTPException(
+            400, f"Insufficient balance. Available: ₹{bal:.2f}"
+        )
+
+    # ---- Update the user's balance (non‑atomic) ----
+    new_balance = round(bal - amt, 2)
+    supabase.table("users").update(
+        {"total_earnings": new_balance}
+    ).eq("user_id", user["user_id"]).execute()
+
+    # ---- Record the withdrawal ----
     rec = {
-        "withdrawal_id": new_id("wd"), "user_id": user["user_id"],
-        "amount": round(amt, 2), "status": "COMPLETED",
+        "withdrawal_id": new_id("wd"),
+        "user_id": user["user_id"],
+        "amount": round(amt, 2),
+        "status": "COMPLETED",
         "razorpay_payout_id": f"pout_mock_{uuid.uuid4().hex[:8]}",
         "created_at": now_iso(),
     }
-    await db.withdrawals.insert_one(dict(rec))
-    return {"ok": True, "withdrawal": clean_doc(rec), "remaining_balance": round(bal - amt, 2)}
+    supabase.table("withdrawals").insert(rec).execute()
+
+    return {
+        "ok": True,
+        "withdrawal": clean_doc(rec),
+        "remaining_balance": new_balance,
+    }
 
 
 @api.get("/wallet/withdrawals")
@@ -992,64 +1014,151 @@ def _elo(points: float) -> int:
     return int(1000 + min(points, 50000) * 0.06)
 
 @api.get("/dashboard/creator")
-async def creator_dashboard(request: Request,
-                            session_token: Optional[str] = Cookie(None),
-                            authorization: Optional[str] = Header(None)):
+async def creator_dashboard(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """
+    Creator dashboard – returns the exact same payload shape as the original
+    MongoDB implementation, but all data is fetched via Supabase.
+    """
+    # ------------------------------------------------------------------
+    # 1️⃣  Authentication & role check
+    # ------------------------------------------------------------------
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "CREATOR")
-    camps = await db.campaigns.find({"creator_id": user["user_id"]}, {"_id": 0}).to_list(500)
-    camp_ids = [c["campaign_id"] for c in camps]
-    clips = await db.clips.find({"campaign_id": {"$in": camp_ids}}, {"_id": 0}).to_list(5000)
 
+    # ------------------------------------------------------------------
+    # 2️⃣  Load creator's campaigns (limit 500)
+    # ------------------------------------------------------------------
+    camps_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("creator_id", user["user_id"])
+        .limit(500)
+        .execute()
+    )
+    camps = camps_resp.data if hasattr(camps_resp, "data") else camps_resp.get("data", [])
+    camp_ids = [c["campaign_id"] for c in camps]
+
+    # ------------------------------------------------------------------
+    # 3️⃣  Load all clips for those campaigns (limit 5 000)
+    # ------------------------------------------------------------------
+    clips_resp = (
+        supabase.table("clips")
+        .select("*")
+        .in_("campaign_id", camp_ids)
+        .limit(5000)
+        .execute()
+    )
+    clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+
+    # ------------------------------------------------------------------
+    # 4️⃣  Core aggregates
+    # ------------------------------------------------------------------
     total_views = sum(c.get("views", 0) for c in clips)
     total_clips = len(clips)
     editors_set = {c["editor_id"] for c in clips}
-    avg_ret = round(sum(c.get("retention_pct", 0) for c in clips) / len(clips), 2) if clips else 0.0
-    total_spend = sum(float(c.get("bounty_pool", 0)) for c in camps if c.get("escrow_funded"))
+    avg_retention = (
+        round(sum(c.get("retention_pct", 0) for c in clips) / len(clips), 2)
+        if clips
+        else 0.0
+    )
+    total_spend = sum(
+        float(c.get("bounty_pool", 0)) for c in camps if c.get("escrow_funded")
+    )
 
-    # Top performing clips
+    # ------------------------------------------------------------------
+    # 5️⃣  Top performing clips (max 6) with projected editor info
+    # ------------------------------------------------------------------
     top_clips = sorted(clips, key=lambda x: x.get("points", 0), reverse=True)[:6]
     enriched_clips = []
     for cl in top_clips:
-        ed = await db.users.find_one({"user_id": cl["editor_id"]}, {"_id": 0, "name": 1, "username": 1, "avatar_url": 1, "user_id": 1})
-        enriched_clips.append({
-            "clip_id": cl["clip_id"], "clip_url": cl["clip_url"], "platform": cl["platform"],
-            "views": cl["views"], "retention_pct": cl["retention_pct"],
-            "engagement_pct": cl["engagement_pct"], "points": cl["points"],
-            "thumbnail": (cl.get("yt_meta") or {}).get("thumbnail"),
-            "editor": clean_doc(ed) if ed else None,
-        })
+        editor_resp = (
+            supabase.table("users")
+            .select("user_id,name,username,avatar_url")
+            .eq("user_id", cl["editor_id"])
+            .single()
+            .execute()
+        )
+        ed = editor_resp.data if hasattr(editor_resp, "data") else editor_resp.get("data")
+        enriched_clips.append(
+            {
+                "clip_id": cl.get("clip_id"),
+                "clip_url": cl.get("clip_url"),
+                "platform": cl.get("platform"),
+                "views": cl.get("views"),
+                "retention_pct": cl.get("retention_pct"),
+                "engagement_pct": cl.get("engagement_pct"),
+                "points": cl.get("points"),
+                "thumbnail": (cl.get("yt_meta") or {}).get("thumbnail"),
+                "editor": clean_doc(ed) if ed else None,
+            }
+        )
 
-    # Top editors aggregation
-    by_editor = {}
+    # ------------------------------------------------------------------
+    # 6️⃣  Top editors aggregation + earnings via participations
+    # ------------------------------------------------------------------
+    by_editor: dict[str, dict] = {}
     for cl in clips:
-        e = by_editor.setdefault(cl["editor_id"], {"views": 0, "points": 0, "earnings": 0.0, "clips": 0})
-        e["views"] += cl.get("views", 0)
-        e["points"] += cl.get("points", 0)
-        e["clips"] += 1
-    # earnings via participations
-    parts_all = await db.participations.find({"campaign_id": {"$in": camp_ids}}, {"_id": 0}).to_list(5000)
+        agg = by_editor.setdefault(
+            cl["editor_id"],
+            {"views": 0, "points": 0, "earnings": 0.0, "clips": 0},
+        )
+        agg["views"] += cl.get("views", 0)
+        agg["points"] += cl.get("points", 0)
+        agg["clips"] += 1
+
+    # Earnings: fetch all participations for the creator's campaigns
+    parts_resp = (
+        supabase.table("participations")
+        .select("*")
+        .in_("campaign_id", camp_ids)
+        .limit(5000)
+        .execute()
+    )
+    parts_all = parts_resp.data if hasattr(parts_resp, "data") else parts_resp.get("data", [])
     for p in parts_all:
-        if p["editor_id"] in by_editor:
-            by_editor[p["editor_id"]]["earnings"] += float(p.get("payout_amount", 0))
-    top_editors = sorted(by_editor.items(), key=lambda x: x[1]["points"], reverse=True)[:6]
+        eid = p.get("editor_id")
+        if eid in by_editor:
+            by_editor[eid]["earnings"] += float(p.get("payout_amount", 0))
+
+    top_editors = sorted(
+        by_editor.items(), key=lambda x: x[1]["points"], reverse=True
+    )[:6]
     enriched_editors = []
     for eid, agg in top_editors:
-        ed = await db.users.find_one({"user_id": eid}, {"_id": 0})
+        editor_resp = (
+            supabase.table("users")
+            .select("user_id,name,username,avatar_url,lifetime_points")
+            .eq("user_id", eid)
+            .single()
+            .execute()
+        )
+        ed = editor_resp.data if hasattr(editor_resp, "data") else editor_resp.get("data")
         lp = float((ed or {}).get("lifetime_points", 0))
-        enriched_editors.append({
-            "editor": clean_doc(ed) if ed else None,
-            "views_generated": agg["views"],
-            "earnings_generated": round(agg["earnings"], 2),
-            "points": round(agg["points"], 2),
-            "elo": _elo(lp), "tier": _tier(lp),
-        })
+        enriched_editors.append(
+            {
+                "editor": clean_doc(ed) if ed else None,
+                "views_generated": agg["views"],
+                "earnings_generated": round(agg["earnings"], 2),
+                "points": round(agg["points"], 2),
+                "elo": _elo(lp),
+                "tier": _tier(lp),
+            }
+        )
 
-    # Timeline by month for last 6 months
+    # ------------------------------------------------------------------
+    # 7️⃣  Timeline (last 6 months) – uses `submitted_at` & YYYY‑MM format
+    # ------------------------------------------------------------------
     from collections import defaultdict
+
     bucket = defaultdict(lambda: {"views": 0, "clips": 0, "points": 0})
     for cl in clips:
         ts = cl.get("submitted_at", "")
+        if not ts:
+            continue
         try:
             dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
             key = dt.strftime("%Y-%m")
@@ -1058,25 +1167,33 @@ async def creator_dashboard(request: Request,
             bucket[key]["points"] += cl.get("points", 0)
         except Exception:
             pass
-    timeline = [{"month": k, **v} for k, v in sorted(bucket.items())][-6:]
+    timeline = [{ "month": k, **v } for k, v in sorted(bucket.items())][-6:]
 
-    # Content type distribution (for pie)
+    # ------------------------------------------------------------------
+    # 8️⃣  Content‑type distribution (pie‑chart data)
+    # ------------------------------------------------------------------
     type_dist = defaultdict(int)
     for c in camps:
         type_dist[c.get("content_type", "OTHER")] += 1
+    content_type_distribution = [
+        {"name": k, "value": v} for k, v in type_dist.items()
+    ]
 
+    # ------------------------------------------------------------------
+    # 9️⃣  Assemble final response (exact shape)
+    # ------------------------------------------------------------------
     return {
         "stats": {
             "total_views": total_views,
             "total_clips": total_clips,
             "total_editors": len(editors_set),
-            "avg_retention": avg_ret,
+            "avg_retention": avg_retention,
             "total_spend": round(total_spend, 2),
         },
         "top_clips": enriched_clips,
         "top_editors": enriched_editors,
         "timeline": timeline,
-        "content_type_distribution": [{"name": k, "value": v} for k, v in type_dist.items()],
+        "content_type_distribution": content_type_distribution,
     }
 
 # ---------------- Talent (editor discovery) ----------------
@@ -1239,13 +1356,33 @@ async def submit_clip(payload: SubmitClipIn, request: Request,
 
 @api.get("/clips")
 async def list_clips(campaign_id: Optional[str] = None, editor_id: Optional[str] = None):
-    q = {}
-    if campaign_id: q["campaign_id"] = campaign_id
-    if editor_id: q["editor_id"] = editor_id
-    clips = await db.clips.find(q, {"_id": 0}).sort([("submitted_at", -1)]).to_list(500)
+    """Return up to 500 clips, optionally filtered by campaign or editor,
+    ordered by newest (`submitted_at` descending). Each clip includes a
+    lightweight `editor` sub‑object."""
+    query = supabase.table("clips").select("*")
+    if campaign_id:
+        query = query.eq("campaign_id", campaign_id)
+    if editor_id:
+        query = query.eq("editor_id", editor_id)
+
+    resp = (
+        query.order("submitted_at", desc=True)
+        .limit(500)
+        .execute()
+    )
+    clips = resp.data if hasattr(resp, "data") else resp.get("data", [])
+
     for cl in clips:
-        ed = await db.users.find_one({"user_id": cl["editor_id"]}, {"_id": 0, "user_id": 1, "name": 1, "username": 1, "avatar_url": 1})
+        ed_resp = (
+            supabase.table("users")
+            .select("user_id,name,username,avatar_url")
+            .eq("user_id", cl.get("editor_id"))
+            .single()
+            .execute()
+        )
+        ed = ed_resp.data if hasattr(ed_resp, "data") else ed_resp.get("data")
         cl["editor"] = clean_doc(ed) if ed else None
+
     return clips
 
 @api.post("/youtube/fetch")
@@ -1289,12 +1426,29 @@ async def leaderboard_campaign(campaign_id: str):
 
 @api.get("/leaderboard/lifetime")
 async def leaderboard_lifetime(limit: int = 25):
-    users = await db.users.find({"role": "EDITOR"}, {"_id": 0}).sort([("lifetime_points", -1)]).limit(limit).to_list(limit)
+    """Lifetime editor leaderboard – ordered by `lifetime_points` descending.
+    Returns rank, a cleaned `editor` object, `lifetime_points`, and
+    `total_earnings` for each editor.
+    """
+    resp = (
+        supabase.table("users")
+        .select("*")
+        .eq("role", "EDITOR")
+        .order("lifetime_points", desc=True)
+        .limit(limit)
+        .execute()
+    )
+    users = resp.data if hasattr(resp, "data") else resp.get("data", [])
     out = []
     for i, u in enumerate(users, start=1):
-        out.append({"rank": i, "editor": clean_doc(u),
-                    "lifetime_points": u.get("lifetime_points", 0.0),
-                    "total_earnings": u.get("total_earnings", 0.0)})
+        out.append(
+            {
+                "rank": i,
+                "editor": clean_doc(u),
+                "lifetime_points": u.get("lifetime_points", 0.0),
+                "total_earnings": u.get("total_earnings", 0.0),
+            }
+        )
     return out
 
 @api.get("/leaderboard/monthly")
