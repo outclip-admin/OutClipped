@@ -232,14 +232,30 @@ async def get_current_user(request: Request,
 
     if not token:
         raise HTTPException(401, "Not authenticated")
+    print("TOKEN:", token)
+    sess_resp = (
+        supabase.table("sessions")
+        .select("user_id")
+        .eq("session_token", token)
+        .single()
+        .execute()
+    )
 
-    user_resp = supabase.table("users").select("*").limit(1).execute()
+    if not sess_resp.data:
+        raise HTTPException(401, "Invalid session")
+
+    user_resp = (
+        supabase.table("users")
+        .select("*")
+        .eq("user_id", sess_resp.data["user_id"])
+        .single()
+        .execute()
+    )
 
     if not user_resp.data:
         raise HTTPException(401, "User not found")
 
-    return user_resp.data[0]
-
+    return user_resp.data
 async def require_role(user: dict, role: str):
     if user.get("role") != role and user.get("role") != "ADMIN":
         raise HTTPException(403, f"Requires role: {role}")
@@ -349,7 +365,12 @@ async def auth_session(request: Request, response: Response):
     #     "user_id": user["user_id"], "session_token": token,
     #     "expires_at": expires.isoformat(), "created_at": now_iso(),
     # })
-    
+    supabase.table("sessions").insert({
+        "session_token": token,
+        "user_id": user["user_id"],
+        "expires_at": expires.isoformat(),
+        "created_at": now_iso(),
+    }).execute()
     response.set_cookie("session_token", token, httponly=True, secure=True,
                         samesite="none", path="/", max_age=7 * 24 * 60 * 60)
     return clean_doc(user)
