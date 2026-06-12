@@ -224,21 +224,40 @@ def fetch_youtube_stats(url: str):
 async def get_current_user(request: Request,
                            session_token: Optional[str] = Cookie(None),
                            authorization: Optional[str] = Header(None)):
-
+    # Extract token from cookie or Authorization header
     token = session_token
-
     if not token and authorization and authorization.startswith("Bearer "):
         token = authorization.split(" ", 1)[1]
 
     if not token:
         raise HTTPException(401, "Not authenticated")
 
-    user_resp = supabase.table("users").select("*").limit(1).execute()
+    # Look up the session record in Supabase
+    sess_resp = supabase.table("sessions") \
+        .select("user_id, expires_at") \
+        .eq("session_token", token) \
+        .single() \
+        .execute()
+
+    if not sess_resp.data:
+        raise HTTPException(401, "Invalid session token")
+
+    # Optional expiry check (commented out)
+    # if datetime.fromisoformat(sess_resp.data["expires_at"]) < datetime.now(timezone.utc):
+    #     raise HTTPException(401, "Session expired")
+
+    user_id = sess_resp.data["user_id"]
+    # Fetch the user record
+    user_resp = supabase.table("users") \
+        .select("*") \
+        .eq("user_id", user_id) \
+        .single() \
+        .execute()
 
     if not user_resp.data:
         raise HTTPException(401, "User not found")
 
-    return user_resp.data[0]
+    return user_resp.data
 
 async def require_role(user: dict, role: str):
     if user.get("role") != role and user.get("role") != "ADMIN":
@@ -316,6 +335,9 @@ async def auth_session(request: Request, response: Response):
         raise HTTPException(401, "Invalid session_id")
     data = r.json()
     email = data["email"]
+    token = data.get("session_token")
+    expires = datetime.now(timezone.utc) + timedelta(days=7)
+    print("EMAIL FROM EMERGENT:", email)
     existing_resp = supabase.table("users").select("*").eq("email", email).execute()
     existing = existing_resp.data[0] if existing_resp.data else None
     if existing:
@@ -343,13 +365,16 @@ async def auth_session(request: Request, response: Response):
             "created_at": now_iso(),
         }
         supabase.table("users").insert(user).execute()
-    token = data["session_token"]
-    expires = datetime.now(timezone.utc) + timedelta(days=7)
-    # await db.user_sessions.insert_one({
-    #     "user_id": user["user_id"], "session_token": token,
-    #     "expires_at": expires.isoformat(), "created_at": now_iso(),
-    # })
+
     
+    # Store session mapping in Supabase
+    supabase.table("sessions").insert({
+        "session_token": token,
+        "user_id": user["user_id"],
+        "expires_at": expires.isoformat(),
+        "created_at": now_iso(),
+    }).execute()
+
     response.set_cookie("session_token", token, httponly=True, secure=True,
                         samesite="none", path="/", max_age=7 * 24 * 60 * 60)
     return clean_doc(user)
@@ -362,9 +387,13 @@ async def auth_me(request: Request, session_token: Optional[str] = Cookie(None),
 
 @api.post("/auth/logout")
 async def auth_logout(response: Response, session_token: Optional[str] = Cookie(None)):
-    response.delete_cookie("session_token", path="/")
+    if not session_token:
+        raise HTTPException(401, "No session token provided")
+    # Delete session from Supabase
+    supabase.table("sessions").delete().eq("session_token", session_token).execute()
+    # Clear cookie
+    response.delete_cookie("session_token")
     return {"ok": True}
-
 @api.post("/auth/set-role")
 async def set_role(payload: SetRoleIn, request: Request,
                    session_token: Optional[str] = Cookie(None),
@@ -661,6 +690,10 @@ async def list_campaigns(status: Optional[str] = None, content_type: Optional[st
                          request: Request = None,
                          session_token: Optional[str] = Cookie(None),
                          authorization: Optional[str] = Header(None)):
+    """
+    List campaigns with optional filters, sorting, and mine flag.
+    Supabase implementation mirrors MongoDB behavior.
+    """
     q = {}
     if status:
         q["status"] = status
@@ -669,28 +702,73 @@ async def list_campaigns(status: Optional[str] = None, content_type: Optional[st
     if mine:
         user = await get_current_user(request, session_token, authorization)
         q["creator_id"] = user["user_id"]
-    sort_map = {
-        "bounty_desc": [("bounty_pool", -1)],
-        "ending_soon": [("end_date", 1)],
-        "newest": [("created_at", -1)],
-    }
-    docs = await db.campaigns.find(q, {"_id": 0}).sort(sort_map.get(sort_by, [("bounty_pool", -1)])).to_list(100)
-    # enrich with creator
+
+    # Determine ordering based on sort_by
+    if sort_by == "bounty_desc":
+        order_field, desc = "bounty_pool", True
+    elif sort_by == "ending_soon":
+        order_field, desc = "end_date", False
+    elif sort_by == "newest":
+        order_field, desc = "created_at", True
+    else:
+        order_field, desc = "bounty_pool", True
+
+    # Build Supabase query with filters
+    query = supabase.table("campaigns").select("*")
+    for k, v in q.items():
+        query = query.eq(k, v)
+    query = query.order(order_field, desc=desc).limit(100)
+    resp = query.execute()
+    docs = resp.data if hasattr(resp, "data") else resp.get("data", [])
+
+    # Enrich each campaign
     for d in docs:
-        creator = await db.users.find_one({"user_id": d["creator_id"]}, {"_id": 0, "user_id": 1, "name": 1, "avatar_url": 1, "username": 1})
+        # creator info
+        creator_resp = (
+            supabase.table("users")
+            .select("user_id,name,avatar_url,username")
+            .eq("user_id", d["creator_id"]).execute()
+        )
+        creator = creator_resp.data[0] if creator_resp.data else None
         d["creator"] = clean_doc(creator) if creator else None
-        d["participant_count"] = await db.participations.count_documents({"campaign_id": d["campaign_id"]})
+        # participant count via exact count
+        part_resp = (
+            supabase.table("participations")
+            .select("*", count="exact")
+            .eq("campaign_id", d["campaign_id"]).execute()
+        )
+        d["participant_count"] = part_resp.count if hasattr(part_resp, "count") else 0
     return docs
 
 @api.get("/campaigns/{campaign_id}")
 async def get_campaign(campaign_id: str):
-    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    # Fetch campaign using Supabase
+    resp = supabase.table("campaigns").select("*").eq("campaign_id", campaign_id).execute()
+    c = resp.data[0] if resp.data else None
     if not c:
         raise HTTPException(404, "Campaign not found")
-    creator = await db.users.find_one({"user_id": c["creator_id"]}, {"_id": 0})
-    c["creator"] = clean_doc(creator)
-    c["participant_count"] = await db.participations.count_documents({"campaign_id": campaign_id})
-    c["clip_count"] = await db.clips.count_documents({"campaign_id": campaign_id})
+    # Creator information
+    creator_resp = (
+        supabase.table("users")
+        .select("user_id,name,avatar_url,username")
+        .eq("user_id", c["creator_id"]).execute()
+    )
+    creator = creator_resp.data[0] if creator_resp.data else None
+    c["creator"] = clean_doc(creator) if creator else None
+    # Participant count via exact count
+    part_resp = (
+        supabase.table("participations")
+        .select("*", count="exact")
+        .eq("campaign_id", campaign_id).execute()
+    )
+    c["participant_count"] = part_resp.count if hasattr(part_resp, "count") else 0
+    # Clip count via exact count
+    clip_resp = (
+        supabase.table("clips")
+        .select("*", count="exact")
+        .eq("campaign_id", campaign_id).execute()
+    )
+    c["clip_count"] = clip_resp.count if hasattr(clip_resp, "count") else 0
     return c
 
 @api.post("/campaigns")
@@ -756,7 +834,9 @@ async def clone_campaign(campaign_id: str, request: Request,
                          authorization: Optional[str] = Header(None)):
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "CREATOR")
-    src = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    # Fetch source campaign using Supabase
+    src_resp = supabase.table("campaigns").select("*").eq("campaign_id", campaign_id).execute()
+    src = src_resp.data[0] if src_resp.data else None
     if not src:
         raise HTTPException(404, "Not found")
     new_doc = dict(src)
@@ -770,16 +850,21 @@ async def clone_campaign(campaign_id: str, request: Request,
     new_doc["total_views"] = 0
     new_doc["created_at"] = now_iso()
     new_doc.pop("published_at", None)
-    await db.campaigns.insert_one(dict(new_doc))
+    supabase.table("campaigns").insert(new_doc).execute()
     return clean_doc(new_doc)
 
 @api.post("/campaigns/{campaign_id}/publish")
 async def publish_campaign(campaign_id: str, request: Request,
                            session_token: Optional[str] = Cookie(None),
                            authorization: Optional[str] = Header(None)):
-    """Publish campaign — debits creator's wallet for the bounty pool (mock escrow)."""
+    """
+    Publish campaign — debits creator's wallet for the bounty pool (mock escrow).
+    Supabase implementation preserving exact behavior.
+    """
     user = await get_current_user(request, session_token, authorization)
-    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    # Fetch campaign via Supabase
+    resp = supabase.table("campaigns").select("*").eq("campaign_id", campaign_id).execute()
+    c = resp.data[0] if resp.data else None
     if not c:
         raise HTTPException(404, "Not found")
     if c["creator_id"] != user["user_id"]:
@@ -790,16 +875,26 @@ async def publish_campaign(campaign_id: str, request: Request,
     if bal < c["bounty_pool"]:
         raise HTTPException(400, f"Insufficient wallet balance. Need ₹{c['bounty_pool']:.2f}, have ₹{bal:.2f}. Add funds first.")
     mock_order = f"order_mock_{uuid.uuid4().hex[:10]}"
-    await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"wallet_balance": -c["bounty_pool"]}})
-    await db.transactions.insert_one({
-        "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "CAMPAIGN_FUNDING",
-        "amount": -float(c["bounty_pool"]), "campaign_id": campaign_id,
-        "description": f"Funded campaign '{c['title']}'", "created_at": now_iso(),
-    })
-    await db.campaigns.update_one({"campaign_id": campaign_id},
-                                  {"$set": {"status": "OPEN", "escrow_funded": True,
-                                            "escrow_order_id": mock_order,
-                                            "published_at": now_iso()}})
+    # Debit wallet balance
+    new_balance = bal - c["bounty_pool"]
+    supabase.table("users").update({"wallet_balance": new_balance}).eq("user_id", user["user_id"]).execute()
+    # Insert transaction record
+    supabase.table("transactions").insert({
+        "tx_id": new_id("tx"),
+        "user_id": user["user_id"],
+        "type": "CAMPAIGN_FUNDING",
+        "amount": -float(c["bounty_pool"]),
+        "campaign_id": campaign_id,
+        "description": f"Funded campaign '{c['title']}'",
+        "created_at": now_iso(),
+    }).execute()
+    # Update campaign status
+    supabase.table("campaigns").update({
+        "status": "OPEN",
+        "escrow_funded": True,
+        "escrow_order_id": mock_order,
+        "published_at": now_iso(),
+    }).eq("campaign_id", campaign_id).execute()
     return {"campaign_id": campaign_id, "escrow_order_id": mock_order, "status": "OPEN"}
 
 @api.post("/campaigns/{campaign_id}/cancel")
@@ -807,7 +902,9 @@ async def cancel_campaign(campaign_id: str, request: Request,
                           session_token: Optional[str] = Cookie(None),
                           authorization: Optional[str] = Header(None)):
     user = await get_current_user(request, session_token, authorization)
-    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    # Fetch campaign via Supabase
+    resp = supabase.table("campaigns").select("*").eq("campaign_id", campaign_id).execute()
+    c = resp.data[0] if resp.data else None
     if not c or c["creator_id"] != user["user_id"]:
         raise HTTPException(403, "Forbidden")
     # Early-close penalty if within min_duration window after publish
@@ -825,22 +922,27 @@ async def cancel_campaign(campaign_id: str, request: Request,
         else:
             refund = pool
         if refund > 0:
-            await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"wallet_balance": refund}})
-            await db.transactions.insert_one({
+            # Update user's wallet balance
+            new_balance = float(user.get("wallet_balance", 0)) + refund
+            supabase.table("users").update({"wallet_balance": new_balance}).eq("user_id", user["user_id"]).execute()
+            # Record refund transaction
+            supabase.table("transactions").insert({
                 "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "REFUND",
                 "amount": refund, "campaign_id": campaign_id,
                 "description": f"Refund for cancelled campaign '{c['title']}'"
                                + (f" (early-close penalty ₹{penalty:.2f})" if penalty > 0 else ""),
                 "created_at": now_iso(),
-            })
+            }).execute()
         if penalty > 0:
-            await db.transactions.insert_one({
+            # Record penalty transaction
+            supabase.table("transactions").insert({
                 "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "PENALTY",
                 "amount": -penalty, "campaign_id": campaign_id,
                 "description": f"Early-close penalty ({c.get('early_close_penalty_pct', 20)}%)",
                 "created_at": now_iso(),
-            })
-    await db.campaigns.update_one({"campaign_id": campaign_id}, {"$set": {"status": "CANCELLED"}})
+            }).execute()
+    # Update campaign status to CANCELLED
+    supabase.table("campaigns").update({"status": "CANCELLED"}).eq("campaign_id", campaign_id).execute()
     return {"ok": True, "refund": refund, "penalty": penalty}
 
 @api.post("/campaigns/{campaign_id}/approve-payout")
@@ -849,58 +951,81 @@ async def approve_payout(campaign_id: str, request: Request,
                          authorization: Optional[str] = Header(None)):
     """Distribute payouts. Refund undistributed remainder to creator wallet."""
     user = await get_current_user(request, session_token, authorization)
-    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    # Fetch campaign via Supabase
+    resp = supabase.table("campaigns").select("*").eq("campaign_id", campaign_id).execute()
+    c = resp.data[0] if resp.data else None
     if not c or c["creator_id"] != user["user_id"]:
         raise HTTPException(403, "Forbidden")
     if c["status"] not in ("OPEN", "CLOSING_SOON", "UNDER_REVIEW"):
         raise HTTPException(400, "Cannot payout this campaign yet")
     await recompute_campaign(campaign_id)
-    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
+    # Re‑fetch campaign after recompute
+    resp = supabase.table("campaigns").select("*").eq("campaign_id", campaign_id).execute()
+    c = resp.data[0] if resp.data else None
     total = c.get("total_points", 0.0)
     fee_amt = float(c["bounty_pool"]) * PLATFORM_FEE / 100.0
     pool_net = float(c["bounty_pool"]) - fee_amt
-    parts = await db.participations.find({"campaign_id": campaign_id}, {"_id": 0}).to_list(1000)
+    parts_resp = supabase.table("participations").select("*").eq("campaign_id", campaign_id).execute()
+    parts = parts_resp.data if hasattr(parts_resp, "data") else []
     distributed = 0.0
     for p in parts:
         share = (p["total_points"] / total) if total > 0 else 0.0
         amount = round(pool_net * share, 2)
         if amount <= 0: continue
         distributed += amount
-        await db.participations.update_one(
-            {"participation_id": p["participation_id"]},
-            {"$set": {"reward_share_pct": round(share * 100, 2),
-                      "payout_amount": amount, "payout_status": "COMPLETED"}})
-        await db.payouts.insert_one({
-            "payout_id": new_id("pay"), "campaign_id": campaign_id,
-            "editor_id": p["editor_id"], "amount": amount,
-            "status": "COMPLETED", "razorpay_payout_id": f"pout_mock_{uuid.uuid4().hex[:8]}",
-            "created_at": now_iso(), "processed_at": now_iso(),
-        })
-        await db.users.update_one({"user_id": p["editor_id"]}, {"$inc": {"total_earnings": amount}})
-        await db.transactions.insert_one({
-            "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "PAYOUT",
-            "amount": -amount, "campaign_id": campaign_id,
-            "description": f"Payout to editor for '{c['title']}'",
+        supabase.table("participations").update({
+            "reward_share_pct": round(share * 100, 2),
+            "payout_amount": amount,
+            "payout_status": "COMPLETED"
+        }).eq("participation_id", p["participation_id"]).execute()
+        supabase.table("payouts").insert({
+            "payout_id": new_id("pay"),
+            "campaign_id": campaign_id,
+            "editor_id": p["editor_id"],
+            "amount": amount,
+            "status": "COMPLETED",
+            "razorpay_payout_id": f"pout_mock_{uuid.uuid4().hex[:8]}",
             "created_at": now_iso(),
-        })
+            "processed_at": now_iso()
+        }).execute()
+        # Increment editor's total earnings
+        editor_user = supabase.table("users").select("total_earnings").eq("user_id", p["editor_id"]).execute()
+        curr_total = editor_user.data[0]["total_earnings"] if editor_user.data else 0
+        supabase.table("users").update({"total_earnings": round(curr_total + amount, 2)}).eq("user_id", p["editor_id"]).execute()
+        supabase.table("transactions").insert({
+            "tx_id": new_id("tx"),
+            "user_id": user["user_id"],
+            "type": "PAYOUT",
+            "amount": -amount,
+            "campaign_id": campaign_id,
+            "description": f"Payout to editor for '{c['title']}'",
+            "created_at": now_iso()
+        }).execute()
     # Refund undistributed remainder
     leftover = round(pool_net - distributed, 2)
     if leftover > 0:
-        await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"wallet_balance": leftover}})
-        await db.transactions.insert_one({
-            "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "REFUND",
-            "amount": leftover, "campaign_id": campaign_id,
+        new_balance = float(user.get("wallet_balance", 0)) + leftover
+        supabase.table("users").update({"wallet_balance": new_balance}).eq("user_id", user["user_id"]).execute()
+        supabase.table("transactions").insert({
+            "tx_id": new_id("tx"),
+            "user_id": user["user_id"],
+            "type": "REFUND",
+            "amount": leftover,
+            "campaign_id": campaign_id,
             "description": f"Unused funds refunded from '{c['title']}'",
-            "created_at": now_iso(),
-        })
+            "created_at": now_iso()
+        }).execute()
     # Platform fee transaction record
-    await db.transactions.insert_one({
-        "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "PLATFORM_FEE",
-        "amount": -round(fee_amt, 2), "campaign_id": campaign_id,
+    supabase.table("transactions").insert({
+        "tx_id": new_id("tx"),
+        "user_id": user["user_id"],
+        "type": "PLATFORM_FEE",
+        "amount": -round(fee_amt, 2),
+        "campaign_id": campaign_id,
         "description": f"Platform fee ({PLATFORM_FEE}%) for '{c['title']}'",
         "created_at": now_iso(),
-    })
-    await db.campaigns.update_one({"campaign_id": campaign_id}, {"$set": {"status": "COMPLETED"}})
+    }).execute()
+    supabase.table("campaigns").update({"status": "COMPLETED"}).eq("campaign_id", campaign_id).execute()
     return {"ok": True, "distributed": distributed, "refunded": leftover, "fee": fee_amt}
 
 # ---------------- Creator Wallet ----------------
@@ -1401,16 +1526,19 @@ async def submit_clip(payload: SubmitClipIn, request: Request,
                       authorization: Optional[str] = Header(None)):
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "EDITOR")
-    c = await db.campaigns.find_one({"campaign_id": payload.campaign_id}, {"_id": 0})
+    resp = supabase.table("campaigns").select("*").eq("campaign_id", payload.campaign_id).execute()
+    c = resp.data[0] if resp.data else None
     if not c:
         raise HTTPException(404, "Campaign not found")
     if c["status"] not in ("OPEN", "CLOSING_SOON"):
         raise HTTPException(400, "Campaign not accepting clips")
     # ensure joined
-    part = await db.participations.find_one({"campaign_id": payload.campaign_id, "editor_id": user["user_id"]}, {"_id": 0})
+    part_resp = supabase.table("participations").select("*").eq("campaign_id", payload.campaign_id).eq("editor_id", user["user_id"]).execute()
+    part = part_resp.data[0] if part_resp.data else None
     if not part:
         raise HTTPException(400, "Join the campaign first")
-    existing_count = await db.clips.count_documents({"campaign_id": payload.campaign_id, "editor_id": user["user_id"]})
+    count_resp = supabase.table("clips").select("*", count="exact").eq("campaign_id", payload.campaign_id).eq("editor_id", user["user_id"]).execute()
+    existing_count = count_resp.count if hasattr(count_resp, "count") else 0
     if existing_count >= c["max_clips_per_editor"]:
         raise HTTPException(400, "Max clips reached")
 
@@ -1455,13 +1583,26 @@ async def submit_clip(payload: SubmitClipIn, request: Request,
         "yt_meta": yt_meta,
         "submitted_at": now_iso(),
     }
-    await db.clips.insert_one(dict(doc))
+    supabase.table("clips").insert(doc).execute()
+
     await recompute_campaign(payload.campaign_id)
-    # update lifetime points for editor
-    total_lifetime = 0.0
-    async for cl in db.clips.find({"editor_id": user["user_id"]}, {"_id": 0, "points": 1}):
-        total_lifetime += cl["points"]
-    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"lifetime_points": round(total_lifetime, 2)}})
+
+    cl_resp = (
+        supabase.table("clips")
+        .select("points")
+        .eq("editor_id", user["user_id"])
+        .execute()
+    )
+
+    total_lifetime = sum(
+        item.get("points", 0)
+        for item in (cl_resp.data if hasattr(cl_resp, "data") else [])
+    )
+
+    supabase.table("users").update(
+        {"lifetime_points": round(total_lifetime, 2)}
+    ).eq("user_id", user["user_id"]).execute()
+
     return clean_doc(doc)
 
 @api.get("/clips")
