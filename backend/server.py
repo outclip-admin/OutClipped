@@ -1237,28 +1237,78 @@ async def recompute_campaign(campaign_id: str):
     return
 
 @api.post("/clips")
-async def submit_clip(payload: SubmitClipIn, request: Request,
-                      session_token: Optional[str] = Cookie(None),
-                      authorization: Optional[str] = Header(None)):
+async def submit_clip(
+    payload: SubmitClipIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    # ------------------------------------------------------------------
+    # 1️⃣ Auth & role check
+    # ------------------------------------------------------------------
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "EDITOR")
-    c = await db.campaigns.find_one({"campaign_id": payload.campaign_id}, {"_id": 0})
+
+    # ------------------------------------------------------------------
+    # 2️⃣ Load campaign (Supabase replacement for `db.campaigns.find_one`)
+    # ------------------------------------------------------------------
+    campaign_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("campaign_id", payload.campaign_id)
+        .single()
+        .execute()
+    )
+    c = campaign_resp.data
     if not c:
         raise HTTPException(404, "Campaign not found")
     if c["status"] not in ("OPEN", "CLOSING_SOON"):
         raise HTTPException(400, "Campaign not accepting clips")
-    # ensure joined
-    part = await db.participations.find_one({"campaign_id": payload.campaign_id, "editor_id": user["user_id"]}, {"_id": 0})
+
+    # ------------------------------------------------------------------
+    # 3️⃣ Verify editor has joined the campaign
+    #    (Supabase replacement for `db.participations.find_one`)
+    # ------------------------------------------------------------------
+    part_resp = (
+        supabase.table("participations")
+        .select("*")
+        .eq("campaign_id", payload.campaign_id)
+        .eq("editor_id", user["user_id"])
+        .single()
+        .execute()
+    )
+    part = part_resp.data
     if not part:
         raise HTTPException(400, "Join the campaign first")
-    existing_count = await db.clips.count_documents({"campaign_id": payload.campaign_id, "editor_id": user["user_id"]})
+
+    # ------------------------------------------------------------------
+    # 4️⃣ Enforce max‑clips‑per‑editor limit
+    #    (Supabase replacement for `db.clips.count_documents`)
+    # ------------------------------------------------------------------
+    existing_clips_resp = (
+        supabase.table("clips")
+        .select("clip_id")
+        .eq("campaign_id", payload.campaign_id)
+        .eq("editor_id", user["user_id"])
+        .execute()
+    )
+    existing_count = len(existing_clips_resp.data or [])
     if existing_count >= c["max_clips_per_editor"]:
         raise HTTPException(400, "Max clips reached")
 
+    # ------------------------------------------------------------------
+    # 5️⃣ Compute points & optional YouTube verification
+    # ------------------------------------------------------------------
     pts = calc_points(payload.views, payload.retention_pct, payload.engagement_pct)
-    yt_meta = fetch_youtube_stats(payload.clip_url) if payload.platform == "YOUTUBE_SHORTS" else None
+    yt_meta = (
+        fetch_youtube_stats(payload.clip_url)
+        if payload.platform == "YOUTUBE_SHORTS"
+        else None
+    )
 
-    # Auto-verify clip channel matches editor's connected channel for this campaign
+    # ------------------------------------------------------------------
+    # 6️⃣ Auto‑verify YouTube channel matches editor’s connected channel for this campaign
+    # ------------------------------------------------------------------
     if payload.platform == "YOUTUBE_SHORTS" and yt_meta and yt_meta.get("channel_id"):
         connected = (part or {}).get("yt_channel") or {}
         connected_id = connected.get("channel_id")
@@ -1275,9 +1325,12 @@ async def submit_clip(payload: SubmitClipIn, request: Request,
                 400,
                 f"Channel mismatch — clip is from '{yt_meta.get('channel_title')}' "
                 f"but your connected channel is '{connected.get('title') or connected.get('handle')}'. "
-                f"Upload from your connected channel or reconnect a different channel for this campaign."
+                "Upload from your connected channel or reconnect a different channel for this campaign.",
             )
 
+    # ------------------------------------------------------------------
+    # 7️⃣ Build the clip document
+    # ------------------------------------------------------------------
     doc = {
         "clip_id": new_id("clip"),
         "campaign_id": payload.campaign_id,
@@ -1292,17 +1345,42 @@ async def submit_clip(payload: SubmitClipIn, request: Request,
         "engagement_mult": pts["engagement_mult"],
         "hit_mult": pts["hit_mult"],
         "analytics_screen_path": payload.analytics_screen_path,
-        "analytics_verified": bool(yt_meta),  # auto-verified if YT API confirmed
+        "analytics_verified": bool(yt_meta),  # auto‑verified if YT API confirmed
         "yt_meta": yt_meta,
         "submitted_at": now_iso(),
     }
-    await db.clips.insert_one(dict(doc))
+
+    # ------------------------------------------------------------------
+    # 8️⃣ Persist the clip (Supabase replacement for `db.clips.insert_one`)
+    # ------------------------------------------------------------------
+    supabase.table("clips").insert(doc).execute()
+
+    # ------------------------------------------------------------------
+    # 9️⃣ Re‑compute campaign aggregates (unchanged)
+    # ------------------------------------------------------------------
     await recompute_campaign(payload.campaign_id)
-    # update lifetime points for editor
+
+    # ------------------------------------------------------------------
+    # 🔟 Update editor’s lifetime points (Supabase replacements for
+    #    `db.clips.find` + `db.users.update_one`)
+    # ------------------------------------------------------------------
     total_lifetime = 0.0
-    async for cl in db.clips.find({"editor_id": user["user_id"]}, {"_id": 0, "points": 1}):
-        total_lifetime += cl["points"]
-    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"lifetime_points": round(total_lifetime, 2)}})
+    clips_resp = (
+        supabase.table("clips")
+        .select("points")
+        .eq("editor_id", user["user_id"])
+        .execute()
+    )
+    for cl in clips_resp.data or []:
+        total_lifetime += cl.get("points", 0)
+
+    supabase.table("users").update(
+        {"lifetime_points": round(total_lifetime, 2)}
+    ).eq("user_id", user["user_id"]).execute()
+
+    # ------------------------------------------------------------------
+    # 11️⃣ Return the freshly created clip (shape unchanged)
+    # ------------------------------------------------------------------
     return clean_doc(doc)
 
 @api.get("/clips")
@@ -1525,18 +1603,43 @@ async def leaderboard_lifetime(limit: int = 25):
 
 @api.get("/leaderboard/monthly")
 async def leaderboard_monthly(limit: int = 25):
+    # Start of the current month (UTC)
     start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    pipeline = [
-        {"$match": {"submitted_at": {"$gte": start.isoformat()}}},
-        {"$group": {"_id": "$editor_id", "points": {"$sum": "$points"}, "clips": {"$sum": 1}}},
-        {"$sort": {"points": -1}}, {"$limit": limit},
-    ]
-    docs = await db.clips.aggregate(pipeline).to_list(limit)
+    # Fetch all clips from the start of the month onward using Supabase
+    clips_resp = (
+        supabase.table("clips")
+        .select("editor_id,points,submitted_at")
+        .gte("submitted_at", start.isoformat())
+        .execute()
+    )
+    clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+    # Aggregate points and clip counts per editor in Python
+    editor_stats: dict[str, dict] = {}
+    for clip in clips:
+        editor_id = clip.get("editor_id")
+        if not editor_id:
+            continue
+        stats = editor_stats.setdefault(editor_id, {"points": 0.0, "clips": 0})
+        stats["points"] += clip.get("points", 0.0)
+        stats["clips"] += 1
+    # Sort editors by points descending and respect the limit
+    sorted_editors = sorted(editor_stats.items(), key=lambda x: x[1]["points"], reverse=True)[:limit]
     out = []
-    for i, d in enumerate(docs, start=1):
-        ed = await db.users.find_one({"user_id": d["_id"]}, {"_id": 0})
-        out.append({"rank": i, "editor": clean_doc(ed),
-                    "monthly_points": round(d["points"], 2), "clips": d["clips"]})
+    for i, (editor_id, stats) in enumerate(sorted_editors, start=1):
+        user_resp = (
+            supabase.table("users")
+            .select("*")
+            .eq("user_id", editor_id)
+            .single()
+            .execute()
+        )
+        user = user_resp.data if hasattr(user_resp, "data") else user_resp.get("data")
+        out.append({
+            "rank": i,
+            "editor": clean_doc(user) if user else None,
+            "monthly_points": round(stats["points"], 2),
+            "clips": stats["clips"],
+        })
     return out
 
 # ---------------- Dashboard ----------------
@@ -1685,10 +1788,6 @@ async def startup():
     except Exception as e:
         logger.warning(f"Storage init failed (will retry on first upload): {e}")
 
-@app.on_event("shutdown")
-async def shutdown():
-    client.close()
-    
 app.include_router(api)
 
 if __name__ == "__main__":
