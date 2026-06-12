@@ -32,7 +32,7 @@ const CLIP_PLATFORMS = [
 // Theme tokens
 const TH = {
   light: {
-    card: "bg-white border-2 border-black rounded-2xl p-6",
+   card: "bg-white border-2 border-black rounded-3xl p-8 md:p-10",
     textPri: "text-black", textMuted: "text-[#2D2D2D]", textHint: "text-[#2D2D2D]",
     bodyText: "text-[#2D2D2D]",
     inputBase: "w-full p-3 bg-white border-2 border-black rounded-lg text-black",
@@ -41,7 +41,7 @@ const TH = {
     bioInput: "w-full p-3 bg-white border-2 border-black rounded-lg text-black",
   },
   dark: {
-    card: "bg-[#0A0A0A] border border-[#2D2D2D] rounded-2xl p-6",
+    card: "bg-[#0A0A0A] border border-[#2D2D2D] rounded-2xl p-4",
     textPri: "text-white", textMuted: "text-gray-400", textHint: "text-[#2D2D2D]",
     bodyText: "text-gray-300",
     inputBase: "w-full p-3 bg-black border border-[#2D2D2D] rounded-lg text-white",
@@ -63,7 +63,7 @@ export function PublicProfile() {
     <div className="min-h-screen bg-black text-white flex items-center justify-center" data-testid="public-404">
       <div className="text-center">
         <p className="font-display text-5xl font-black">404</p>
-        <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D] mt-3">EDITOR NOT FOUND</p>
+        <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D] mt-5">EDITOR NOT FOUND</p>
         <a href="/" className="oc-btn oc-btn-primary mt-6">Go home</a>
       </div>
     </div>
@@ -141,7 +141,10 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
   };
 
   return (
-    <div data-testid={editable ? "profile-edit" : "profile-view"}>
+    <div
+  className="max-w-7xl mx-auto space-y-12"
+  data-testid={editable ? "profile-edit" : "profile-view"}
+    >   
       {toast && (
         <div className="fixed top-6 right-6 z-50 px-5 py-3 rounded-full font-bold text-sm"
              style={{ background: "#2CFF05", color: "#000", boxShadow: "0 4px 0 #000" }} data-testid="profile-toast">
@@ -150,11 +153,11 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
       )}
 
       {/* HERO */}
-      <section className={`${t.card} mb-8`} data-testid="hero">
-        <div className="flex flex-col md:flex-row items-start gap-7">
+      <section className={`${t.card} mb-12`} data-testid="hero">
+        <div className="flex flex-col md:flex-row items-start gap-10 md:gap-14">
           <div className="relative flex-shrink-0">
             <img src={data.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${data.display_name || data.name}`}
-                 className="w-32 h-32 md:w-40 md:h-40 rounded-2xl object-cover border-2 border-[#2CFF05]"
+                 className="w-40 h-40 md:w-48 md:h-48 rounded-2xl object-cover border-2 border-[#2CFF05]"
                  alt="" data-testid="profile-avatar" />
             {editable && (
               <label className="absolute -bottom-2 -right-2 w-10 h-10 rounded-full bg-[#2CFF05] text-black border-2 border-black flex items-center justify-center cursor-pointer hover:scale-110 transition-transform"
@@ -188,7 +191,7 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
               </div>
             )}
 
-            <div className="mt-3 flex items-center gap-3 flex-wrap">
+            <div className="mt-5 flex items-center gap-3 flex-wrap">
               <p className="font-mono text-sm text-[#BF00FF]" data-testid="username">@{data.username}</p>
               <span className="oc-chip" style={{ background: theme === "dark" ? "transparent" : "#000", color: "#2CFF05", border: `1px solid ${theme === "dark" ? "#2D2D2D" : "#000"}` }}>
                 {data.role || "—"}
@@ -239,23 +242,23 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
       </section>
 
       {/* METRICS */}
-      <section className="grid sm:grid-cols-2 gap-5 mb-8" data-testid="metrics">
+      <section className="grid sm:grid-cols-2 gap-5 mb-12" data-testid="metrics">
         <div className={t.card}>
           <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>TOTAL VIEWS GENERATED</p>
-          <p className={`font-display text-5xl md:text-6xl font-black mt-2 ${t.textPri}`}>{fmtViews(data.total_views_generated)}</p>
+          <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${t.textPri}`}>{fmtViews(data.total_views_generated)}</p>
           <p className="font-mono text-xs text-[#2CFF05] mt-2">↗ ALL-TIME</p>
         </div>
         <div className={t.card}>
           <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>OUTCLIP POINTS EARNED</p>
-          <p className={`font-display text-5xl md:text-6xl font-black mt-2 ${t.textPri}`}>{fmt(data.total_points_earned)}</p>
+          <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${t.textPri}`}>{fmt(data.total_points_earned)}</p>
           <p className="font-mono text-xs text-[#2CFF05] mt-2">LIFETIME</p>
         </div>
       </section>
 
       {/* SOCIALS */}
-      <section className={`${t.card} mb-8`} data-testid="socials">
+      <section className={`${t.card} mb-12`} data-testid="socials">
         <h3 className={`font-display text-2xl font-black ${t.textPri} mb-5`}>Socials</h3>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
           {PLATFORMS.map(({ key, label, Icon, color }) => {
             const url = (data.socials || {})[key];
             if (!editable && !url) return null;
@@ -276,7 +279,7 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
       </section>
 
       {/* BEST CLIPS */}
-      <section className="mb-8" data-testid="featured-clips">
+      <section className="mb-12" data-testid="featured-clips">
         <div className="flex items-center justify-between mb-4">
           <h2 className={`font-display text-3xl font-black ${t.textPri}`}>Best Clips</h2>
           {editable && (data.featured_clips?.length || 0) < 6 && (
@@ -291,7 +294,7 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
             {editable && <p className={`text-sm ${t.bodyText} mt-2`}>Add up to 6 of your best clips.</p>}
           </div>
         ) : (
-          <div className="grid md:grid-cols-2 gap-5">
+          <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-6">
             {(data.featured_clips || []).map(c => (
               <FeaturedClipCard key={c.id} clip={c} editable={editable} theme={theme} t={t} onRemove={() => removeClip(c.id)} />
             ))}
@@ -300,7 +303,7 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
       </section>
 
       {/* AWARDS */}
-      <section className="mb-8" data-testid="awards">
+      <section className="mb-12" data-testid="awards">
         <h2 className={`font-display text-3xl font-black ${t.textPri} mb-4`}>Awards</h2>
         <div className="flex gap-4 overflow-x-auto pb-3 -mx-2 px-2" data-testid="awards-row">
           {(data.badges || []).map(b => (
@@ -313,7 +316,7 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
               <div className="text-4xl">{b.icon}</div>
               <p className={`font-display font-black text-lg mt-2 ${t.textPri}`}>{b.name}</p>
               <p className={`text-xs ${t.bodyText} mt-1`}>{b.description}</p>
-              {b.earned && <p className="font-mono text-[10px] tracking-[0.2em] text-[#2CFF05] mt-3">EARNED</p>}
+              {b.earned && <p className="font-mono text-[10px] tracking-[0.2em] text-[#2CFF05] mt-5">EARNED</p>}
             </div>
           ))}
         </div>
@@ -392,7 +395,7 @@ const FeaturedClipCard = ({ clip, editable, theme, t, onRemove }) => {
         </span>
       </div>
       <h3 className={`font-display text-lg font-black leading-tight ${t.textPri}`}>{clip.title}</h3>
-      <div className="mt-3 flex items-center justify-between">
+      <div className="mt-5 flex items-center justify-between">
         <p className={`font-mono text-xs ${t.bodyText}`}>{fmtViews(clip.views)} views</p>
         <span className="oc-chip" style={{ background: "#2CFF05", color: "#000" }}>+{fmt(clip.points)} POINTS</span>
       </div>
