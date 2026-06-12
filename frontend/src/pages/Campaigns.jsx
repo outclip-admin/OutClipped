@@ -85,10 +85,12 @@ export default function Campaigns() {
               <option value="ending_soon">Ending soon</option>
               <option value="newest">Newest</option>
             </select>
-            <button onClick={() => setMine(!mine)}
-              className={`oc-tab ${mine ? "purple active" : ""}`} data-testid="mine-toggle">
-              {mine ? "Showing mine" : "Show mine"}
-            </button>
+            {user && (
+              <button onClick={() => setMine(!mine)}
+                className={`oc-tab ${mine ? "purple active" : ""}`} data-testid="mine-toggle">
+                {mine ? "Showing mine" : "Show mine"}
+              </button>
+            )}
           </>
         )}
       </div>

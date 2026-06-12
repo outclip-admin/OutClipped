@@ -1,4 +1,5 @@
 import React from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Logo } from "@/components/Logo";
 import { ArrowRight, Coins, Sparkles, Megaphone, Twitter, Instagram, MessageCircle, Mail, Globe } from "lucide-react";
 
@@ -21,6 +22,8 @@ const SOCIALS = [
 ];
 
 export default function Landing() {
+  const location = useLocation();
+  const navigate = useNavigate();
   // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
   const login = () => {
     const redirectUrl = window.location.origin + "/auth/callback";
@@ -31,6 +34,11 @@ export default function Landing() {
 
   return (
     <div className="min-h-screen bg-black text-white overflow-x-hidden" data-testid="landing-page">
+      {location.state?.fromDashboard && (
+        <div className="bg-[#BF00FF] text-white font-mono text-xs tracking-[0.1em] text-center py-2 px-4 uppercase" data-testid="dashboard-cta">
+          Sign in to access your dashboard
+        </div>
+      )}
       {/* nav */}
       <header className="max-w-7xl mx-auto px-6 md:px-10 py-6 flex items-center justify-between">
         <Logo size={40} />
@@ -54,7 +62,7 @@ export default function Landing() {
             That's it.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <button onClick={login} className="oc-btn oc-btn-primary" data-testid="hero-login-btn">
+            <button onClick={() => navigate("/app/campaigns")} className="oc-btn oc-btn-primary" data-testid="hero-login-btn">
               Start earning <ArrowRight size={16} />
             </button>
             <button onClick={login} className="oc-btn oc-btn-secondary" data-testid="hero-creator-btn">

@@ -21,12 +21,18 @@ const creatorNav = [
   { to: "/app/profile", label: "Profile", icon: User, tid: "nav-profile" },
 ];
 
+const guestNav = [
+  { to: "/app/campaigns", label: "Campaigns", icon: Megaphone, tid: "nav-campaigns" },
+  { to: "/app/leaderboard", label: "Leaderboard", icon: Trophy, tid: "nav-leaderboard" },
+  { action: "login", label: "Edit Profile", icon: User, tid: "nav-profile" },
+];
+
 export const Sidebar = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const isEditor = user?.role === "EDITOR";
-  const navItems = isEditor ? editorNav : creatorNav;
+  const navItems = !user ? guestNav : (isEditor ? editorNav : creatorNav);
 
   const close = () => setOpen(false);
 
@@ -54,28 +60,46 @@ export const Sidebar = () => {
         </div>
         <p className="px-6 font-mono text-[10px] tracking-[0.25em] text-gray-400 mt-3 flex-shrink-0">OUTPERFORM · CLIMB · EARN</p>
         <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
-          {navItems.map(({ to, label, icon: Icon, tid }) => (
-            <NavLink key={to} to={to} end onClick={close} data-testid={tid}
-              className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>
-              <Icon size={18} strokeWidth={2.4} />
-              <span>{label}</span>
-            </NavLink>
-          ))}
+          {navItems.map(({ to, label, icon: Icon, tid, action }) => {
+            if (action === "login") {
+              return (
+                <button key={label} onClick={() => window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}`} className="oc-sidebar-link w-full text-left" data-testid={tid}>
+                  <Icon size={18} strokeWidth={2.4} />
+                  <span>{label}</span>
+                </button>
+              );
+            }
+            return (
+              <NavLink key={to} to={to} end onClick={close} data-testid={tid}
+                className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>
+                <Icon size={18} strokeWidth={2.4} />
+                <span>{label}</span>
+              </NavLink>
+            );
+          })}
         </nav>
         <div className="px-3 pb-5 space-y-1 border-t border-[#2D2D2D] pt-4 flex-shrink-0">
-          <NavLink to="/app/contact" onClick={close} data-testid="nav-contact"
-            className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>
-            <MessageCircle size={18} strokeWidth={2.4} /><span>Contact Us</span>
-          </NavLink>
-          {!isEditor && (
+          {user && (
+            <NavLink to="/app/contact" onClick={close} data-testid="nav-contact"
+              className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>
+              <MessageCircle size={18} strokeWidth={2.4} /><span>Contact Us</span>
+            </NavLink>
+          )}
+          {user && !isEditor && (
             <NavLink to="/app/settings" onClick={close} data-testid="nav-settings"
               className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>
               <Settings size={18} strokeWidth={2.4} /><span>Settings</span>
             </NavLink>
           )}
-          <button onClick={logout} className="oc-sidebar-link w-full text-left" data-testid="nav-logout">
-            <LogOut size={18} strokeWidth={2.4} /><span>Log out</span>
-          </button>
+          {user ? (
+            <button onClick={logout} className="oc-sidebar-link w-full text-left" data-testid="nav-logout">
+              <LogOut size={18} strokeWidth={2.4} /><span>Log out</span>
+            </button>
+          ) : (
+            <button onClick={() => window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}`} className="oc-sidebar-link w-full text-left" data-testid="nav-login">
+              <User size={18} strokeWidth={2.4} /><span>Sign in</span>
+            </button>
+          )}
           {user && (
             <div className="mt-4 px-3 py-2 flex items-center gap-3 rounded-xl bg-[#2D2D2D]" data-testid="sidebar-user">
               <img src={user.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${user.name}`}

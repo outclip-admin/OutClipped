@@ -87,13 +87,13 @@ export default function CampaignDetail() {
         </div>
 
         <div className="space-y-4">
-          {isEditor && acceptingClips && !joined && (
-            <button onClick={() => setShowJoin(true)} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="join-btn">
+          {(!user || isEditor) && acceptingClips && !joined && (
+            <button onClick={() => !user ? window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}` : setShowJoin(true)} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="join-btn">
               {busy ? "Joining…" : "Join campaign"}
             </button>
           )}
-          {isEditor && joined && acceptingClips && (
-            <button onClick={() => setShowSubmit(true)} className="oc-btn oc-btn-secondary w-full" data-testid="submit-clip-btn">
+          {(!user || (isEditor && joined)) && acceptingClips && (
+            <button onClick={() => !user ? window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}` : setShowSubmit(true)} className="oc-btn oc-btn-secondary w-full" data-testid="submit-clip-btn">
               <Upload size={16}/> Submit a clip
             </button>
           )}
