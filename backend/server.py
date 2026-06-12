@@ -714,274 +714,6 @@ async def list_campaigns(
 
     return docs
 
-    """
-    Create a new campaign.
-    Replaces the MongoDB `insert_one` with a Supabase insert.
-    """
-    user = await get_current_user(request, session_token, authorization)
-    await require_role(user, "CREATOR")
-
-    # Generate a new campaign ID and calculate platform fees
-    cid = new_id("camp")
-    fee = float(payload.bounty_pool) * PLATFORM_FEE / 100.0
-    net = float(payload.bounty_pool) - fee
-
-    # Assemble the campaign document
-    doc = {
-        "campaign_id": cid,
-        "creator_id": user["user_id"],
-        "title": payload.title,
-        "content_type": payload.content_type,
-        "description": payload.description,
-        "clip_guidelines": payload.clip_guidelines,
-        "bounty_pool": float(payload.bounty_pool),
-        "max_clips_per_editor": payload.max_clips_per_editor,
-        "platform_fee_percent": PLATFORM_FEE,
-        "platform_fee_amount": round(fee, 2),
-        "net_pool": round(net, 2),
-        "editor_pool_pct": payload.editor_pool_pct,
-        "performance_pool_pct": payload.performance_pool_pct,
-        "bonus_pool_pct": payload.bonus_pool_pct,
-        "min_duration_days": payload.min_duration_days,
-        "early_close_penalty_pct": payload.early_close_penalty_pct,
-        "escrow_funded": False,
-        "escrow_order_id": None,
-        "status": "DRAFT",
-        "start_date": payload.start_date,
-        "end_date": payload.end_date,
-        "source_video_urls": payload.source_video_urls,
-        "allowed_platforms": payload.allowed_platforms,
-        "brief": payload.brief or {},
-        "assets": payload.assets or {},
-        "total_points": 0.0,
-        "total_views": 0,
-        "created_at": now_iso(),
-    }
-
-    # Persist the new campaign using Supabase
-    supabase.table("campaigns").insert(doc).execute()
-
-    # Return a cleaned version of the inserted document
-    return clean_doc(doc)
-
-@api.post("/campaigns/{campaign_id}/clone")
-async def clone_campaign(campaign_id: str, request: Request,
-                         session_token: Optional[str] = Cookie(None),
-                         authorization: Optional[str] = Header(None)):
-    user = await get_current_user(request, session_token, authorization)
-    await require_role(user, "CREATOR")
-    src = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
-    if not src:
-        raise HTTPException(404, "Not found")
-    new_doc = dict(src)
-    new_doc["campaign_id"] = new_id("camp")
-    new_doc["creator_id"] = user["user_id"]
-    new_doc["title"] = f"{src['title']} (Copy)"
-    new_doc["status"] = "DRAFT"
-    new_doc["escrow_funded"] = False
-    new_doc["escrow_order_id"] = None
-    new_doc["total_points"] = 0.0
-    new_doc["total_views"] = 0
-    new_doc["created_at"] = now_iso()
-    new_doc.pop("published_at", None)
-    await db.campaigns.insert_one(dict(new_doc))
-    return clean_doc(new_doc)
-
-@api.post("/campaigns/{campaign_id}/publish")
-async def publish_campaign(campaign_id: str, request: Request,
-                           session_token: Optional[str] = Cookie(None),
-                           authorization: Optional[str] = Header(None)):
-    """Publish campaign — debits creator's wallet for the bounty pool (mock escrow)."""
-    user = await get_current_user(request, session_token, authorization)
-    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
-    if not c:
-        raise HTTPException(404, "Not found")
-    if c["creator_id"] != user["user_id"]:
-        raise HTTPException(403, "Not your campaign")
-    if c["status"] != "DRAFT":
-        raise HTTPException(400, "Already published")
-    bal = float(user.get("wallet_balance", 0))
-    if bal < c["bounty_pool"]:
-        raise HTTPException(400, f"Insufficient wallet balance. Need ₹{c['bounty_pool']:.2f}, have ₹{bal:.2f}. Add funds first.")
-    mock_order = f"order_mock_{uuid.uuid4().hex[:10]}"
-    await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"wallet_balance": -c["bounty_pool"]}})
-    await db.transactions.insert_one({
-        "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "CAMPAIGN_FUNDING",
-        "amount": -float(c["bounty_pool"]), "campaign_id": campaign_id,
-        "description": f"Funded campaign '{c['title']}'", "created_at": now_iso(),
-    })
-    await db.campaigns.update_one({"campaign_id": campaign_id},
-                                  {"$set": {"status": "OPEN", "escrow_funded": True,
-                                            "escrow_order_id": mock_order,
-                                            "published_at": now_iso()}})
-    return {"campaign_id": campaign_id, "escrow_order_id": mock_order, "status": "OPEN"}
-
-@api.post("/campaigns/{campaign_id}/cancel")
-async def cancel_campaign(campaign_id: str, request: Request,
-                          session_token: Optional[str] = Cookie(None),
-                          authorization: Optional[str] = Header(None)):
-    user = await get_current_user(request, session_token, authorization)
-    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
-    if not c or c["creator_id"] != user["user_id"]:
-        raise HTTPException(403, "Forbidden")
-    # Early-close penalty if within min_duration window after publish
-    refund = 0.0
-    penalty = 0.0
-    if c.get("escrow_funded"):
-        published = parse_dt(c.get("published_at"))
-        min_days = int(c.get("min_duration_days", 7))
-        early = published and (datetime.now(timezone.utc) - published).days < min_days
-        pool = float(c.get("bounty_pool", 0))
-        if early:
-            penalty_pct = float(c.get("early_close_penalty_pct", 20.0))
-            penalty = round(pool * penalty_pct / 100.0, 2)
-            refund = round(pool - penalty, 2)
-        else:
-            refund = pool
-        if refund > 0:
-            await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"wallet_balance": refund}})
-            await db.transactions.insert_one({
-                "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "REFUND",
-                "amount": refund, "campaign_id": campaign_id,
-                "description": f"Refund for cancelled campaign '{c['title']}'"
-                               + (f" (early-close penalty ₹{penalty:.2f})" if penalty > 0 else ""),
-                "created_at": now_iso(),
-            })
-        if penalty > 0:
-            await db.transactions.insert_one({
-                "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "PENALTY",
-                "amount": -penalty, "campaign_id": campaign_id,
-                "description": f"Early-close penalty ({c.get('early_close_penalty_pct', 20)}%)",
-                "created_at": now_iso(),
-            })
-    await db.campaigns.update_one({"campaign_id": campaign_id}, {"$set": {"status": "CANCELLED"}})
-    return {"ok": True, "refund": refund, "penalty": penalty}
-
-@api.post("/campaigns/{campaign_id}/approve-payout")
-async def approve_payout(campaign_id: str, request: Request,
-                         session_token: Optional[str] = Cookie(None),
-                         authorization: Optional[str] = Header(None)):
-    """Distribute payouts. Refund undistributed remainder to creator wallet."""
-    user = await get_current_user(request, session_token, authorization)
-    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
-    if not c or c["creator_id"] != user["user_id"]:
-        raise HTTPException(403, "Forbidden")
-    if c["status"] not in ("OPEN", "CLOSING_SOON", "UNDER_REVIEW"):
-        raise HTTPException(400, "Cannot payout this campaign yet")
-    await recompute_campaign(campaign_id)
-    c = await db.campaigns.find_one({"campaign_id": campaign_id}, {"_id": 0})
-    total = c.get("total_points", 0.0)
-    fee_amt = float(c["bounty_pool"]) * PLATFORM_FEE / 100.0
-    pool_net = float(c["bounty_pool"]) - fee_amt
-    parts = await db.participations.find({"campaign_id": campaign_id}, {"_id": 0}).to_list(1000)
-    distributed = 0.0
-    for p in parts:
-        share = (p["total_points"] / total) if total > 0 else 0.0
-        amount = round(pool_net * share, 2)
-        if amount <= 0: continue
-        distributed += amount
-        await db.participations.update_one(
-            {"participation_id": p["participation_id"]},
-            {"$set": {"reward_share_pct": round(share * 100, 2),
-                      "payout_amount": amount, "payout_status": "COMPLETED"}})
-        await db.payouts.insert_one({
-            "payout_id": new_id("pay"), "campaign_id": campaign_id,
-            "editor_id": p["editor_id"], "amount": amount,
-            "status": "COMPLETED", "razorpay_payout_id": f"pout_mock_{uuid.uuid4().hex[:8]}",
-            "created_at": now_iso(), "processed_at": now_iso(),
-        })
-        await db.users.update_one({"user_id": p["editor_id"]}, {"$inc": {"total_earnings": amount}})
-        await db.transactions.insert_one({
-            "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "PAYOUT",
-            "amount": -amount, "campaign_id": campaign_id,
-            "description": f"Payout to editor for '{c['title']}'",
-            "created_at": now_iso(),
-        })
-    # Refund undistributed remainder
-    leftover = round(pool_net - distributed, 2)
-    if leftover > 0:
-        await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"wallet_balance": leftover}})
-        await db.transactions.insert_one({
-            "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "REFUND",
-            "amount": leftover, "campaign_id": campaign_id,
-            "description": f"Unused funds refunded from '{c['title']}'",
-            "created_at": now_iso(),
-        })
-    # Platform fee transaction record
-    await db.transactions.insert_one({
-        "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "PLATFORM_FEE",
-        "amount": -round(fee_amt, 2), "campaign_id": campaign_id,
-        "description": f"Platform fee ({PLATFORM_FEE}%) for '{c['title']}'",
-        "created_at": now_iso(),
-    })
-    await db.campaigns.update_one({"campaign_id": campaign_id}, {"$set": {"status": "COMPLETED"}})
-    return {"ok": True, "distributed": distributed, "refunded": leftover, "fee": fee_amt}
-
-# ---------------- Creator Wallet ----------------
-class AddFundsIn(BaseModel):
-    amount: float
-
-@api.post("/wallet/add-funds")
-async def add_funds(payload: AddFundsIn, request: Request,
-                    session_token: Optional[str] = Cookie(None),
-                    authorization: Optional[str] = Header(None)):
-    user = await get_current_user(request, session_token, authorization)
-    amt = float(payload.amount)
-    if amt <= 0:
-        raise HTTPException(400, "Amount must be > 0")
-    await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"wallet_balance": amt}})
-    await db.transactions.insert_one({
-        "tx_id": new_id("tx"), "user_id": user["user_id"], "type": "TOP_UP",
-        "amount": amt, "description": "Wallet top-up (mock)",
-        "razorpay_payment_id": f"pay_mock_{uuid.uuid4().hex[:10]}",
-        "created_at": now_iso(),
-    })
-    user2 = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
-    return {"ok": True, "balance": user2.get("wallet_balance", 0)}
-
-@api.get("/wallet/transactions")
-async def wallet_transactions(request: Request, limit: int = 100,
-                              session_token: Optional[str] = Cookie(None),
-                              authorization: Optional[str] = Header(None)):
-    user = await get_current_user(request, session_token, authorization)
-    docs = await db.transactions.find({"user_id": user["user_id"]}, {"_id": 0}).sort([("created_at", -1)]).limit(limit).to_list(limit)
-    return docs
-
-@api.get("/wallet/creator-summary")
-async def creator_wallet_summary(request: Request,
-                                 session_token: Optional[str] = Cookie(None),
-                                 authorization: Optional[str] = Header(None)):
-    """Return a summary of the creator's wallet balances and pending payouts.
-    Mirrors the original MongoDB implementation, now using Supabase.
-    The campaign query is limited to 500 records to match prior behaviour.
-    """
-    user = await get_current_user(request, session_token, authorization)
-    # Fetch up to 500 campaigns created by the user via Supabase
-    camps_resp = (
-        supabase.table("campaigns")
-        .select("*")
-        .eq("creator_id", user["user_id"]) 
-        .limit(500)
-        .execute()
-    )
-    camps = camps_resp.data if hasattr(camps_resp, "data") else camps_resp.get("data", [])
-    spend = 0.0
-    pending = 0.0
-    in_escrow = 0.0
-    for c in camps:
-        if c.get("escrow_funded"):
-            if c["status"] == "COMPLETED":
-                spend += float(c.get("bounty_pool", 0))
-            elif c["status"] in ("OPEN", "CLOSING_SOON", "UNDER_REVIEW"):
-                in_escrow += float(c.get("bounty_pool", 0))
-                pending += float(c.get("bounty_pool", 0))
-    return {
-        "balance": round(float(user.get("wallet_balance", 0)), 2),
-        "total_spend": round(spend, 2),
-        "in_escrow": round(in_escrow, 2),
-        "pending_payouts": round(pending, 2),
-    }
-
 # ---------------- Creator Dashboard ----------------
 def _tier(points: float) -> str:
     if points >= 50000: return "DIAMOND"
@@ -1180,6 +912,14 @@ async def creator_dashboard(
 
 # ---------------- Talent (editor discovery) ----------------
 # 1️⃣ Load up to 500 editors
+@api.get("/talent")
+async def talent(
+    niche: Optional[str] = None,
+    tier: Optional[str] = None,
+    min_lifetime_views: int = 0,
+    min_retention: float = 0.0,
+    sort_by: str = "elo_desc"
+):
     users_resp = (
         supabase.table("users")
         .select("*")
@@ -1838,7 +1578,7 @@ async def list_resources():
     ]
 
 # ---------------- Mount ----------------
-app.include_router(api)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -1859,6 +1599,8 @@ async def startup():
 @app.on_event("shutdown")
 async def shutdown():
     client.close()
+    
+app.include_router(api)
 
 if __name__ == "__main__":
     import uvicorn
