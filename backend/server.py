@@ -613,6 +613,72 @@ async def list_withdrawals(
     docs = resp.data if hasattr(resp, "data") else resp.get("data", [])
     return docs
 
+@api.get("/wallet/transactions")
+async def wallet_transactions(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+
+    resp = (
+        supabase.table("withdrawals")
+        .select("*")
+        .eq("user_id", user["user_id"])
+        .order("created_at", desc=True)
+        .limit(200)
+        .execute()
+    )
+
+    withdrawals = resp.data or []
+
+    transactions = []
+
+    for w in withdrawals:
+        transactions.append({
+            "id": w["withdrawal_id"],
+            "type": "WITHDRAWAL",
+            "amount": w["amount"],
+            "status": w["status"],
+            "created_at": w["created_at"],
+        })
+
+    return transactions
+
+@api.get("/wallet/creator-summary")
+async def creator_wallet_summary(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+
+    if user.get("role") != "CREATOR":
+        raise HTTPException(403, "Creator account required")
+
+    camps_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("creator_id", user["user_id"])
+        .execute()
+    )
+
+    campaigns = camps_resp.data or []
+
+    total_spent = sum(
+        float(c.get("bounty_pool", 0))
+        for c in campaigns
+    )
+
+    return {
+        "available_balance": float(user.get("total_earnings", 0)),
+        "total_spent": total_spent,
+        "campaigns_created": len(campaigns),
+    }
+
+
+
+
 @api.post("/upload")
 async def upload_file(
     request: Request,
@@ -1576,6 +1642,8 @@ async def list_resources():
          "summary": "Why a TikTok watermark can suppress reach. How to repackage cleanly.",
          "read_minutes": 5, "tag": "INSTAGRAM"},
     ]
+
+
 
 # ---------------- Mount ----------------
 
