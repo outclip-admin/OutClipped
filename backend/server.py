@@ -320,6 +320,18 @@ class SubmitClipIn(BaseModel):
     engagement_pct: float
     analytics_screen_path: Optional[str] = None
 
+class CreatorApplyIn(BaseModel):
+    name: str
+    email: str
+    youtube: Optional[str] = None
+    instagram: Optional[str] = None
+    tiktok: Optional[str] = None
+    twitter: Optional[str] = None
+    linkedin: Optional[str] = None
+    website: Optional[str] = None
+    content_type: str
+    how_heard_about_us: Optional[str] = None
+
 # ---------------- Auth routes ----------------
 @api.post("/auth/session")
 async def auth_session(request: Request, response: Response):
@@ -699,6 +711,41 @@ async def creator_wallet_summary(
 
 
 
+
+@api.post("/creator/apply")
+async def creator_apply(payload: CreatorApplyIn):
+    # Prevent duplicate pending applications
+    existing = (
+        supabase.table("creator_applications")
+        .select("application_id")
+        .eq("email", payload.email)
+        .eq("status", "PENDING")
+        .execute()
+    )
+
+    if existing.data:
+        raise HTTPException(
+            400,
+            "Application already submitted and awaiting review"
+        )
+    app_id = new_id("app")
+    rec = {
+        "application_id": app_id,
+        "name": payload.name,
+        "email": payload.email,
+        "youtube": payload.youtube,
+        "instagram": payload.instagram,
+        "tiktok": payload.tiktok,
+        "twitter": payload.twitter,
+        "linkedin": payload.linkedin,
+        "website": payload.website,
+        "content_type": payload.content_type,
+        "how_heard_about_us": payload.how_heard_about_us,
+        "status": "PENDING",
+        "created_at": now_iso()
+    }
+    supabase.table("creator_applications").insert(rec).execute()
+    return {"ok": True, "application_id": app_id}
 
 @api.post("/upload")
 async def upload_file(

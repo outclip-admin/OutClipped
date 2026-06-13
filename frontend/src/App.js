@@ -16,6 +16,7 @@ import Settings from "@/pages/Settings";
 import ContactUs from "@/pages/ContactUs";
 import Talent from "@/pages/Talent";
 import CreatorWallet from "@/pages/CreatorWallet";
+import CreatorApply from "@/pages/CreatorApply";
 import "@/App.css";
 
 const Protected = ({ children, role, state }) => {
@@ -36,6 +37,7 @@ function Router() {
       <Route path="/u/:username" element={<PublicProfile />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
       <Route path="/onboarding" element={<OnboardingGate />} />
+      <Route path="/creator-apply" element={<CreatorApply />} />
       
       {/* Public App Routes */}
       <Route path="/app/campaigns"     element={<AppLayout><CampaignsRouter /></AppLayout>} />

@@ -65,8 +65,8 @@ export default function Landing() {
             <button onClick={() => navigate("/app/campaigns")} className="oc-btn oc-btn-primary" data-testid="hero-login-btn">
               Start earning <ArrowRight size={16} />
             </button>
-            <button onClick={login} className="oc-btn oc-btn-secondary" data-testid="hero-creator-btn">
-              Post a campaign
+            <button onClick={() => navigate("/creator-apply")} className="oc-btn oc-btn-secondary" data-testid="hero-creator-btn">
+              Create Campaign
             </button>
           </div>
         </div>

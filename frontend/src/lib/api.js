@@ -45,6 +45,9 @@ export const getProfileByUsername = (u) => api.get(`/profile/by-username/${u}`).
 export const addFeaturedClip = (data) => api.post("/profile/featured-clips", data).then(r => r.data);
 export const removeFeaturedClip = (clipId) => api.delete(`/profile/featured-clips/${clipId}`).then(r => r.data);
 
+// Creator Application
+export const submitCreatorApplication = (data) => api.post("/creator/apply", data).then(r => r.data);
+
 // Upload
 export const uploadFile = (file) => {
   const fd = new FormData(); fd.append("file", file);

@@ -51,9 +51,13 @@ export default function Campaigns() {
               : (mine ? "My campaigns." : "Bounties open right now.")}
           </h1>
         </div>
-        {user?.role === "CREATOR" && (
-          <button className="oc-btn oc-btn-primary" onClick={() => navigate("/app/campaigns/new")} data-testid="create-campaign-btn">
+        {user?.role === "CREATOR" ? (
+          <button className="oc-btn oc-btn-primary" onClick={() => navigate("/app/campaigns/new")} data-testid="new-campaign-btn">
             <Plus size={16}/> New campaign
+          </button>
+        ) : (
+          <button className="oc-btn oc-btn-primary" onClick={() => navigate("/creator-apply")} data-testid="create-campaign-btn">
+            <Plus size={16}/> Create Campaign
           </button>
         )}
       </header>

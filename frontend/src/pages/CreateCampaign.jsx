@@ -242,8 +242,25 @@ export default function CreateCampaign() {
         )}
       </div>
 
-      <style>{`.oc-input{width:100%;padding:.7rem 1rem;border:2px solid #000;border-radius:.5rem;font-family:'IBM Plex Sans';font-size:.9rem;background:#fff;color:#000;}
-              .oc-input:focus{outline:none;border-color:#BF00FF;}`}</style>
+      <style><style>{`
+.oc-input{
+  width:100%;
+  padding:.7rem 1rem;
+  border:2px solid #000;
+  border-radius:.5rem;
+  font-family:'IBM Plex Sans';
+  font-size:.9rem;
+  background:#fff;
+  color:#000 !important;
+  -webkit-text-fill-color:#000 !important;
+  caret-color:#000;
+}
+
+.oc-input:focus{
+  outline:none;
+  border-color:#BF00FF;
+}
+`}</style></style>
     </div>
   );
 }
