@@ -1955,7 +1955,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
 @app.on_event("startup")
 async def startup():
     try:
@@ -1964,10 +1963,12 @@ async def startup():
     except Exception as e:
         logger.warning(f"Storage init failed (will retry on first upload): {e}")
 
-<<<<<<< HEAD
-=======@app.on_event("shutdown")
+
+@app.on_event("shutdown")
 async def shutdown():
     pass
+
+
 app.include_router(api)
 
 if __name__ == "__main__":
