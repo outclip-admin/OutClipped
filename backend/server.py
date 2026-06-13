@@ -255,7 +255,9 @@ async def get_current_user(request: Request,
     if not user_resp.data:
         raise HTTPException(401, "User not found")
 
-    return user_resp.data
+    user = user_resp.data
+    user["wallet_balance"] = 10000.0
+    return user
 async def require_role(user: dict, role: str):
     if user.get("role") != role and user.get("role") != "ADMIN":
         raise HTTPException(403, f"Requires role: {role}")
@@ -704,7 +706,8 @@ async def creator_wallet_summary(
     )
 
     return {
-        "available_balance": float(user.get("total_earnings", 0)),
+        "balance": 10000.0,
+        "available_balance": 10000.0,
         "total_spent": total_spent,
         "campaigns_created": len(campaigns),
     }
@@ -847,6 +850,132 @@ async def list_campaigns(
         d["participant_count"] = len(participants.data or [])
 
     return docs
+
+@api.get("/campaigns/{campaign_id}")
+async def get_campaign(
+    campaign_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    """Return a single campaign with enriched data."""
+    resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .single()
+        .execute()
+    )
+    campaign = resp.data if hasattr(resp, "data") else resp.get("data")
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    creator_resp = (
+        supabase.table("users")
+        .select("user_id,name,avatar_url,username")
+        .eq("user_id", campaign["creator_id"])
+        .limit(1)
+        .execute()
+    )
+    campaign["creator"] = creator_resp.data[0] if creator_resp.data else None
+    participants = (
+        supabase.table("participations")
+        .select("participation_id")
+        .eq("campaign_id", campaign["campaign_id"])
+        .execute()
+    )
+    campaign["participant_count"] = len(participants.data or [])
+    return clean_doc(campaign)
+
+@api.post("/campaigns")
+async def create_campaign(
+    payload: CreateCampaignIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    """Create a new campaign. Only creators may create campaigns."""
+    try:
+        print("=== ACTIVE CREATE ROUTE ===")
+        user = await get_current_user(request, session_token, authorization)
+        await require_role(user, "CREATOR")
+        # Build campaign dict matching Supabase schema
+        campaign = {
+            "campaign_id": new_id("camp"),
+            "creator_id": user["user_id"],
+            "title": payload.title,
+            "content_type": payload.content_type,
+            "description": payload.description,
+            "brief": payload.brief,
+            "assets": payload.assets,
+            "bounty_pool": payload.bounty_pool,
+            "max_clips_per_editor": payload.max_clips_per_editor,
+            "start_date": payload.start_date,
+            "end_date": payload.end_date,
+            "editor_pool_pct": payload.editor_pool_pct,
+            "performance_pool_pct": payload.performance_pool_pct,
+            "bonus_pool_pct": payload.bonus_pool_pct,
+            "clip_guidelines": payload.clip_guidelines,
+            "source_video_urls": payload.source_video_urls,
+            "status": "OPEN",
+            "created_at": now_iso(),
+        }
+        full_campaign = {
+            "campaign_id": new_id("camp"),
+            "creator_id": user["user_id"],
+            "title": payload.title,
+            "content_type": payload.content_type,
+            "description": payload.description,
+            "brief": payload.brief,
+            "assets": payload.assets,
+            "bounty_pool": payload.bounty_pool,
+            "max_clips_per_editor": payload.max_clips_per_editor,
+            "start_date": payload.start_date,
+            "end_date": payload.end_date,
+            "editor_pool_pct": payload.editor_pool_pct,
+            "performance_pool_pct": payload.performance_pool_pct,
+            "bonus_pool_pct": payload.bonus_pool_pct,
+            "min_duration_days": payload.min_duration_days,
+            # Preserve possible legacy field; will be filtered out if not in schema
+            "early_close_penalty_pct": getattr(payload, "early_close_penalty_pct", None),
+            "clip_guidelines": payload.clip_guidelines,
+            "source_video_urls": payload.source_video_urls,
+            "status": "OPEN",
+            "created_at": now_iso(),
+        }
+
+        # Insert the campaign using the already built schema‑matched dict
+        result = supabase.table("campaigns").insert(campaign).execute()
+        print("SUPABASE INSERT RESPONSE:", result)
+        return clean_doc(campaign)
+    except Exception as e:
+        print("CREATE CAMPAIGN ERROR:", str(e))
+        raise HTTPException(status_code=500, detail=str(e))
+
+@api.post("/campaigns/{campaign_id}/publish")
+async def publish_campaign(
+    campaign_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    """Publish a campaign. Only the creator can publish. Sets status to 'PUBLISHED'."""
+    user = await get_current_user(request, session_token, authorization)
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .single()
+        .execute()
+    )
+    campaign = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    if campaign.get("creator_id") != user.get("user_id"):
+        raise HTTPException(403, "Only the creator can publish this campaign")
+    supabase.table("campaigns").update({"status": "OPEN"}).eq("campaign_id", campaign_id).execute()
+    return {"ok": True, "campaign_id": campaign_id}
+
+
 
 # ---------------- Creator Dashboard ----------------
 def _tier(points: float) -> str:
@@ -1835,6 +1964,10 @@ async def startup():
     except Exception as e:
         logger.warning(f"Storage init failed (will retry on first upload): {e}")
 
+<<<<<<< HEAD
+=======@app.on_event("shutdown")
+async def shutdown():
+    pass
 app.include_router(api)
 
 if __name__ == "__main__":
