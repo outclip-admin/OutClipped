@@ -849,6 +849,7 @@ async def list_campaigns(
     content_type: Optional[str] = None,
     sort_by: str = "bounty_desc",
     mine: bool = False,
+    enrolled: bool = False,
     request: Request = None,
     session_token: Optional[str] = Cookie(None),
     authorization: Optional[str] = Header(None)
@@ -864,6 +865,25 @@ async def list_campaigns(
     if mine:
         user = await get_current_user(request, session_token, authorization)
         query = query.eq("creator_id", user["user_id"])
+
+    # --- Enrolled filter: only campaigns the current user has joined ---
+    enrolled_campaign_ids: Optional[list] = None
+    if enrolled:
+        user = await get_current_user(request, session_token, authorization)
+        parts_resp = (
+            supabase.table("participations")
+            .select("campaign_id")
+            .eq("editor_id", user["user_id"])
+            .execute()
+        )
+        enrolled_campaign_ids = [
+            p["campaign_id"] for p in (parts_resp.data or [])
+        ]
+        if enrolled_campaign_ids:
+            query = query.in_("campaign_id", enrolled_campaign_ids)
+        else:
+            # User has no participations — return empty list immediately
+            return []
 
     if sort_by == "bounty_desc":
         query = query.order("bounty_pool", desc=True)
@@ -1318,7 +1338,7 @@ async def talent(
     return out
 
 # ---------------- Participations ----------------
-print("JOIN ROUTE LOADED")
+
 @api.post("/campaigns/{campaign_id}/join")
 async def join_campaign(
     payload: JoinCampaignIn,
