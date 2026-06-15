@@ -45,23 +45,32 @@ export default function CampaignDetail() {
   };
 
   const handleJoinClick = async () => {
-    if (!user) {
-      window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}`;
-      return;
-    }
-    // Check if editor has any verified YouTube channels
-    try {
-      const status = await getVerificationStatus();
-      if (status.youtube_verified) {
-        setShowJoin(true);
-      } else {
-        setShowVerifyPrompt(true);
-      }
-    } catch {
-      // If check fails (e.g. network), fall through to join
+  if (!user) {
+    window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}`;
+    return;
+  }
+  // If user already has verified YouTube channels, join directly using the first one
+  const verifiedChannels = user?.verified_yt_channels || [];
+  if (verifiedChannels.length > 0) {
+    // Use the first verified channel URL or handle
+    const channel = verifiedChannels[0].url || verifiedChannels[0].handle || verifiedChannels[0].channel_id;
+    await handleJoin(channel);
+    return;
+  }
+  // Otherwise, check verification status via backend
+  try {
+    const status = await getVerificationStatus();
+    if (status.youtube_verified) {
       setShowJoin(true);
+    } else {
+      setShowVerifyPrompt(true);
     }
-  };
+  } catch {
+    // If check fails (e.g., network), fall through to join modal
+    setShowJoin(true);
+  }
+};
+    /* Duplicate verification block removed */  
   const handlePublish = async () => { setBusy(true); try { await publishCampaign(id); await refresh(); } finally { setBusy(false); } };
   const handleCancel = async () => { setBusy(true); try { await cancelCampaign(id); await refresh(); } finally { setBusy(false); } };
   const handlePayout = async () => { setBusy(true); try { await approvePayout(id); await refresh(); } finally { setBusy(false); } };
@@ -112,11 +121,15 @@ export default function CampaignDetail() {
               {busy ? "Joining…" : "Join campaign"}
             </button>
           )}
-          {(!user || (isEditor && joined)) && acceptingClips && (
-            <button onClick={() => !user ? window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}` : setShowSubmit(true)} className="oc-btn oc-btn-secondary w-full" data-testid="submit-clip-btn">
-              <Upload size={16}/> Submit a clip
-            </button>
+          {/* Indicator for verified YouTube channel */}
+          {user && user.verified_yt_channels && user.verified_yt_channels.length > 0 && (
+            <div className="flex items-center gap-2 mt-2" data-testid="verified-yt-indicator">
+              <span className="font-mono text-xs tracking-[0.2em] text-[#2CFF05]">✔ Verified YouTube Channel Connected</span>
+            </div>
           )}
+
+
+
           {joined && myPart && (
             <div className="oc-card" style={{ background: "#2CFF05", color: "#000" }} data-testid="my-status">
               <p className="font-mono text-[10px] tracking-[0.25em]">YOUR STATUS</p>

@@ -1318,6 +1318,7 @@ async def talent(
     return out
 
 # ---------------- Participations ----------------
+print("JOIN ROUTE LOADED")
 @api.post("/campaigns/{campaign_id}/join")
 async def join_campaign(
     payload: JoinCampaignIn,
@@ -1326,6 +1327,18 @@ async def join_campaign(
     session_token: Optional[str] = Cookie(None),
     authorization: Optional[str] = Header(None),
 ):
+    print("=== JOIN CAMPAIGN ===")
+    print("Campaign:", campaign_id)
+
+    user = await get_current_user(
+        request,
+        session_token,
+        authorization
+    )
+
+    print("User:", user["user_id"])
+
+    # rest of your code...
     """Join a campaign as an editor, linking a YouTube channel."""
     # ------------------------------------------------------------------
     # 1️⃣  Authentication & role check
@@ -1344,8 +1357,9 @@ async def join_campaign(
         .execute()
     )
     camp = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
+    print("DEBUG 1")
     if not camp:
-        raise HTTPException(404, "Not found")
+        raise HTTPException(404, "DEBUG_CAMPAIGN_NOT_FOUND")
 
     if camp.get("status") not in ("OPEN", "CLOSING_SOON"):
         raise HTTPException(400, "Campaign not joinable")
@@ -1363,26 +1377,48 @@ async def join_campaign(
     # ------------------------------------------------------------------
     # 4️⃣  Check for an existing participation
     # ------------------------------------------------------------------
+    print("REACHED PARTICIPATION CHECK")
     part_resp = (
         supabase.table("participations")
         .select("*")
         .eq("campaign_id", campaign_id)
         .eq("editor_id", user["user_id"])
-        .single()
+        
         .execute()
     )
-    existing = part_resp.data if hasattr(part_resp, "data") else part_resp.get("data")
 
-    if existing:
-        # Update only the YouTube channel field
-        (
-            supabase.table("participations")
-            .update({"yt_channel": channel})
-            .eq("participation_id", existing["participation_id"])
-            .execute()
-        )
-        existing["yt_channel"] = channel
-        return clean_doc(existing)
+    existing_participations = part_resp.data or []
+
+    existing_participations = part_resp.data or []
+    if existing_participations:
+        raise HTTPException(
+            400,
+            "You have already joined this campaign."
+    )
+    existing = (
+        supabase.table("participations")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .eq("editor_id", user["user_id"])
+        .execute()
+    )
+
+    if existing.data:
+        raise HTTPException(
+            status_code=400,
+            detail="Already joined this campaign."
+    )
+
+        if existing:
+            # Update only the YouTube channel field
+            (
+                supabase.table("participations")
+                .update({"yt_channel": channel})
+                .eq("participation_id", existing["participation_id"])
+                .execute()
+            )
+            existing["yt_channel"] = channel
+            return clean_doc(existing)
 
     # ------------------------------------------------------------------
     # 5️⃣  Create a new participation document
@@ -1503,9 +1539,13 @@ async def submit_clip(
         .single()
         .execute()
     )
-    part = part_resp.data
-    if not part:
-        raise HTTPException(400, "Join the campaign first")
+    existing_participations = part_resp.data or []
+
+    if existing_participations:
+        raise HTTPException(
+            400,
+            "You have already joined this campaign."
+        )
 
     # ------------------------------------------------------------------
     # 4️⃣ Enforce max‑clips‑per‑editor limit
