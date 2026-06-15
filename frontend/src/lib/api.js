@@ -67,3 +67,11 @@ export const cloneCampaign = (id) => api.post(`/campaigns/${id}/clone`).then(r =
 
 // Talent
 export const listTalent = (params = {}) => api.get("/talent", { params }).then(r => r.data);
+
+// Social Verification
+export const getVerifiedChannels = () => api.get("/social/verified-channels").then(r => r.data);
+export const startYoutubeVerification = (youtube_channel) => api.post("/social/start-youtube-verification", { youtube_channel }).then(r => r.data);
+export const verifyYoutube = (youtube_channel) => api.post("/social/verify-youtube", { youtube_channel }).then(r => r.data);
+export const removeVerifiedChannel = (channelId) => api.delete(`/social/verified-channels/${channelId}`).then(r => r.data);
+export const getVerificationStatus = () => api.get("/social/verification-status").then(r => r.data);
+

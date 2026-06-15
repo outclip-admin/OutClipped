@@ -139,17 +139,21 @@ def yt_video_id(url: str) -> Optional[str]:
     return m.group(1) if m else None
 
 def fetch_youtube_channel(url_or_handle: str):
-    """Fetch channel info by URL/@handle/UC id. Falls back to manual storage if API key absent."""
+    """Fetch channel info by URL/@handle/UC id."""
+
     s = (url_or_handle or "").strip()
     if not s:
         return None
+
     handle = None
     channel_id = None
+
     m = YT_CHANNEL_ID_RE.search(s)
     if m:
         channel_id = m.group(1)
     else:
         m = YT_CHANNEL_HANDLE_RE.search(s)
+
         if m:
             handle = m.group(1)
         elif s.startswith("@"):
@@ -158,41 +162,83 @@ def fetch_youtube_channel(url_or_handle: str):
             channel_id = s[:24]
 
     if not YOUTUBE_API_KEY:
-        # Fallback: trust user input, no verification
         return {
-            "channel_id": channel_id, "handle": handle, "title": handle or "YouTube Channel",
-            "thumbnail": None, "url": s if s.startswith("http") else (f"https://youtube.com/@{handle}" if handle else None),
+            "channel_id": channel_id,
+            "handle": handle,
+            "title": handle or "YouTube Channel",
+            "thumbnail": None,
+            "url": s if s.startswith("http") else (
+                f"https://youtube.com/@{handle}" if handle else None
+            ),
             "verified": False,
         }
+
     try:
-        params = {"part": "snippet,statistics", "key": YOUTUBE_API_KEY}
+        params = {
+            "part": "snippet,statistics",
+            "key": YOUTUBE_API_KEY
+        }
+
         if channel_id:
             params["id"] = channel_id
         elif handle:
-            params["forHandle"] = "@" + handle
+            params["forHandle"] = handle
         else:
             return None
-        r = requests.get("https://www.googleapis.com/youtube/v3/channels", params=params, timeout=15)
+
+        print("========== YOUTUBE DEBUG ==========")
+        print("YOUTUBE API KEY EXISTS:", bool(YOUTUBE_API_KEY))
+        print("HANDLE:", handle)
+        print("CHANNEL ID:", channel_id)
+        print("PARAMS:", params)
+
+        r = requests.get(
+            "https://www.googleapis.com/youtube/v3/channels",
+            params=params,
+            timeout=15
+        )
+
+        print("STATUS:", r.status_code)
+        print("RESPONSE:", r.text)
+        print("===================================")
+
         r.raise_for_status()
+
         items = r.json().get("items", [])
+
         if not items:
+            print("NO CHANNEL FOUND")
             return None
+
         it = items[0]
         sn = it.get("snippet", {})
+        description = sn.get("description", "")
         st = it.get("statistics", {})
         ch_id = it.get("id")
+
         return {
-            "channel_id": ch_id, "handle": sn.get("customUrl", handle),
+            "channel_id": ch_id,
+            "handle": sn.get("customUrl", handle),
+            "description": description,
             "title": sn.get("title", ""),
-            "thumbnail": (sn.get("thumbnails") or {}).get("default", {}).get("url"),
+            "thumbnail": (
+                sn.get("thumbnails", {})
+                .get("default", {})
+                .get("url")
+            ),
             "url": f"https://youtube.com/channel/{ch_id}",
-            "subscribers": int(st.get("subscriberCount", 0)) if not st.get("hiddenSubscriberCount") else None,
+            "subscribers": (
+                int(st.get("subscriberCount", 0))
+                if not st.get("hiddenSubscriberCount")
+                else None
+            ),
             "verified": True,
         }
+
     except Exception as e:
+        print("YOUTUBE ERROR:", str(e))
         logger.warning(f"YouTube channel fetch failed: {e}")
         return None
-
 def fetch_youtube_stats(url: str):
     vid = yt_video_id(url)
     if not vid or not YOUTUBE_API_KEY:
@@ -287,6 +333,10 @@ class FeaturedClipIn(BaseModel):
 class JoinCampaignIn(BaseModel):
     youtube_channel: str  # URL or @handle
 
+class VerifyYouTubeIn(BaseModel):
+    youtube_channel: str  # URL or @handle
+class StartYouTubeVerificationIn(BaseModel):
+    youtube_channel: str
 class CashoutIn(BaseModel):
     amount: float
 
@@ -1906,6 +1956,170 @@ async def get_user_profile(user_id: str):
     # 4️⃣ Return cleaned document
     return clean_doc(u)
 
+# ---------------- Social Verification ----------------
+@api.get("/social/verified-channels")
+async def get_verified_channels(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """Return the list of verified YouTube channels for the current editor."""
+    user = await get_current_user(request, session_token, authorization)
+    channels = user.get("verified_yt_channels") or []
+    return {"youtube": channels}
+
+@api.post("/social/verify-youtube")
+async def add_verified_youtube(
+    payload: VerifyYouTubeIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """Verify a YouTube channel and add it to the editor's verified channels list."""
+    user = await get_current_user(request, session_token, authorization)
+    channel = fetch_youtube_channel(payload.youtube_channel)
+
+    if not channel:
+        raise HTTPException(
+            400,
+            "Could not resolve YouTube channel."
+        )
+
+    verification_code = user.get("yt_verification_code")
+
+    if not verification_code:
+        raise HTTPException(
+            400,
+            "Generate a verification code first."
+        )
+
+    description = channel.get("description", "")
+
+    if verification_code not in description:
+        raise HTTPException(
+            400,
+            "Verification code not found in channel description."
+        )
+
+    # Check duplicate across all users
+    try:
+        users_resp = supabase.table("users").select("user_id, verified_yt_channels").execute()
+        all_users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", []) or []
+        ch_id = channel.get("channel_id")
+        ch_handle = (channel.get("handle") or "").lower()
+        for u in all_users:
+            u_channels = u.get("verified_yt_channels") or []
+            for uc in u_channels:
+                if (ch_id and uc.get("channel_id") == ch_id) or \
+                   (ch_handle and (uc.get("handle") or "").lower() == ch_handle):
+                    raise HTTPException(400, "This channel is already verified.")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"Error checking duplicate channel verification: {e}")
+
+    channels = list(user.get("verified_yt_channels") or [])
+    
+    # Deduplicate within user's own list just in case
+    existing_ids = {c.get("channel_id") for c in channels if c.get("channel_id")}
+    existing_handles = {(c.get("handle") or "").lower() for c in channels}
+    if channel.get("channel_id") and channel["channel_id"] in existing_ids:
+        raise HTTPException(400, "This channel is already verified.")
+    if channel.get("handle") and channel["handle"].lower() in existing_handles:
+        raise HTTPException(400, "This channel is already verified.")
+
+    channel["verified_at"] = now_iso()
+    channel["id"] = new_id("ytch")
+    channels.append(channel)
+
+    supabase.table("users").update({
+        "verified_yt_channels": channels,
+        "yt_verification_code": None
+    }).eq(
+        "user_id",
+        user["user_id"]
+    ).execute()
+
+    return {"ok": True, "channel": channel}
+
+@api.post("/social/start-youtube-verification")
+async def start_youtube_verification(
+    payload: StartYouTubeVerificationIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(
+        request,
+        session_token,
+        authorization
+    )
+
+    channel = fetch_youtube_channel(
+        payload.youtube_channel
+    )
+
+    if not channel:
+        raise HTTPException(
+            400,
+            "Channel not found"
+        )
+
+    # Check duplicate across all users before starting
+    try:
+        users_resp = supabase.table("users").select("user_id, verified_yt_channels").execute()
+        all_users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", []) or []
+        ch_id = channel.get("channel_id")
+        ch_handle = (channel.get("handle") or "").lower()
+        for u in all_users:
+            u_channels = u.get("verified_yt_channels") or []
+            for uc in u_channels:
+                if (ch_id and uc.get("channel_id") == ch_id) or \
+                   (ch_handle and (uc.get("handle") or "").lower() == ch_handle):
+                    raise HTTPException(400, "This channel is already verified.")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"Error checking duplicate channel verification: {e}")
+
+    import uuid
+    verification_code = f"OUTCLIP-{uuid.uuid4().hex[:6].upper()}"
+
+    supabase.table("users").update({
+        "yt_verification_code": verification_code
+    }).eq(
+        "user_id",
+        user["user_id"]
+    ).execute()
+
+    return {
+        "channel": channel,
+        "verification_code": verification_code
+    }
+@api.delete("/social/verified-channels/{channel_id}")
+async def remove_verified_channel(
+    channel_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """Remove a verified YouTube channel from the editor's list."""
+    user = await get_current_user(request, session_token, authorization)
+    channels = [c for c in (user.get("verified_yt_channels") or []) if c.get("id") != channel_id]
+    supabase.table("users").update({"verified_yt_channels": channels}).eq("user_id", user["user_id"]).execute()
+    return {"ok": True}
+
+@api.get("/social/verification-status")
+async def verification_status(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """Check if the current editor has at least one verified YouTube channel."""
+    user = await get_current_user(request, session_token, authorization)
+    channels = user.get("verified_yt_channels") or []
+    return {"youtube_verified": len(channels) > 0, "channel_count": len(channels)}
+
 # ---------------- Resources (static seed) ----------------
 @api.get("/resources")
 async def list_resources():
@@ -1974,3 +2188,5 @@ app.include_router(api)
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
+
+    

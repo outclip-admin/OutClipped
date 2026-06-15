@@ -17,6 +17,7 @@ import ContactUs from "@/pages/ContactUs";
 import Talent from "@/pages/Talent";
 import CreatorWallet from "@/pages/CreatorWallet";
 import CreatorApply from "@/pages/CreatorApply";
+import SocialVerification from "@/pages/SocialVerification";
 import "@/App.css";
 
 const Protected = ({ children, role, state }) => {
@@ -53,6 +54,7 @@ function Router() {
       <Route path="/app/profile"       element={<Protected><AppLayout><Profile /></AppLayout></Protected>} />
       <Route path="/app/contact"       element={<Protected><AppLayout><ContactUs /></AppLayout></Protected>} />
       <Route path="/app/settings"      element={<Protected><AppLayout><Settings /></AppLayout></Protected>} />
+      <Route path="/app/social-verification" element={<Protected><AppLayout><SocialVerification /></AppLayout></Protected>} />
       
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

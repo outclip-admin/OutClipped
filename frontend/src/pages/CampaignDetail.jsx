@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { getCampaign, joinCampaign, publishCampaign, cancelCampaign, approvePayout,
-         submitClip, listClips, lbCampaign, ytFetch, uploadFile } from "@/lib/api";
+         submitClip, listClips, lbCampaign, ytFetch, uploadFile, getVerificationStatus } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { ArrowLeft, Upload, Play, Trophy, Youtube } from "lucide-react";
 
@@ -17,6 +17,7 @@ export default function CampaignDetail() {
   const [tab, setTab] = useState("OVERVIEW");
   const [showSubmit, setShowSubmit] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
+  const [showVerifyPrompt, setShowVerifyPrompt] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const refresh = async () => {
@@ -41,6 +42,25 @@ export default function CampaignDetail() {
       await refresh();
     } catch (e) { alert(e.response?.data?.detail || "Failed"); }
     finally { setBusy(false); }
+  };
+
+  const handleJoinClick = async () => {
+    if (!user) {
+      window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}`;
+      return;
+    }
+    // Check if editor has any verified YouTube channels
+    try {
+      const status = await getVerificationStatus();
+      if (status.youtube_verified) {
+        setShowJoin(true);
+      } else {
+        setShowVerifyPrompt(true);
+      }
+    } catch {
+      // If check fails (e.g. network), fall through to join
+      setShowJoin(true);
+    }
   };
   const handlePublish = async () => { setBusy(true); try { await publishCampaign(id); await refresh(); } finally { setBusy(false); } };
   const handleCancel = async () => { setBusy(true); try { await cancelCampaign(id); await refresh(); } finally { setBusy(false); } };
@@ -88,7 +108,7 @@ export default function CampaignDetail() {
 
         <div className="space-y-4">
           {(!user || isEditor) && acceptingClips && !joined && (
-            <button onClick={() => !user ? window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}` : setShowJoin(true)} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="join-btn">
+            <button onClick={handleJoinClick} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="join-btn">
               {busy ? "Joining…" : "Join campaign"}
             </button>
           )}
@@ -165,9 +185,36 @@ export default function CampaignDetail() {
 
       {showSubmit && <SubmitClipModal campaign={c} onClose={() => setShowSubmit(false)} onDone={async () => { setShowSubmit(false); await refresh(); }} />}
       {showJoin && <JoinModal busy={busy} onClose={() => setShowJoin(false)} onJoin={handleJoin} />}
+      {showVerifyPrompt && <VerifyPromptModal onClose={() => setShowVerifyPrompt(false)} onGoVerify={() => navigate("/app/social-verification")} />}
     </div>
   );
 }
+
+/* ─── Verify Prompt Modal (shown when editor has no verified YouTube channels) ─── */
+const VerifyPromptModal = ({ onClose, onGoVerify }) => (
+  <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="verify-prompt-modal">
+    <div className="bg-white w-full max-w-md rounded-2xl border-2 border-black overflow-hidden">
+      <div className="p-6">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-xl bg-[#FFF8E5] border-2 border-[#E8C500] flex items-center justify-center flex-shrink-0">
+            <span className="text-xl">🔗</span>
+          </div>
+          <h2 className="font-display text-2xl font-black">Verification required</h2>
+        </div>
+        <p className="text-sm text-[#2D2D2D]">
+          Please verify a YouTube account before participating in this campaign.
+          Go to Social Verification to connect your channel.
+        </p>
+        <div className="mt-6 flex gap-3">
+          <button onClick={onClose} className="oc-btn oc-btn-ghost flex-1" data-testid="verify-prompt-cancel">Cancel</button>
+          <button onClick={onGoVerify} className="oc-btn oc-btn-primary flex-1" data-testid="verify-prompt-go">
+            Go To Verification
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+);
 
 const JoinModal = ({ busy, onClose, onJoin }) => {
   const [stage, setStage] = useState("intro"); // intro | connect

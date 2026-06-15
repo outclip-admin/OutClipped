@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { LayoutDashboard, Trophy, Megaphone, BookOpen, User, Settings, LogOut, MessageCircle,
-         Menu, X, Wallet as WalletIcon, Users as UsersIcon } from "lucide-react";
+         Menu, X, Wallet as WalletIcon, Users as UsersIcon, ShieldCheck } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -10,6 +10,7 @@ const editorNav = [
   { to: "/app/campaigns", label: "Campaigns", icon: Megaphone, tid: "nav-campaigns" },
   { to: "/app/leaderboard", label: "Leaderboard", icon: Trophy, tid: "nav-leaderboard" },
   { to: "/app/resources", label: "Resources", icon: BookOpen, tid: "nav-resources" },
+  { to: "/app/social-verification", label: "Social Verification", icon: ShieldCheck, tid: "nav-social-verification" },
   { to: "/app/profile", label: "Profile", icon: User, tid: "nav-profile" },
 ];
 
