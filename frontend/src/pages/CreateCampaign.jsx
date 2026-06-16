@@ -174,8 +174,8 @@ export default function CreateCampaign() {
               <Field label="CAMPAIGN BUDGET (₹)">
                 <input type="number" value={form.bounty_pool} onChange={e => setF("bounty_pool", Number(e.target.value))} className="oc-input" data-testid="f-pool" />
               </Field>
-              <Field label="MAX CLIPS PER EDITOR">
-                <input type="number" value={form.max_clips_per_editor} onChange={e => setF("max_clips_per_editor", Number(e.target.value))} className="oc-input" data-testid="f-maxclips" />
+              <Field label="DAILY SUBMISSION LIMIT">
+                <input type="text" value="10 Clips / Day" disabled className="oc-input bg-[#F3F3F3] text-[#888888] cursor-not-allowed" data-testid="f-maxclips" />
               </Field>
             </div>
             <div className="grid md:grid-cols-2 gap-3">

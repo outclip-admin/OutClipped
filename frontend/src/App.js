@@ -8,6 +8,7 @@ import Onboarding from "@/pages/Onboarding";
 import DashboardRouter from "@/pages/DashboardRouter";
 import CampaignsRouter from "@/pages/CampaignsRouter";
 import CampaignDetail from "@/pages/CampaignDetail";
+import CampaignSubmissions from "@/pages/CampaignSubmissions";
 import CreateCampaign from "@/pages/CreateCampaign";
 import Leaderboard from "@/pages/Leaderboard";
 import Resources from "@/pages/Resources";
@@ -43,6 +44,7 @@ function Router() {
       {/* Public App Routes */}
       <Route path="/app/campaigns"     element={<AppLayout><CampaignsRouter /></AppLayout>} />
       <Route path="/app/campaigns/:id" element={<AppLayout><CampaignDetail /></AppLayout>} />
+      <Route path="/app/campaigns/:id/submissions" element={<AppLayout><CampaignSubmissions /></AppLayout>} />
       <Route path="/app/leaderboard"   element={<AppLayout><Leaderboard /></AppLayout>} />
 
       {/* Protected App Routes */}

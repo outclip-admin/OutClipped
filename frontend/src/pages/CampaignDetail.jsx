@@ -181,12 +181,11 @@ export default function CampaignDetail() {
       </div>
 
       <div className="flex gap-2 mb-6 flex-wrap">
-        {["OVERVIEW", "BRIEF", "ASSETS", "REWARDS", "LEADERBOARD", "SUBMISSIONS"].map(t => (
-          <button key={t} onClick={() => setTab(t)} className={`oc-tab ${tab === t ? "active" : ""}`} data-testid={`tab-${t}`}>{t}</button>
+        {["OVERVIEW", "BRIEF", "ASSETS", "LEADERBOARD", "SUBMISSIONS"].map(t => (
+          <button key={t} onClick={() => t === "SUBMISSIONS" ? navigate(`/app/campaigns/${id}/submissions`) : setTab(t)} className={`oc-tab ${tab === t ? "active" : ""}`} data-testid={`tab-${t}`}>{t}</button>
         ))}
       </div>
 
-      {tab === "SUBMISSIONS" && <ClipsList clips={clips} />}
       {tab === "LEADERBOARD" && <CampaignBoard rows={lb} meId={user?.user_id} />}
       {tab === "OVERVIEW" && (
         <div className="oc-card space-y-4">
@@ -197,12 +196,7 @@ export default function CampaignDetail() {
           <div className="grid sm:grid-cols-3 gap-3 pt-3 border-t-2 border-black">
             <div><p className="font-mono text-[10px] text-[#2D2D2D]">START</p><p className="font-display font-black">{(c.start_date || "").slice(0,10)}</p></div>
             <div><p className="font-mono text-[10px] text-[#2D2D2D]">END</p><p className="font-display font-black">{(c.end_date || "").slice(0,10)}</p></div>
-            <div><p className="font-mono text-[10px] text-[#2D2D2D]">MAX CLIPS / EDITOR</p><p className="font-display font-black">{c.max_clips_per_editor}</p></div>
-          </div>
-          <div className="pt-3 border-t-2 border-black">
-            <h3 className="font-display text-xl font-black">Points formula</h3>
-            <p className="font-mono text-sm mt-2">Points = Views × RetentionMult × EngagementMult × HitMult</p>
-            <p className="text-sm text-[#2D2D2D] mt-2">Reward share = your points ÷ total campaign points. Pool net of {c.platform_fee_percent || 15}% platform fee.</p>
+            <div><p className="font-mono text-[10px] text-[#2D2D2D]">DAILY LIMIT</p><p className="font-display font-black">10 Clips / Day</p></div>
           </div>
           {(c.min_duration_days || c.early_close_penalty_pct) && (
             <div className="pt-3 border-t-2 border-black">
@@ -216,7 +210,7 @@ export default function CampaignDetail() {
       )}
       {tab === "BRIEF" && <BriefView brief={c.brief || {}} clipGuidelines={c.clip_guidelines} />}
       {tab === "ASSETS" && <AssetsView assets={c.assets || {}} sourceUrls={c.source_video_urls || []} />}
-      {tab === "REWARDS" && <RewardsView c={c} />}
+
 
       {showSubmit && <SubmitClipModal campaign={c} onClose={() => setShowSubmit(false)} onDone={async () => { setShowSubmit(false); await refresh(); }} />}
       {showJoin && <JoinModal busy={busy} onClose={() => setShowJoin(false)} onJoin={handleJoin} />}
@@ -322,27 +316,7 @@ const JoinModal = ({ busy, onClose, onJoin }) => {
   );
 };
 
-const ClipsList = ({ clips }) => (
-  <div className="oc-card" data-testid="clips-list">
-    {clips.length === 0 ? <p className="font-mono text-xs tracking-[0.2em] py-8 text-center">NO CLIPS YET</p> :
-      <ul className="space-y-3">
-        {clips.map(cl => (
-          <li key={cl.clip_id} className="flex items-center gap-3 border-2 border-black rounded-lg p-3" data-testid={`clip-${cl.clip_id}`}>
-            <img src={cl.editor?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${cl.editor?.name}`} className="w-10 h-10 rounded-full border-2 border-black" alt="" />
-            <div className="flex-1 min-w-0">
-              <p className="font-bold truncate">{cl.editor?.name}</p>
-              <a href={cl.clip_url} target="_blank" rel="noreferrer" className="font-mono text-[11px] text-[#BF00FF] truncate block">{cl.clip_url}</a>
-            </div>
-            <div className="text-right">
-              <p className="font-display font-black text-lg">{fmt(cl.points)}</p>
-              <p className="font-mono text-[10px] text-[#2D2D2D]">{fmt(cl.views)} VIEWS · {fmtOcv(cl.ocv)} OCV Generated</p>
-            </div>
-            {cl.analytics_verified && <span className="oc-chip" style={{ background: "#2CFF05", color: "#000" }}>VERIFIED</span>}
-          </li>
-        ))}
-      </ul>}
-  </div>
-);
+
 
 const BriefView = ({ brief, clipGuidelines }) => {
   const rows = [
@@ -407,40 +381,6 @@ const AssetsView = ({ assets, sourceUrls }) => (
     )}
   </div>
 );
-
-const RewardsView = ({ c }) => {
-  const pool = c.bounty_pool || 0;
-  const fee = pool * (c.platform_fee_percent || 15) / 100;
-  const net = pool - fee;
-  const ep = c.editor_pool_pct || 60;
-  const pp = c.performance_pool_pct || 30;
-  const bp = c.bonus_pool_pct || 10;
-  const items = [
-    { label: "CAMPAIGN BUDGET", value: pool, color: "#000", fg: "#fff" },
-    { label: `PLATFORM FEE (${c.platform_fee_percent || 15}%)`, value: fee, color: "#2D2D2D", fg: "#fff" },
-    { label: `EDITOR POOL (${ep}%)`, value: net * ep / 100, color: "#2CFF05", fg: "#000" },
-    { label: `PERFORMANCE POOL (${pp}%)`, value: net * pp / 100, color: "#BF00FF", fg: "#fff" },
-    { label: `BONUS POOL (${bp}%)`, value: net * bp / 100, color: "#fff", fg: "#000" },
-  ];
-  return (
-    <div className="oc-card" data-testid="rewards-view">
-      <h3 className="font-display text-xl font-black mb-4">Reward structure</h3>
-      <div className="grid sm:grid-cols-5 gap-3">
-        {items.map((it, i) => (
-          <div key={i} className="p-4 rounded-lg" style={{ background: it.color, color: it.fg, border: it.color === "#fff" ? "2px solid #000" : "none" }}>
-            <p className="font-mono text-[9px] tracking-[0.15em] opacity-80">{it.label}</p>
-            <p className="font-display text-xl font-black mt-1">₹{fmt(it.value)}</p>
-          </div>
-        ))}
-      </div>
-      <p className="text-sm text-[#2D2D2D] mt-5">
-        Reward per editor = (your points ÷ total campaign points) × Editor Pool. Performance and Bonus pools
-        may be triggered by additional thresholds set by the creator.
-      </p>
-    </div>
-  );
-};
-
 const CampaignBoard = ({ rows, meId }) => (
   <div className="oc-card" data-testid="campaign-leaderboard">
     {rows.length === 0 ? <p className="font-mono text-xs tracking-[0.2em] py-8 text-center">EMPTY — BE FIRST TO SUBMIT</p> :
