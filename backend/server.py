@@ -318,23 +318,23 @@ async def get_current_user(request: Request,
         supabase.table("sessions")
         .select("user_id")
         .eq("session_token", token)
-        .single()
+        .maybe_single()
         .execute()
     )
 
     if not sess_resp.data:
-        raise HTTPException(401, "Invalid session")
+        raise HTTPException(401, "Not authenticated")
 
     user_resp = (
         supabase.table("users")
         .select("*")
         .eq("user_id", sess_resp.data["user_id"])
-        .single()
+        .maybe_single()
         .execute()
     )
 
     if not user_resp.data:
-        raise HTTPException(401, "User not found")
+        raise HTTPException(401, "Not authenticated")
 
     user = user_resp.data
     user["wallet_balance"] = float(user.get("wallet_balance") or 0.0)
@@ -695,7 +695,7 @@ async def cashout(
         "created_at": now_iso(),
     }
     rec["completed_at"] = None
-    supabase.table("withdrawal_requests").insert(rec).execute()
+    supabase.table("withdrawals").insert(rec).execute()
 
     return {
         "ok": True,
@@ -717,7 +717,7 @@ async def list_withdrawals(
     user = await get_current_user(request, session_token, authorization)
     # Retrieve withdrawals for the user, most recent first, limit to 200
     resp = (
-        supabase.table("withdrawal_requests")
+        supabase.table("withdrawals")
         .select("*")
         .eq("user_id", user["user_id"])
         .order("created_at", desc=True)
@@ -737,7 +737,7 @@ async def wallet_transactions(
     user = await get_current_user(request, session_token, authorization)
 
     resp = (
-        supabase.table("withdrawal_requests")
+        supabase.table("withdrawals")
         .select("*")
         .eq("user_id", user["user_id"])
         .order("created_at", desc=True)
@@ -1212,7 +1212,7 @@ async def admin_list_withdrawal_requests(
 ):
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "ADMIN")
-    query = supabase.table("withdrawal_requests").select("*")
+    query = supabase.table("withdrawals").select("*")
     if status:
         query = query.eq("status", status.upper())
     resp = query.order("created_at", desc=True).limit(500).execute()
@@ -1244,7 +1244,7 @@ async def admin_set_withdrawal_status(
         raise HTTPException(400, "Withdrawal status must be PAID or REJECTED")
 
     req_resp = (
-        supabase.table("withdrawal_requests")
+        supabase.table("withdrawals")
         .select("*")
         .eq("request_id", request_id)
         .single()
@@ -1257,7 +1257,7 @@ async def admin_set_withdrawal_status(
         raise HTTPException(400, "Withdrawal request is already resolved")
 
     updates = {"status": status, "completed_at": now_iso()}
-    supabase.table("withdrawal_requests").update(updates).eq("request_id", request_id).execute()
+    supabase.table("withdrawals").update(updates).eq("request_id", request_id).execute()
 
     editor_resp = (
         supabase.table("users")
@@ -2211,7 +2211,7 @@ async def dashboard(request: Request,
         )
         clips = clips_resp.data or []
         withdrawals_resp = (
-            supabase.table("withdrawal_requests")
+            supabase.table("withdrawals")
             .select("*")
             .eq("user_id", user["user_id"])
             .order("created_at", desc=True)
