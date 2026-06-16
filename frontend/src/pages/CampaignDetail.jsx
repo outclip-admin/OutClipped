@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { getCampaign, joinCampaign, publishCampaign, cancelCampaign, approvePayout,
-         submitClip, listClips, lbCampaign, ytFetch, uploadFile, getVerificationStatus } from "@/lib/api";
+         submitClip, submitShort, listClips, lbCampaign, ytFetch, uploadFile, getVerificationStatus } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { ArrowLeft, Upload, Play, Trophy, Youtube } from "lucide-react";
 
@@ -18,6 +18,8 @@ export default function CampaignDetail() {
   const [showSubmit, setShowSubmit] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const [showVerifyPrompt, setShowVerifyPrompt] = useState(false);
+  const [showShortModal, setShowShortModal] = useState(false);
+  const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = async () => {
@@ -140,6 +142,11 @@ export default function CampaignDetail() {
               </div>
             </div>
           )}
+          {isEditor && joined && acceptingClips && (
+            <button onClick={() => setShowShortModal(true)} className="oc-btn oc-btn-primary w-full" data-testid="submit-short-btn">
+              <Youtube size={16}/> Submit Short
+            </button>
+          )}
           {isCreator && c.status === "DRAFT" && (
             <button onClick={handlePublish} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="publish-btn">
               {busy ? "Publishing…" : "Publish (mock escrow)"}
@@ -199,6 +206,24 @@ export default function CampaignDetail() {
       {showSubmit && <SubmitClipModal campaign={c} onClose={() => setShowSubmit(false)} onDone={async () => { setShowSubmit(false); await refresh(); }} />}
       {showJoin && <JoinModal busy={busy} onClose={() => setShowJoin(false)} onJoin={handleJoin} />}
       {showVerifyPrompt && <VerifyPromptModal onClose={() => setShowVerifyPrompt(false)} onGoVerify={() => navigate("/app/social-verification")} />}
+      {showShortModal && (
+        <SubmitShortModal
+          campaignId={id}
+          onClose={() => setShowShortModal(false)}
+          onDone={async () => {
+            setShowShortModal(false);
+            setToast("Short submitted successfully!");
+            setTimeout(() => setToast(null), 4000);
+            await refresh();
+          }}
+        />
+      )}
+      {toast && (
+        <div className="fixed bottom-6 right-6 z-50 px-5 py-3 rounded-xl border-2 border-black font-mono text-sm tracking-wide"
+             style={{ background: "#2CFF05", color: "#000" }} data-testid="toast">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
@@ -529,6 +554,72 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
           <button onClick={submit} disabled={busy || !form.clip_url} className="oc-btn oc-btn-primary" data-testid="confirm-submit">
             {busy ? "Submitting…" : "Submit clip"}
           </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ─── Submit Short Modal (YouTube Shorts URL-only submission with channel verification) ─── */
+const SubmitShortModal = ({ campaignId, onClose, onDone }) => {
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleSubmit = async () => {
+    if (!url.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      await submitShort(campaignId, url.trim());
+      onDone();
+    } catch (e) {
+      setError(e.response?.data?.detail || "Submission failed. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="submit-short-modal">
+      <div className="bg-white w-full max-w-md rounded-2xl border-2 border-black overflow-hidden">
+        <div className="px-6 py-4 border-b-2 border-black flex items-center gap-3 bg-[#F8F8F8]">
+          <Youtube size={20} className="text-red-600" />
+          <h2 className="font-display text-xl font-black">Submit YouTube Short</h2>
+        </div>
+        <div className="p-6">
+          <p className="text-sm text-[#2D2D2D] mb-4">
+            Paste the URL of your YouTube Short. We'll verify it was uploaded on the channel you used to join this campaign.
+          </p>
+          <label className="block">
+            <span className="font-mono text-[10px] tracking-[0.2em]">YOUTUBE SHORTS URL</span>
+            <input
+              value={url}
+              onChange={e => { setUrl(e.target.value); setError(""); }}
+              placeholder="https://youtube.com/shorts/..."
+              className="w-full mt-1 p-3 border-2 border-black rounded-lg font-mono text-sm"
+              data-testid="short-url-input"
+              autoFocus
+            />
+          </label>
+          {error && (
+            <div className="mt-3 p-3 rounded-lg bg-red-50 border border-red-300" data-testid="short-error">
+              <p className="font-mono text-xs text-red-700">{error}</p>
+            </div>
+          )}
+          <div className="mt-6 flex gap-3">
+            <button onClick={onClose} className="oc-btn oc-btn-ghost flex-1" data-testid="short-cancel">
+              Cancel
+            </button>
+            <button
+              onClick={handleSubmit}
+              disabled={busy || !url.trim()}
+              className="oc-btn oc-btn-primary flex-1"
+              data-testid="short-confirm"
+            >
+              {busy ? "Verifying…" : "Submit"}
+            </button>
+          </div>
         </div>
       </div>
     </div>
