@@ -71,7 +71,7 @@ const Wallet = ({ balance, onCashedOut }) => {
       </div>
       <div className="oc-card oc-card-offset mb-4" style={{ background: "#2CFF05", color: "#000", borderColor: "#000" }}
            data-testid="redeemable-balance">
-        <p className="font-mono text-[10px] tracking-[0.25em]">REDEEMABLE EARNINGS</p>
+        <p className="font-mono text-[10px] tracking-[0.25em]">WALLET BALANCE</p>
         <p className="font-display text-4xl font-black mt-2">₹ {fmt(balance)}</p>
       </div>
       <label className="block">
@@ -123,7 +123,7 @@ const WithdrawalHistoryModal = ({ history, onClose }) => {
             </div>
             <ul className="space-y-2">
               {history.map(w => (
-                <li key={w.withdrawal_id} className="border-2 border-black rounded-lg p-3 flex items-center gap-3">
+                <li key={w.request_id} className="border-2 border-black rounded-lg p-3 flex items-center gap-3">
                   <div className="w-9 h-9 rounded-full bg-[#2CFF05] text-black flex items-center justify-center flex-shrink-0">
                     <CheckCircle2 size={18} />
                   </div>
@@ -158,9 +158,9 @@ const EditorDash = ({ data, onReload }) => {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-5 mb-10">
         <Stat tid="stat-earnings" label="Total Earnings" value={`₹ ${fmt(stats.total_earnings)}`} bg="#fff" color="#000" />
-        <Stat tid="stat-points" label="Total Points" value={fmt(stats.total_points)} bg="#2CFF05" color="#000" />
-        <Stat tid="stat-campaigns" label="Campaigns Joined" value={stats.campaigns_joined} bg="#BF00FF" color="#fff" />
-        <Stat tid="stat-rank" label="Current Rank" value={`#${stats.current_rank}`} bg="#2D2D2D" color="#fff" />
+        <Stat tid="stat-wallet" label="Wallet Balance" value={fmt(stats.wallet_balance)} bg="#2CFF05" color="#000" />
+        <Stat tid="stat-withdrawn" label="Total Withdrawn" value={fmt(stats.total_withdrawn)} bg="#BF00FF" color="#fff" />
+        <Stat tid="stat-campaigns" label="Campaigns Joined" value={stats.campaigns_joined} bg="#2D2D2D" color="#fff" />
       </div>
 
       {/* Active campaigns FIRST */}
@@ -191,7 +191,7 @@ const EditorDash = ({ data, onReload }) => {
             </div>
           )}
         </div>
-        <Wallet balance={stats.total_earnings} onCashedOut={onReload} />
+        <Wallet balance={stats.wallet_balance} onCashedOut={onReload} />
       </div>
 
       {/* Recent Clip Points BELOW Active campaigns */}

@@ -5,7 +5,7 @@ import { Clock, Users, Plus } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
-const CREATOR_STATUSES = ["ALL", "OPEN", "CLOSING_SOON", "UNDER_REVIEW", "COMPLETED"];
+const CREATOR_STATUSES = ["ALL", "DRAFT", "PENDING_PAYMENT", "ACTIVE", "COMPLETED"];
 
 const daysLeft = (iso) => {
   const d = new Date(iso) - new Date();
@@ -29,6 +29,7 @@ export default function Campaigns() {
   const load = () => {
     const params = {};
     if (isEditor) {
+      params.status = "ACTIVE";
       if (editorTab === "ENROLLED") params.enrolled = true;
     } else {
       params.sort_by = sort;
@@ -78,7 +79,7 @@ export default function Campaigns() {
           <>
             {CREATOR_STATUSES.map(s => (
               <button key={s} onClick={() => setStatus(s)}
-                className={`oc-tab ${status === s ? (s === "OPEN" ? "green active" : "active") : ""}`}
+                className={`oc-tab ${status === s ? (s === "ACTIVE" ? "green active" : "active") : ""}`}
                 data-testid={`status-${s}`}>
                 {s.replace("_", " ")}
               </button>
@@ -115,8 +116,8 @@ export default function Campaigns() {
 }
 
 const statusColor = (s) => ({
-  OPEN: { bg: "#2CFF05", fg: "#000" }, CLOSING_SOON: { bg: "#BF00FF", fg: "#fff" },
-  DRAFT: { bg: "#2D2D2D", fg: "#fff" }, UNDER_REVIEW: { bg: "#2D2D2D", fg: "#fff" },
+  ACTIVE: { bg: "#2CFF05", fg: "#000" }, PENDING_PAYMENT: { bg: "#BF00FF", fg: "#fff" },
+  DRAFT: { bg: "#2D2D2D", fg: "#fff" },
   COMPLETED: { bg: "#000", fg: "#2CFF05" }, CANCELLED: { bg: "#000", fg: "#fff" },
 })[s] || { bg: "#000", fg: "#fff" };
 

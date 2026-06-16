@@ -129,6 +129,41 @@ def calc_points(views: int, retention_pct: float, engagement_pct: float):
     pts = float(views) * rm * em * hm
     return {"points": round(pts, 2), "retention_mult": rm, "engagement_mult": em, "hit_mult": hm}
 
+# ---------------- OCV (Outclip Value) Helper Functions ----------------
+def get_retention_multiplier(retention_pct: float) -> float:
+    if retention_pct < 25.0:
+        return 0.70
+    elif retention_pct < 40.0:
+        return 0.85
+    elif retention_pct < 55.0:
+        return 1.00
+    elif retention_pct < 70.0:
+        return 1.15
+    elif retention_pct < 85.0:
+        return 1.30
+    else:
+        return 1.50
+
+def get_engagement_multiplier(engagement_pct: float) -> float:
+    if engagement_pct < 0.5:
+        return 0.80
+    elif engagement_pct < 1.0:
+        return 1.00
+    elif engagement_pct < 2.0:
+        return 1.15
+    elif engagement_pct < 4.0:
+        return 1.30
+    else:
+        return 1.50
+
+def calculate_ocv(views: int, retention_pct: float, engagement_pct: float) -> float:
+    if views < 500:
+        return 0.0
+    ret_mult = get_retention_multiplier(retention_pct)
+    eng_mult = get_engagement_multiplier(engagement_pct)
+    ocv = (views / 1000.0) * ret_mult * eng_mult
+    return round(ocv, 2)
+
 # ---------------- YouTube ----------------
 YT_ID_RE = re.compile(r"(?:youtube\.com/(?:shorts/|watch\?v=)|youtu\.be/)([A-Za-z0-9_-]{11})")
 YT_CHANNEL_HANDLE_RE = re.compile(r"youtube\.com/@([A-Za-z0-9._-]+)")
@@ -302,7 +337,9 @@ async def get_current_user(request: Request,
         raise HTTPException(401, "User not found")
 
     user = user_resp.data
-    user["wallet_balance"] = 10000.0
+    user["wallet_balance"] = float(user.get("wallet_balance") or 0.0)
+    user["total_earnings"] = float(user.get("total_earnings") or 0.0)
+    user["total_withdrawn"] = float(user.get("total_withdrawn") or 0.0)
     return user
 async def require_role(user: dict, role: str):
     if user.get("role") != role and user.get("role") != "ADMIN":
@@ -339,6 +376,12 @@ class StartYouTubeVerificationIn(BaseModel):
     youtube_channel: str
 class CashoutIn(BaseModel):
     amount: float
+
+class CampaignStatusIn(BaseModel):
+    status: str
+
+class WithdrawalStatusIn(BaseModel):
+    status: str
 
 class CreateCampaignIn(BaseModel):
     title: str
@@ -416,7 +459,9 @@ async def auth_session(request: Request, response: Response):
             "role": None,  # set during onboarding
             "bio": "",
             "lifetime_points": 0.0,
+            "wallet_balance": 0.0,
             "total_earnings": 0.0,
+            "total_withdrawn": 0.0,
             "active_platforms": [],
             "is_earnings_public": False,
             "payout_upi": "",
@@ -440,27 +485,12 @@ async def auth_session(request: Request, response: Response):
     return clean_doc(user)
 
 @api.get("/auth/me")
-async def auth_me(request: Request, session_token: Optional[str] = Cookie(None),
-                  authorization: Optional[str] = Header(None)):
+async def auth_me(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
     user = await get_current_user(request, session_token, authorization)
-    return clean_doc(user)
-
-@api.post("/auth/logout")
-async def auth_logout(response: Response, session_token: Optional[str] = Cookie(None)):
-    response.delete_cookie("session_token", path="/")
-    return {"ok": True}
-
-@api.post("/auth/set-role")
-async def set_role(payload: SetRoleIn, request: Request,
-                   session_token: Optional[str] = Cookie(None),
-                   authorization: Optional[str] = Header(None)):
-    user = await get_current_user(request, session_token, authorization)
-    if payload.role not in ("EDITOR", "CREATOR"):
-        raise HTTPException(400, "Invalid role")
-    supabase.table("users").update({
-    "role": payload.role
-    }).eq("user_id", user["user_id"]).execute()
-    user["role"] = payload.role
     return clean_doc(user)
 
 @api.put("/auth/profile")
@@ -644,7 +674,7 @@ async def cashout(
     if amt <= 0:
         raise HTTPException(400, "Amount must be > 0")
 
-    bal = float(user.get("total_earnings", 0))
+    bal = float(user.get("wallet_balance", 0))
     if amt > bal:
         raise HTTPException(
             400, f"Insufficient balance. Available: ₹{bal:.2f}"
@@ -653,23 +683,23 @@ async def cashout(
     # ---- Update the user's balance (non‑atomic) ----
     new_balance = round(bal - amt, 2)
     supabase.table("users").update(
-        {"total_earnings": new_balance}
+        {"wallet_balance": new_balance}
     ).eq("user_id", user["user_id"]).execute()
 
     # ---- Record the withdrawal ----
     rec = {
-        "withdrawal_id": new_id("wd"),
+        "request_id": new_id("wd"),
         "user_id": user["user_id"],
         "amount": round(amt, 2),
-        "status": "COMPLETED",
-        "razorpay_payout_id": f"pout_mock_{uuid.uuid4().hex[:8]}",
+        "status": "PENDING",
         "created_at": now_iso(),
     }
-    supabase.table("withdrawals").insert(rec).execute()
+    rec["completed_at"] = None
+    supabase.table("withdrawal_requests").insert(rec).execute()
 
     return {
         "ok": True,
-        "withdrawal": clean_doc(rec),
+        "withdrawal_request": clean_doc(rec),
         "remaining_balance": new_balance,
     }
 
@@ -687,7 +717,7 @@ async def list_withdrawals(
     user = await get_current_user(request, session_token, authorization)
     # Retrieve withdrawals for the user, most recent first, limit to 200
     resp = (
-        supabase.table("withdrawals")
+        supabase.table("withdrawal_requests")
         .select("*")
         .eq("user_id", user["user_id"])
         .order("created_at", desc=True)
@@ -707,7 +737,7 @@ async def wallet_transactions(
     user = await get_current_user(request, session_token, authorization)
 
     resp = (
-        supabase.table("withdrawals")
+        supabase.table("withdrawal_requests")
         .select("*")
         .eq("user_id", user["user_id"])
         .order("created_at", desc=True)
@@ -721,7 +751,8 @@ async def wallet_transactions(
 
     for w in withdrawals:
         transactions.append({
-            "id": w["withdrawal_id"],
+            "id": w["request_id"],
+            "tx_id": w["request_id"],
             "type": "WITHDRAWAL",
             "amount": w["amount"],
             "status": w["status"],
@@ -750,15 +781,26 @@ async def creator_wallet_summary(
 
     campaigns = camps_resp.data or []
 
-    total_spent = sum(
+    total_spent = sum(float(c.get("bounty_pool", 0)) for c in campaigns)
+    pending_payment = sum(
         float(c.get("bounty_pool", 0))
         for c in campaigns
+        if c.get("status") == "PENDING_PAYMENT"
+    )
+    active_budget = sum(
+        float(c.get("bounty_pool", 0))
+        for c in campaigns
+        if c.get("status") == "ACTIVE"
     )
 
     return {
-        "balance": 10000.0,
-        "available_balance": 10000.0,
+        "balance": 0.0,
+        "available_balance": 0.0,
         "total_spent": total_spent,
+        "total_spend": total_spent,
+        "pending_payment": pending_payment,
+        "in_escrow": active_budget,
+        "pending_payouts": 0.0,
         "campaigns_created": len(campaigns),
     }
 
@@ -986,7 +1028,7 @@ async def create_campaign(
             "bonus_pool_pct": payload.bonus_pool_pct,
             "clip_guidelines": payload.clip_guidelines,
             "source_video_urls": payload.source_video_urls,
-            "status": "OPEN",
+            "status": "DRAFT",
             "created_at": now_iso(),
         }
         full_campaign = {
@@ -1009,7 +1051,7 @@ async def create_campaign(
             "early_close_penalty_pct": getattr(payload, "early_close_penalty_pct", None),
             "clip_guidelines": payload.clip_guidelines,
             "source_video_urls": payload.source_video_urls,
-            "status": "OPEN",
+            "status": "DRAFT",
             "created_at": now_iso(),
         }
 
@@ -1028,7 +1070,7 @@ async def publish_campaign(
     session_token: Optional[str] = Cookie(None),
     authorization: Optional[str] = Header(None)
 ):
-    """Publish a campaign. Only the creator can publish. Sets status to 'PUBLISHED'."""
+    """Publish a campaign for manual payment approval."""
     user = await get_current_user(request, session_token, authorization)
     camp_resp = (
         supabase.table("campaigns")
@@ -1042,8 +1084,198 @@ async def publish_campaign(
         raise HTTPException(404, "Campaign not found")
     if campaign.get("creator_id") != user.get("user_id"):
         raise HTTPException(403, "Only the creator can publish this campaign")
-    supabase.table("campaigns").update({"status": "OPEN"}).eq("campaign_id", campaign_id).execute()
-    return {"ok": True, "campaign_id": campaign_id}
+    supabase.table("campaigns").update({"status": "PENDING_PAYMENT"}).eq("campaign_id", campaign_id).execute()
+    return {"ok": True, "campaign_id": campaign_id, "status": "PENDING_PAYMENT"}
+
+async def complete_campaign_and_credit_wallets(campaign_id: str) -> dict:
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .single()
+        .execute()
+    )
+    campaign = camp_resp.data
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    if campaign.get("status") == "COMPLETED":
+        raise HTTPException(400, "Campaign already completed")
+
+    clips_resp = (
+        supabase.table("clips")
+        .select("editor_id,ocv")
+        .eq("campaign_id", campaign_id)
+        .limit(10000)
+        .execute()
+    )
+    clips = clips_resp.data or []
+    editor_ocv: dict[str, float] = {}
+    total_campaign_ocv = 0.0
+    for clip in clips:
+        ocv = float(clip.get("ocv") or 0.0)
+        editor_id = clip.get("editor_id")
+        if not editor_id:
+            continue
+        editor_ocv[editor_id] = editor_ocv.get(editor_id, 0.0) + ocv
+        total_campaign_ocv += ocv
+
+    reward_pool = round(float(campaign.get("bounty_pool") or 0.0) * 0.85, 2)
+    payouts = []
+
+    for editor_id, ocv in editor_ocv.items():
+        amount = round((ocv / total_campaign_ocv) * reward_pool, 2) if total_campaign_ocv > 0 else 0.0
+        user_resp = (
+            supabase.table("users")
+            .select("wallet_balance,total_earnings")
+            .eq("user_id", editor_id)
+            .single()
+            .execute()
+        )
+        editor = user_resp.data or {}
+        wallet_balance = round(float(editor.get("wallet_balance") or 0.0) + amount, 2)
+        total_earnings = round(float(editor.get("total_earnings") or 0.0) + amount, 2)
+        supabase.table("users").update({
+            "wallet_balance": wallet_balance,
+            "total_earnings": total_earnings,
+        }).eq("user_id", editor_id).execute()
+        supabase.table("participations").update({
+            "payout_amount": amount,
+            "payout_status": "EARNED",
+        }).eq("campaign_id", campaign_id).eq("editor_id", editor_id).execute()
+        payouts.append({
+            "editor_id": editor_id,
+            "editor_ocv": round(ocv, 2),
+            "amount": amount,
+        })
+
+    supabase.table("campaigns").update({
+        "status": "COMPLETED",
+        "completed_at": now_iso(),
+    }).eq("campaign_id", campaign_id).execute()
+
+    return {
+        "ok": True,
+        "campaign_id": campaign_id,
+        "status": "COMPLETED",
+        "reward_pool": reward_pool,
+        "total_campaign_ocv": round(total_campaign_ocv, 2),
+        "payouts": payouts,
+    }
+
+@api.post("/campaigns/{campaign_id}/approve-payout")
+async def approve_payout(
+    campaign_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("creator_id")
+        .eq("campaign_id", campaign_id)
+        .single()
+        .execute()
+    )
+    campaign = camp_resp.data
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    if campaign.get("creator_id") != user.get("user_id") and user.get("role") != "ADMIN":
+        raise HTTPException(403, "Only the creator or admin can complete this campaign")
+    return await complete_campaign_and_credit_wallets(campaign_id)
+
+@api.post("/admin/campaigns/{campaign_id}/status")
+async def admin_set_campaign_status(
+    campaign_id: str,
+    payload: CampaignStatusIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    status = payload.status.upper()
+    allowed = {"DRAFT", "PENDING_PAYMENT", "ACTIVE", "COMPLETED"}
+    if status not in allowed:
+        raise HTTPException(400, "Invalid campaign status")
+    if status == "COMPLETED":
+        return await complete_campaign_and_credit_wallets(campaign_id)
+    supabase.table("campaigns").update({"status": status}).eq("campaign_id", campaign_id).execute()
+    return {"ok": True, "campaign_id": campaign_id, "status": status}
+
+@api.get("/admin/withdrawal-requests")
+async def admin_list_withdrawal_requests(
+    request: Request,
+    status: Optional[str] = None,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    query = supabase.table("withdrawal_requests").select("*")
+    if status:
+        query = query.eq("status", status.upper())
+    resp = query.order("created_at", desc=True).limit(500).execute()
+    return resp.data or []
+
+@api.post("/admin/withdrawal-requests/{request_id}/approve")
+async def admin_approve_withdrawal_request(
+    request_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    return {"ok": True, "request_id": request_id, "status": "PENDING"}
+
+@api.post("/admin/withdrawal-requests/{request_id}/status")
+async def admin_set_withdrawal_status(
+    request_id: str,
+    payload: WithdrawalStatusIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    status = payload.status.upper()
+    if status not in {"PAID", "REJECTED"}:
+        raise HTTPException(400, "Withdrawal status must be PAID or REJECTED")
+
+    req_resp = (
+        supabase.table("withdrawal_requests")
+        .select("*")
+        .eq("request_id", request_id)
+        .single()
+        .execute()
+    )
+    withdrawal = req_resp.data
+    if not withdrawal:
+        raise HTTPException(404, "Withdrawal request not found")
+    if withdrawal.get("status") != "PENDING":
+        raise HTTPException(400, "Withdrawal request is already resolved")
+
+    updates = {"status": status, "completed_at": now_iso()}
+    supabase.table("withdrawal_requests").update(updates).eq("request_id", request_id).execute()
+
+    editor_resp = (
+        supabase.table("users")
+        .select("wallet_balance,total_withdrawn")
+        .eq("user_id", withdrawal["user_id"])
+        .single()
+        .execute()
+    )
+    editor = editor_resp.data or {}
+    amount = float(withdrawal.get("amount") or 0.0)
+    if status == "PAID":
+        total_withdrawn = round(float(editor.get("total_withdrawn") or 0.0) + amount, 2)
+        supabase.table("users").update({"total_withdrawn": total_withdrawn}).eq("user_id", withdrawal["user_id"]).execute()
+    else:
+        wallet_balance = round(float(editor.get("wallet_balance") or 0.0) + amount, 2)
+        supabase.table("users").update({"wallet_balance": wallet_balance}).eq("user_id", withdrawal["user_id"]).execute()
+
+    return {"ok": True, "request_id": request_id, "status": status}
 
 
 
@@ -1381,7 +1613,7 @@ async def join_campaign(
     if not camp:
         raise HTTPException(404, "DEBUG_CAMPAIGN_NOT_FOUND")
 
-    if camp.get("status") not in ("OPEN", "CLOSING_SOON"):
+    if camp.get("status") != "ACTIVE":
         raise HTTPException(400, "Campaign not joinable")
 
     # ------------------------------------------------------------------
@@ -1544,7 +1776,7 @@ async def submit_clip(
     c = campaign_resp.data
     if not c:
         raise HTTPException(404, "Campaign not found")
-    if c["status"] not in ("OPEN", "CLOSING_SOON"):
+    if c["status"] != "ACTIVE":
         raise HTTPException(400, "Campaign not accepting clips")
 
     # ------------------------------------------------------------------
@@ -1614,6 +1846,8 @@ async def submit_clip(
                 "Upload from your connected channel or reconnect a different channel for this campaign.",
             )
 
+    ocv_val = calculate_ocv(payload.views, payload.retention_pct, payload.engagement_pct)
+
     # ------------------------------------------------------------------
     # 7️⃣ Build the clip document
     # ------------------------------------------------------------------
@@ -1630,6 +1864,8 @@ async def submit_clip(
         "retention_mult": pts["retention_mult"],
         "engagement_mult": pts["engagement_mult"],
         "hit_mult": pts["hit_mult"],
+        "ocv": ocv_val,
+        "ocv_formula_version": 1,
         "analytics_screen_path": payload.analytics_screen_path,
         "analytics_verified": bool(yt_meta),  # auto‑verified if YT API confirmed
         "yt_meta": yt_meta,
@@ -1740,6 +1976,7 @@ async def build_public_profile(user: dict):
     # Core aggregates
     total_views = sum(c.get("views", 0) for c in clips) + sum((fc.get("views") or 0) for fc in (user.get("featured_clips") or []))
     total_points = user.get("lifetime_points") or sum(c.get("points", 0) for c in clips)
+    lifetime_ocv = sum(float(c.get("ocv") or 0.0) for c in clips)
     badges = await compute_badges(uid)
     # Batch fetch campaigns referenced by participations
     campaign_ids = list({p["campaign_id"] for p in parts if p.get("campaign_id")})
@@ -1782,6 +2019,7 @@ async def build_public_profile(user: dict):
         "featured_clips": user.get("featured_clips") or [],
         "total_views_generated": total_views,
         "total_points_earned": round(total_points, 2),
+        "lifetime_ocv": round(lifetime_ocv, 2),
         "badges": badges,
         "campaign_history": history,
         "created_at": user.get("created_at"),
@@ -1822,7 +2060,7 @@ async def leaderboard_campaign(campaign_id: str):
     # 3️⃣  Assemble the leaderboard entries.
     # -------------------------------------------------
     out = []
-    for i, p in enumerate(parts, start=1):
+    for p in parts:
         # Editor (user) info
         editor_resp = (
             supabase.table("users")
@@ -1834,7 +2072,7 @@ async def leaderboard_campaign(campaign_id: str):
         # Clips submitted by this editor in this campaign
         clips_resp = (
             supabase.table("clips")
-            .select("points,views")
+            .select("points,views,ocv")
             .eq("campaign_id", campaign_id)
             .eq("editor_id", p["editor_id"])
             .limit(100)
@@ -1845,19 +2083,29 @@ async def leaderboard_campaign(campaign_id: str):
         best = max(clips, key=lambda x: x.get("points", 0), default=None)
         # Share of total points
         share = (p["total_points"] / total) if total > 0 else 0.0
+        # Calculate total OCV for this editor in this campaign
+        total_ocv = sum(float(c.get("ocv") or 0.0) for c in clips)
 
         out.append(
             {
-                "rank": i,
                 "editor": clean_doc(editor) if editor else None,
                 "yt_channel": p.get("yt_channel"),
                 "total_points": p["total_points"],
+                "total_ocv": round(total_ocv, 2),
                 "clips_submitted": len(clips),
                 "best_clip": {"points": best["points"], "views": best["views"]} if best else None,
                 "reward_share_pct": round(share * 100, 2),
                 "projected_payout": round(pool_net * share, 2),
             }
         )
+
+    # Sort by total_ocv descending
+    out.sort(key=lambda x: x["total_ocv"], reverse=True)
+
+    # Update displayed rank based on sorted OCV
+    for rank, entry in enumerate(out, start=1):
+        entry["rank"] = rank
+
     return out
 
 @api.get("/leaderboard/lifetime")
@@ -1877,11 +2125,15 @@ async def leaderboard_lifetime(limit: int = 25):
     users = resp.data if hasattr(resp, "data") else resp.get("data", [])
     out = []
     for i, u in enumerate(users, start=1):
+        clips_resp = supabase.table("clips").select("ocv").eq("editor_id", u["user_id"]).execute()
+        all_clips = clips_resp.data or []
+        lifetime_ocv = sum(float(c.get("ocv") or 0.0) for c in all_clips)
         out.append(
             {
                 "rank": i,
                 "editor": clean_doc(u),
                 "lifetime_points": u.get("lifetime_points", 0.0),
+                "lifetime_ocv": round(lifetime_ocv, 2),
                 "total_earnings": u.get("total_earnings", 0.0),
             }
         )
@@ -1894,7 +2146,7 @@ async def leaderboard_monthly(limit: int = 25):
     # Fetch all clips from the start of the month onward using Supabase
     clips_resp = (
         supabase.table("clips")
-        .select("editor_id,points,submitted_at")
+        .select("editor_id,points,submitted_at,ocv")
         .gte("submitted_at", start.isoformat())
         .execute()
     )
@@ -1905,9 +2157,10 @@ async def leaderboard_monthly(limit: int = 25):
         editor_id = clip.get("editor_id")
         if not editor_id:
             continue
-        stats = editor_stats.setdefault(editor_id, {"points": 0.0, "clips": 0})
+        stats = editor_stats.setdefault(editor_id, {"points": 0.0, "clips": 0, "ocv": 0.0})
         stats["points"] += clip.get("points", 0.0)
         stats["clips"] += 1
+        stats["ocv"] += float(clip.get("ocv") or 0.0)
     # Sort editors by points descending and respect the limit
     sorted_editors = sorted(editor_stats.items(), key=lambda x: x[1]["points"], reverse=True)[:limit]
     out = []
@@ -1924,6 +2177,7 @@ async def leaderboard_monthly(limit: int = 25):
             "rank": i,
             "editor": clean_doc(user) if user else None,
             "monthly_points": round(stats["points"], 2),
+            "monthly_ocv": round(stats["ocv"], 2),
             "clips": stats["clips"],
         })
     return out
@@ -1935,13 +2189,114 @@ async def dashboard(request: Request,
                     authorization: Optional[str] = Header(None)):
 
     user = await get_current_user(request, session_token, authorization)
+    if not user.get("role"):
+        return {"needs_role": True}
+
+    if user.get("role") == "EDITOR":
+        parts_resp = (
+            supabase.table("participations")
+            .select("*")
+            .eq("editor_id", user["user_id"])
+            .limit(500)
+            .execute()
+        )
+        parts = parts_resp.data or []
+        clips_resp = (
+            supabase.table("clips")
+            .select("*")
+            .eq("editor_id", user["user_id"])
+            .order("submitted_at", desc=True)
+            .limit(50)
+            .execute()
+        )
+        clips = clips_resp.data or []
+        withdrawals_resp = (
+            supabase.table("withdrawal_requests")
+            .select("*")
+            .eq("user_id", user["user_id"])
+            .order("created_at", desc=True)
+            .limit(100)
+            .execute()
+        )
+        withdrawals = withdrawals_resp.data or []
+
+        camp_ids = [p["campaign_id"] for p in parts if p.get("campaign_id")]
+        campaigns_map = {}
+        if camp_ids:
+            camps_resp = (
+                supabase.table("campaigns")
+                .select("*")
+                .in_("campaign_id", camp_ids)
+                .limit(500)
+                .execute()
+            )
+            campaigns_map = {c["campaign_id"]: c for c in (camps_resp.data or [])}
+
+        active_campaigns = []
+        for p in parts:
+            campaign = campaigns_map.get(p.get("campaign_id"))
+            if not campaign or campaign.get("status") != "ACTIVE":
+                continue
+            my_clips = len([c for c in clips if c.get("campaign_id") == campaign["campaign_id"]])
+            active_campaigns.append({
+                "campaign": campaign,
+                "participation": p,
+                "my_clips": my_clips,
+            })
+
+        return {
+            "role": "EDITOR",
+            "stats": {
+                "wallet_balance": user["wallet_balance"],
+                "total_earnings": user["total_earnings"],
+                "total_withdrawn": user["total_withdrawn"],
+                "total_points": round(float(user.get("lifetime_points") or 0.0), 2),
+                "campaigns_joined": len(parts),
+                "current_rank": min([p.get("rank") for p in parts if p.get("rank")] or [0]),
+            },
+            "active_campaigns": active_campaigns,
+            "recent_clips": clips[:8],
+            "withdrawal_requests": withdrawals,
+            "my_campaigns": [],
+            "top_editors": []
+        }
+
+    camps_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("creator_id", user["user_id"])
+        .limit(500)
+        .execute()
+    )
+    camps = camps_resp.data or []
+    camp_ids = [c["campaign_id"] for c in camps]
+    clips = []
+    if camp_ids:
+        clips_resp = (
+            supabase.table("clips")
+            .select("*")
+            .in_("campaign_id", camp_ids)
+            .limit(5000)
+            .execute()
+        )
+        clips = clips_resp.data or []
+
+    total_paid_out = 0.0
+    for c in camps:
+        if c.get("status") == "COMPLETED":
+            total_paid_out += float(c.get("bounty_pool") or 0.0) * 0.85
 
     return {
         "role": user.get("role"),
-        "stats": {},
+        "stats": {
+            "campaigns_posted": len(camps),
+            "total_clips": len(clips),
+            "total_paid_out": round(total_paid_out, 2),
+            "in_escrow": round(sum(float(c.get("bounty_pool") or 0.0) for c in camps if c.get("status") == "ACTIVE"), 2),
+        },
         "active_campaigns": [],
         "recent_clips": [],
-        "my_campaigns": [],
+        "my_campaigns": camps,
         "top_editors": []
     }
 
@@ -1984,6 +2339,17 @@ async def get_user_profile(user_id: str):
             if hasattr(count_resp, "count")
             else count_resp.get("count", 0)
         )
+        # Calculate lifetime_ocv dynamically from all editor clips
+        all_clips_resp = (
+            supabase.table("clips")
+            .select("ocv")
+            .eq("editor_id", user_id)
+            .execute()
+        )
+        all_clips = all_clips_resp.data or []
+        lifetime_ocv = sum(float(c.get("ocv") or 0.0) for c in all_clips)
+        u["lifetime_ocv"] = round(lifetime_ocv, 2)
+
         u["clips"] = clips
         u["campaigns_played"] = campaigns_played
 

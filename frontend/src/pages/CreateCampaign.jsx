@@ -79,7 +79,7 @@ export default function CreateCampaign() {
   const perf_pool   = net * (form.performance_pool_pct / 100);
   const bonus_pool  = net * (form.bonus_pool_pct / 100);
   const walletBal = Number(user?.wallet_balance || 0);
-  const canPublish = walletBal >= form.bounty_pool;
+  const canPublish = true;
 
   return (
     <div data-testid="create-campaign">
@@ -210,7 +210,7 @@ export default function CreateCampaign() {
             <div className="p-4 border-2 border-black rounded-lg bg-[#F8F8F8]">
               <div className="flex items-center justify-between flex-wrap gap-3">
                 <div>
-                  <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">YOUR WALLET</p>
+                  <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">MANUAL PAYMENT REVIEW</p>
                   <p className="font-display text-2xl font-black mt-0.5">₹ {fmt(walletBal)}</p>
                 </div>
                 {!canPublish && (
@@ -235,7 +235,7 @@ export default function CreateCampaign() {
         {step === 4 && (
           <>
             <button onClick={() => submit(false)} disabled={busy || !form.title} className="oc-btn oc-btn-ghost" data-testid="save-draft">Save as draft</button>
-            <button onClick={() => submit(true)} disabled={busy || !canPublish || !form.title} className="oc-btn oc-btn-primary" data-testid="publish-now">
+            <button onClick={() => submit(true)} disabled={busy || !form.title} className="oc-btn oc-btn-primary" data-testid="publish-now">
               {busy ? "Publishing…" : "Fund Campaign & Publish"}
             </button>
           </>

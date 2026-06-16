@@ -22,8 +22,8 @@ export default function CreatorCampaigns() {
   const load = () => listCampaigns({ mine: true }).then(setItems);
   useEffect(() => { load(); }, []);
 
-  const active = items.filter(c => ["OPEN", "CLOSING_SOON", "UNDER_REVIEW"].includes(c.status));
-  const totalBudget = items.filter(c => c.escrow_funded).reduce((s, c) => s + (c.bounty_pool || 0), 0);
+  const active = items.filter(c => c.status === "ACTIVE");
+  const totalBudget = items.filter(c => ["PENDING_PAYMENT", "ACTIVE", "COMPLETED"].includes(c.status)).reduce((s, c) => s + (c.bounty_pool || 0), 0);
   const totalEditors = items.reduce((s, c) => s + (c.participant_count || 0), 0);
   const totalViews = items.reduce((s, c) => s + (c.total_views || 0), 0);
 
@@ -79,9 +79,9 @@ const Metric = ({ icon: Icon, label, value }) => (
 
 const CreatorCampaignCard = ({ c, onClone, navigate }) => {
   const status = c.status;
-  const sBg = status === "OPEN" ? "#2CFF05" : status === "CLOSING_SOON" ? "#BF00FF" :
+  const sBg = status === "ACTIVE" ? "#2CFF05" : status === "PENDING_PAYMENT" ? "#BF00FF" :
               status === "COMPLETED" ? "#000" : "#2D2D2D";
-  const sFg = status === "OPEN" ? "#000" : "#fff";
+  const sFg = status === "ACTIVE" ? "#000" : "#fff";
   const days = daysLeft(c.end_date);
   // progress: total_points / theoretical_target (use participant_count*1000 as soft target)
   const target = Math.max(1, (c.participant_count || 1) * 5000);
