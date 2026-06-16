@@ -56,7 +56,10 @@ export default function Leaderboard() {
                         <p className="font-mono text-[10px] opacity-80 truncate">@{r.editor.username}</p>
                       </div>
                     </div>
-                    <p className="font-display font-black text-3xl mt-4">{fmt(pts)} pts</p>
+                    <div className="mt-4 space-y-1">
+                      <p className="font-display font-black text-3xl">{fmt(pts)} pts</p>
+                      <p className="font-mono text-xs opacity-80">{Number(tab === "LIFETIME" ? r.lifetime_ocv : r.monthly_ocv || 0).toFixed(2)} OCV</p>
+                    </div>
                   </div>
                 );
               })}
@@ -65,6 +68,7 @@ export default function Leaderboard() {
           <ol className="space-y-2">
             {rest.map(r => {
               const pts = tab === "LIFETIME" ? r.lifetime_points : r.monthly_points;
+              const ocv = tab === "LIFETIME" ? r.lifetime_ocv : r.monthly_ocv;
               const isMe = r.editor?.user_id === user?.user_id;
               return (
                 <li key={r.editor.user_id} className="flex items-center gap-4 p-3 rounded-lg border-2 border-black"
@@ -74,7 +78,10 @@ export default function Leaderboard() {
                   <div className="flex-1 min-w-0">
                     <p className="font-bold truncate">{r.editor.name} {isMe && <span className="font-mono text-[10px]">(YOU)</span>}</p>
                   </div>
-                  <p className="font-display font-black text-lg">{fmt(pts)} pts</p>
+                  <div className="text-right">
+                    <p className="font-display font-black text-lg">{fmt(pts)} pts</p>
+                    <p className="font-mono text-[10px] opacity-80">{Number(ocv || 0).toFixed(2)} OCV</p>
+                  </div>
                 </li>
               );
             })}

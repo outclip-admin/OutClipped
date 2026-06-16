@@ -242,7 +242,7 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
       </section>
 
       {/* METRICS */}
-      <section className="grid sm:grid-cols-2 gap-5 mb-12" data-testid="metrics">
+      <section className="grid sm:grid-cols-3 gap-5 mb-12" data-testid="metrics">
         <div className={t.card}>
           <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>TOTAL VIEWS GENERATED</p>
           <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${t.textPri}`}>{fmtViews(data.total_views_generated)}</p>
@@ -252,6 +252,11 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
           <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>OUTCLIP POINTS EARNED</p>
           <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${t.textPri}`}>{fmt(data.total_points_earned)}</p>
           <p className="font-mono text-xs text-[#2CFF05] mt-2">LIFETIME</p>
+        </div>
+        <div className={t.card}>
+          <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>LIFETIME OCV</p>
+          <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${t.textPri}`}>{Number(data.lifetime_ocv || 0).toFixed(2)}</p>
+          <p className="font-mono text-xs text-[#2CFF05] mt-2">VERIFIED VIEWS</p>
         </div>
       </section>
 

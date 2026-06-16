@@ -1,11 +1,18 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { getCampaign, joinCampaign, publishCampaign, cancelCampaign, approvePayout,
+import { getCampaign, joinCampaign, publishCampaign, cancelCampaign, approvePayout, adminSetCampaignStatus,
          submitClip, listClips, lbCampaign, ytFetch, uploadFile, getVerificationStatus } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { ArrowLeft, Upload, Play, Trophy, Youtube } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
+const fmtOcv = (n) => n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00";
+const statusColor = (status) => ({
+  DRAFT: { bg: "#2D2D2D", fg: "#fff" },
+  PENDING_PAYMENT: { bg: "#BF00FF", fg: "#fff" },
+  ACTIVE: { bg: "#2CFF05", fg: "#000" },
+  COMPLETED: { bg: "#000", fg: "#2CFF05" },
+})[status] || { bg: "#2D2D2D", fg: "#fff" };
 
 export default function CampaignDetail() {
   const { id } = useParams();
@@ -31,8 +38,10 @@ export default function CampaignDetail() {
   const myPart = lb.find(r => r.editor?.user_id === user?.user_id);
   const isCreator = user?.user_id === c.creator_id;
   const isEditor = user?.role === "EDITOR";
+  const isAdmin = user?.role === "ADMIN";
   const joined = !!myPart;
-  const acceptingClips = ["OPEN", "CLOSING_SOON"].includes(c.status);
+  const acceptingClips = c.status === "ACTIVE";
+  const campaignOcv = lb.reduce((acc, r) => acc + (r.total_ocv || 0), 0);
 
   const handleJoin = async (channel) => {
     setBusy(true);
@@ -74,6 +83,8 @@ export default function CampaignDetail() {
   const handlePublish = async () => { setBusy(true); try { await publishCampaign(id); await refresh(); } finally { setBusy(false); } };
   const handleCancel = async () => { setBusy(true); try { await cancelCampaign(id); await refresh(); } finally { setBusy(false); } };
   const handlePayout = async () => { setBusy(true); try { await approvePayout(id); await refresh(); } finally { setBusy(false); } };
+  const handleActivate = async () => { setBusy(true); try { await adminSetCampaignStatus(id, "ACTIVE"); await refresh(); } finally { setBusy(false); } };
+  const sc = statusColor(c.status);
 
   return (
     <div data-testid="campaign-detail">
@@ -84,17 +95,23 @@ export default function CampaignDetail() {
       <div className="grid lg:grid-cols-3 gap-6 mb-8">
         <div className="lg:col-span-2 oc-card">
           <div className="flex items-center gap-2 mb-3 flex-wrap">
-            <span className="oc-chip" style={{ background: c.status === "OPEN" ? "#2CFF05" : c.status === "CLOSING_SOON" ? "#BF00FF" : "#2D2D2D",
-              color: c.status === "OPEN" ? "#000" : "#fff" }}>{c.status.replace("_", " ")}</span>
+            <span className="oc-chip" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
             <span className="oc-chip" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
-            {c.escrow_funded && <span className="oc-chip" style={{ background: "#000", color: "#2CFF05" }}>ESCROW FUNDED</span>}
+            {c.status === "PENDING_PAYMENT" && <span className="oc-chip" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>MANUAL REVIEW</span>}
           </div>
           <h1 className="font-display text-4xl md:text-5xl font-black">{c.title}</h1>
+          {c.status === "PENDING_PAYMENT" && (
+            <div className="mt-4 p-4 border-2 border-black rounded-lg bg-[#FAF0FF]" data-testid="payment-pending-notice">
+              <p className="font-display font-black">Campaign awaiting payment approval.</p>
+              <p className="text-sm text-[#2D2D2D] mt-1">Creator payment is verified manually by an admin before editors can join.</p>
+            </div>
+          )}
           {c.creator && <p className="text-[#2D2D2D] mt-3">by {c.creator.name}</p>}
-          <div className="mt-6 grid grid-cols-3 gap-4">
+          <div className="mt-6 grid grid-cols-2 md:grid-cols-4 gap-4">
             <div><p className="font-mono text-[10px] text-[#2D2D2D]">BOUNTY POOL</p><p className="font-display font-black text-2xl">₹{fmt(c.bounty_pool)}</p></div>
             <div><p className="font-mono text-[10px] text-[#2D2D2D]">EDITORS</p><p className="font-display font-black text-2xl">{c.participant_count}</p></div>
             <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-2xl">{c.clip_count}</p></div>
+            <div data-testid="campaign-ocv"><p className="font-mono text-[10px] text-[#2D2D2D]">CAMPAIGN OCV</p><p className="font-display font-black text-2xl">{fmtOcv(campaignOcv)}</p></div>
           </div>
           <div className="mt-6 border-t-2 border-black pt-5">
             <h3 className="font-display text-xl font-black mb-2">Brief</h3>
@@ -145,7 +162,12 @@ export default function CampaignDetail() {
               {busy ? "Publishing…" : "Publish (mock escrow)"}
             </button>
           )}
-          {isCreator && ["OPEN", "CLOSING_SOON", "UNDER_REVIEW"].includes(c.status) && (
+          {isAdmin && c.status === "PENDING_PAYMENT" && (
+            <button onClick={handleActivate} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="activate-campaign-btn">
+              {busy ? "Activating..." : "Mark payment verified"}
+            </button>
+          )}
+          {isCreator && c.status === "ACTIVE" && (
             <button onClick={handlePayout} disabled={busy} className="oc-btn oc-btn-secondary w-full" data-testid="approve-payout-btn">
               {busy ? "Processing…" : "Close & distribute payouts"}
             </button>
@@ -313,7 +335,7 @@ const ClipsList = ({ clips }) => (
             </div>
             <div className="text-right">
               <p className="font-display font-black text-lg">{fmt(cl.points)}</p>
-              <p className="font-mono text-[10px] text-[#2D2D2D]">{fmt(cl.views)} VIEWS</p>
+              <p className="font-mono text-[10px] text-[#2D2D2D]">{fmt(cl.views)} VIEWS · {fmtOcv(cl.ocv)} OCV Generated</p>
             </div>
             {cl.analytics_verified && <span className="oc-chip" style={{ background: "#2CFF05", color: "#000" }}>VERIFIED</span>}
           </li>
