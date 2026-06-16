@@ -27,6 +27,7 @@ export const cancelCampaign = (id) => api.post(`/campaigns/${id}/cancel`).then(r
 export const approvePayout = (id) => api.post(`/campaigns/${id}/approve-payout`).then(r => r.data);
 export const adminSetCampaignStatus = (id, status) => api.post(`/admin/campaigns/${id}/status`, { status }).then(r => r.data);
 export const joinCampaign = (id, youtube_channel) => api.post(`/campaigns/${id}/join`, { youtube_channel }).then(r => r.data);
+export const submitShort = (id, short_url) => api.post(`/campaigns/${id}/submit-short`, { short_url }).then(r => r.data);
 
 // Clips
 export const submitClip = (data) => api.post("/clips", data).then(r => r.data);

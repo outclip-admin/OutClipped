@@ -1643,6 +1643,8 @@ async def join_campaign(
     # 3️⃣  Resolve YouTube channel
     # ------------------------------------------------------------------
     channel = fetch_youtube_channel(payload.youtube_channel)
+    print("CHANNEL DATA:")
+    print(channel)
     if not channel:
         raise HTTPException(
             400,
@@ -1658,42 +1660,26 @@ async def join_campaign(
         .select("*")
         .eq("campaign_id", campaign_id)
         .eq("editor_id", user["user_id"])
-        
         .execute()
     )
-
-    existing_participations = part_resp.data or []
-
-    existing_participations = part_resp.data or []
-    if existing_participations:
-        raise HTTPException(
-            400,
-            "You have already joined this campaign."
-    )
-    existing = (
-        supabase.table("participations")
-        .select("*")
-        .eq("campaign_id", campaign_id)
-        .eq("editor_id", user["user_id"])
-        .execute()
-    )
-
-    if existing.data:
-        raise HTTPException(
-            status_code=400,
-            detail="Already joined this campaign."
-    )
-
-        if existing:
-            # Update only the YouTube channel field
-            (
-                supabase.table("participations")
-                .update({"yt_channel": channel})
-                .eq("participation_id", existing["participation_id"])
-                .execute()
-            )
-            existing["yt_channel"] = channel
-            return clean_doc(existing)
+    existing = part_resp.data or []
+    if existing:
+        # Update YouTube channel metadata on the existing participation
+        upd = {
+            "yt_channel": channel,
+            "yt_channel_id": channel.get("channel_id"),
+            "yt_channel_name": channel.get("title") or channel.get("handle"),
+        }
+        supabase.table("participations")\
+            .update(upd)\
+            .eq("participation_id", existing[0]["participation_id"])\
+            .execute()
+        print("Saving channel:", upd["yt_channel_id"], upd["yt_channel_name"])
+        # Reflect updates in the returned object
+        existing[0]["yt_channel"] = channel
+        existing[0]["yt_channel_id"] = upd["yt_channel_id"]
+        existing[0]["yt_channel_name"] = upd["yt_channel_name"]
+        return clean_doc(existing[0])
 
     # ------------------------------------------------------------------
     # 5️⃣  Create a new participation document
@@ -1703,6 +1689,8 @@ async def join_campaign(
         "campaign_id": campaign_id,
         "editor_id": user["user_id"],
         "yt_channel": channel,
+        "yt_channel_id": channel.get("channel_id"),
+        "yt_channel_name": channel.get("title") or channel.get("handle"),
         "joined_at": now_iso(),
         "total_points": 0.0,
         "rank": None,
@@ -1710,8 +1698,120 @@ async def join_campaign(
         "payout_amount": 0.0,
         "payout_status": "PENDING",
     }
-
+    print("Saving channel:", doc["yt_channel_id"], doc["yt_channel_name"])
     supabase.table("participations").insert(doc).execute()
+    return clean_doc(doc)
+
+# ---------------- Submit Short ----------------
+
+class SubmitShortIn(BaseModel):
+    short_url: str
+
+YT_SHORTS_RE = re.compile(r"youtube\.com/shorts/([A-Za-z0-9_-]{11})")
+
+def extract_shorts_video_id(url: str) -> Optional[str]:
+    """Extract the 11-char video ID from a YouTube Shorts URL."""
+    m = YT_SHORTS_RE.search(url or "")
+    return m.group(1) if m else None
+
+@api.post("/campaigns/{campaign_id}/submit-short")
+async def submit_short(
+    campaign_id: str,
+    payload: SubmitShortIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    # 1️⃣ Auth
+    user = await get_current_user(request, session_token, authorization)
+
+    # 2️⃣ Verify enrollment
+    part_resp = (
+        supabase.table("participations")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .eq("editor_id", user["user_id"])
+        .execute()
+    )
+    parts = part_resp.data or []
+    if not parts:
+        raise HTTPException(403, "You must join the campaign before submitting.")
+    participation = parts[0]
+
+    # 3️⃣ Extract Shorts video ID
+    video_id = extract_shorts_video_id(payload.short_url)
+    if not video_id:
+        raise HTTPException(400, "Invalid YouTube Shorts URL. Expected format: https://youtube.com/shorts/VIDEO_ID")
+
+    # 4️⃣ Call YouTube Data API for video details
+    if not YOUTUBE_API_KEY:
+        raise HTTPException(500, "YouTube API key not configured.")
+
+    try:
+        yt_resp = requests.get(
+            "https://www.googleapis.com/youtube/v3/videos",
+            params={"id": video_id, "part": "snippet", "key": YOUTUBE_API_KEY},
+            timeout=15,
+        )
+        yt_resp.raise_for_status()
+        yt_items = yt_resp.json().get("items", [])
+    except Exception as e:
+        logger.warning(f"YouTube API call failed: {e}")
+        raise HTTPException(502, "Failed to verify video with YouTube.")
+
+    if not yt_items:
+        raise HTTPException(400, "Video not found on YouTube. Check the URL.")
+
+    snippet = yt_items[0].get("snippet", {})
+    video_channel_id = snippet.get("channelId")
+    video_title = snippet.get("title", "")
+
+    # Debug logs for verification
+    print("Expected channel:", participation.get("yt_channel_id"))
+    print("Video channel:", video_channel_id)
+
+    # 5️⃣ Verify channel ownership
+    enrolled_channel_id = participation.get("yt_channel_id")
+    if not enrolled_channel_id or enrolled_channel_id != video_channel_id:
+        raise HTTPException(
+            400,
+            "This Short was not uploaded on your verified channel.",
+        )
+
+    # 6️⃣ Duplicate protection (backend check before unique-index enforcement)
+    dup_resp = (
+        supabase.table("clips")
+        .select("clip_id")
+        .eq("campaign_id", campaign_id)
+        .eq("video_id", video_id)
+        .execute()
+    )
+    if dup_resp.data:
+        raise HTTPException(400, "This Short has already been submitted.")
+
+    # 7️⃣ Create clip
+    doc = {
+        "clip_id": new_id("clip"),
+        "campaign_id": campaign_id,
+        "editor_id": user["user_id"],
+        "video_id": video_id,
+        
+        "clip_url": payload.short_url,
+        "channel_id": video_channel_id,
+        "title": video_title,
+        "platform": "YOUTUBE_SHORTS",
+        "views": 0,
+        "retention_pct": 0.0,
+        "engagement_pct": 0.0,
+        "points": 0.0,
+        "status": "PENDING",
+        "submitted_at": now_iso(),
+    }
+    supabase.table("clips").insert(doc).execute()
+
+    # 8️⃣ Recompute campaign aggregates
+    await recompute_campaign(campaign_id)
+
     return clean_doc(doc)
 
 # ---------------- Clips ----------------
