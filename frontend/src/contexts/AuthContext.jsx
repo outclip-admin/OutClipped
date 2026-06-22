@@ -11,6 +11,7 @@ export const AuthProvider = ({ children }) => {
     try {
       const u = await authMe();
       setUser(u);
+      console.log('AuthContext: refreshed user', u);
     } catch {
       setUser(null);
     } finally {

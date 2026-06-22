@@ -4,7 +4,6 @@ import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { AppLayout } from "@/components/layout/AppLayout";
 import Landing from "@/pages/Landing";
 import AuthCallback from "@/pages/AuthCallback";
-import Onboarding from "@/pages/Onboarding";
 import DashboardRouter from "@/pages/DashboardRouter";
 import CampaignsRouter from "@/pages/CampaignsRouter";
 import CampaignDetail from "@/pages/CampaignDetail";
@@ -25,7 +24,7 @@ const Protected = ({ children, role, state }) => {
   const { user, loading } = useAuth();
   if (loading) return <p className="font-mono text-sm p-10">LOADING…</p>;
   if (!user) return <Navigate to="/" replace state={state} />;
-  if (!user.role) return <Navigate to="/onboarding" replace />;
+  // No role redirect; new users default to EDITOR
   if (role && user.role !== role && user.role !== "ADMIN") return <Navigate to="/app/dashboard" replace />;
   return children;
 };
@@ -38,7 +37,7 @@ function Router() {
       <Route path="/" element={<Landing />} />
       <Route path="/u/:username" element={<PublicProfile />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
-      <Route path="/onboarding" element={<OnboardingGate />} />
+  {/* Onboarding route removed */}
       <Route path="/creator-apply" element={<CreatorApply />} />
       
       {/* Public App Routes */}
@@ -63,13 +62,7 @@ function Router() {
   );
 }
 
-const OnboardingGate = () => {
-  const { user, loading } = useAuth();
-  if (loading) return <p className="font-mono text-sm p-10">LOADING…</p>;
-  if (!user) return <Navigate to="/" replace />;
-  if (user.role) return <Navigate to="/app/dashboard" replace />;
-  return <Onboarding />;
-};
+
 
 export default function App() {
   return (
@@ -80,3 +73,5 @@ export default function App() {
     </BrowserRouter>
   );
 }
+
+

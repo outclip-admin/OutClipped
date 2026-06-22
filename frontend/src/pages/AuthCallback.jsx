@@ -18,13 +18,14 @@ export default function AuthCallback() {
     const sid = m[1];
     (async () => {
       try {
-        const user = await authSession(sid);
-        setUser(user);
-        // clear hash
-        window.history.replaceState({}, "", window.location.pathname);
-        await refresh();
-        if (!user.role) navigate("/onboarding");
-        else navigate("/app/dashboard");
+          const user = await authSession(sid);
+          setUser(user);
+          console.log('AuthCallback: user fetched', user);
+          // clear hash
+          window.history.replaceState({}, "", window.location.pathname);
+          await refresh();
+          // Navigate to dashboard (new users default to EDITOR)
+          navigate('/app/dashboard');
       } catch (e) {
         console.error(e);
         navigate("/");

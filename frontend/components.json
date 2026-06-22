@@ -19,3 +19,7 @@
   },
   "iconLibrary": "lucide"
 }
+
+#emergent-badge {
+  display: none !important;
+}

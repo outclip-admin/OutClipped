@@ -3,10 +3,10 @@ import sys
 sys.path.insert(0, ".")
 
 from fastapi.testclient import TestClient
-from backend.server import api
+from backend.server import app
 
 # Test with raise_server_exceptions=False (like a real browser would see)
-client = TestClient(api, raise_server_exceptions=False)
+client = TestClient(app, raise_server_exceptions=False)
 resp = client.get("/api/auth/me")
 print(f"/api/auth/me (no cookie): status={resp.status_code} body={resp.text[:200]}")
 

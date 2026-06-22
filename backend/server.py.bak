@@ -306,7 +306,8 @@ class SubmitClipIn(BaseModel):
 
 # ---------------- Auth routes ----------------
 @api.post("/auth/session")
-async def auth_session(request: Request, response: Response):
+async def 
+(request: Request, response: Response):
     body = await request.json()
     session_id = body.get("session_id")
     if not session_id:
@@ -342,6 +343,13 @@ async def auth_session(request: Request, response: Response):
             "payout_upi": "",
             "created_at": now_iso(),
         }
+            print("CREATING USER:", user)
+
+    try:
+        supabase.table("users").insert(user).execute()
+    except Exception as e:
+        print("INSERT FAILED:", e)
+        raise
         supabase.table("users").insert(user).execute()
     token = data["session_token"]
     expires = datetime.now(timezone.utc) + timedelta(days=7)

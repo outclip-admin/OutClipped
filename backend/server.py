@@ -375,18 +375,23 @@ async def get_current_user(request: Request,
     if not token and authorization and authorization.startswith("Bearer "):
         token = authorization.split(" ", 1)[1]
 
+    print(f"DEBUG AUTH: Received cookie token={session_token}, auth_header={authorization}, final token={token}")
+
     if not token:
+        print("DEBUG AUTH: No token found in request")
         raise HTTPException(401, "Not authenticated")
-    print("TOKEN:", token)
+    print(f"DEBUG AUTH: [token value received] = {token}")
     sess_resp = (
         supabase.table("sessions")
-        .select("user_id")
+        .select("*")
         .eq("session_token", token)
         .maybe_single()
         .execute()
     )
+    print(f"DEBUG AUTH: [full sess_resp.data from sessions table lookup] = {sess_resp.data if sess_resp else None}")
 
     if not sess_resp or not sess_resp.data:
+        print("DEBUG AUTH: Session token not found in sessions table (Failing request at sessions check)")
         raise HTTPException(401, "Not authenticated")
 
     user_resp = (
@@ -396,8 +401,10 @@ async def get_current_user(request: Request,
         .maybe_single()
         .execute()
     )
+    print(f"DEBUG AUTH: [full user lookup result] = {user_resp.data if user_resp else None}")
 
     if not user_resp or not user_resp.data:
+        print("DEBUG AUTH: User record not found for user_id (Failing request at user check)")
         raise HTTPException(401, "Not authenticated")
 
     user = user_resp.data
@@ -518,6 +525,7 @@ async def auth_session(request: Request, response: Response):
         raise HTTPException(401, "Invalid session_id")
     data = r.json()
     email = data["email"]
+    print(f"DEBUG AUTH: Logging in user email={email}")
     existing_resp = supabase.table("users").select("*").eq("email", email).execute()
     existing = existing_resp.data[0] if existing_resp.data else None
     if existing:
@@ -535,7 +543,7 @@ async def auth_session(request: Request, response: Response):
             "name": data.get("name") or email.split("@")[0],
             "username": (data.get("name") or email.split("@")[0]).replace(" ", "_").lower() + "_" + uuid.uuid4().hex[:4],
             "avatar_url": data.get("picture"),
-            "role": None,  # set during onboarding
+            "role": "EDITOR",  # default role for new users
             "bio": "",
             "lifetime_points": 0.0,
             "wallet_balance": 0.0,
@@ -548,17 +556,19 @@ async def auth_session(request: Request, response: Response):
         }
         supabase.table("users").insert(user).execute()
     token = data["session_token"]
+    print(f"DEBUG AUTH: Generated session token={token}")
     expires = datetime.now(timezone.utc) + timedelta(days=7)
     # await db.user_sessions.insert_one({
     #     "user_id": user["user_id"], "session_token": token,
     #     "expires_at": expires.isoformat(), "created_at": now_iso(),
     # })
-    supabase.table("sessions").insert({
+    insert_res = supabase.table("sessions").insert({
         "session_token": token,
         "user_id": user["user_id"],
         "expires_at": expires.isoformat(),
         "created_at": now_iso(),
     }).execute()
+    print(f"DEBUG AUTH: Insert sessions table result: {insert_res.data if insert_res else None}")
     response.set_cookie("session_token", token, httponly=True, secure=True,
                         samesite="none", path="/", max_age=7 * 24 * 60 * 60)
     return clean_doc(user)

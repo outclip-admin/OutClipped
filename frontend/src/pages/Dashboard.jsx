@@ -29,7 +29,7 @@ export default function Dashboard() {
   useEffect(() => { load(); }, []);
 
   if (!data) return <p className="font-mono text-sm oc-pulse">LOADING DASHBOARD…</p>;
-  if (data.needs_role) { navigate("/onboarding"); return null; }
+
   if (data.role === "EDITOR") return <EditorDash data={data} onReload={load} />;
   return <CreatorDash data={data} navigate={navigate} />;
 }
