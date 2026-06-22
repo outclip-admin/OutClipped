@@ -101,7 +101,7 @@ export default function Landing() {
             {[
               { icon: Megaphone, color: "#2CFF05", title: "Creators post a bounty", body: "Set a pool, drop source video links from Drive, pick guidelines. Escrow funds instantly." },
               { icon: Sparkles, color: "#BF00FF", title: "Editors compete", body: "Submit unlimited clips. Every view, retention point and engagement % gets weighed and scored." },
-              { icon: Coins, color: "#2D2D2D", title: "Pool splits by performance", body: "Reward = your points ÷ campaign points × pool. Hit a million? +50% multiplier on top." },
+              { icon: Coins, color: "#2D2D2D", title: "Pool splits by performance", body: "Reward = your OCV ÷ campaign OCV × pool. Hit a million? +50% multiplier on top." },
             ].map((s, i) => (
               <div key={i} className="oc-card" style={{ background: s.color, color: s.color === "#2D2D2D" ? "#fff" : (s.color === "#2CFF05" ? "#000" : "#fff") }}>
                 <s.icon size={28} />

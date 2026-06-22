@@ -44,7 +44,7 @@ export default function Leaderboard() {
             <div className="grid md:grid-cols-3 gap-5 mb-8">
               {top3.map((r, i) => {
                 const palette = [{ bg: "#2CFF05", fg: "#000" }, { bg: "#BF00FF", fg: "#fff" }, { bg: "#2D2D2D", fg: "#fff" }][i];
-                const pts = tab === "LIFETIME" ? r.lifetime_points : r.monthly_points;
+                const ocv = tab === "LIFETIME" ? r.lifetime_ocv : r.monthly_ocv;
                 return (
                   <div key={r.editor.user_id} className="oc-card oc-card-offset" style={{ background: palette.bg, color: palette.fg }}
                     data-testid={`podium-${i + 1}`}>
@@ -57,8 +57,7 @@ export default function Leaderboard() {
                       </div>
                     </div>
                     <div className="mt-4 space-y-1">
-                      <p className="font-display font-black text-3xl">{fmt(pts)} pts</p>
-                      <p className="font-mono text-xs opacity-80">{Number(tab === "LIFETIME" ? r.lifetime_ocv : r.monthly_ocv || 0).toFixed(2)} OCV</p>
+                      <p className="font-display font-black text-3xl">{Number(ocv || 0).toFixed(2)} OCV</p>
                     </div>
                   </div>
                 );
@@ -67,7 +66,6 @@ export default function Leaderboard() {
           )}
           <ol className="space-y-2">
             {rest.map(r => {
-              const pts = tab === "LIFETIME" ? r.lifetime_points : r.monthly_points;
               const ocv = tab === "LIFETIME" ? r.lifetime_ocv : r.monthly_ocv;
               const isMe = r.editor?.user_id === user?.user_id;
               return (
@@ -79,8 +77,7 @@ export default function Leaderboard() {
                     <p className="font-bold truncate">{r.editor.name} {isMe && <span className="font-mono text-[10px]">(YOU)</span>}</p>
                   </div>
                   <div className="text-right">
-                    <p className="font-display font-black text-lg">{fmt(pts)} pts</p>
-                    <p className="font-mono text-[10px] opacity-80">{Number(ocv || 0).toFixed(2)} OCV</p>
+                    <p className="font-display font-black text-lg">{Number(ocv || 0).toFixed(2)} OCV</p>
                   </div>
                 </li>
               );

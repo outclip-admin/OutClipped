@@ -1,19 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-// <<<<<<< HEAD
-// import { getCampaign, joinCampaign, publishCampaign, cancelCampaign, approvePayout, adminSetCampaignStatus,
-//          submitClip, listClips, lbCampaign, ytFetch, uploadFile, getVerificationStatus } from "@/lib/api";
-// =======
-// import { getCampaign, joinCampaign, publishCampaign, cancelCampaign, approvePayout,
-//          submitClip, submitShort, listClips, lbCampaign, ytFetch, uploadFile, getVerificationStatus } from "@/lib/api";
-// >>>>>>> 0c0e6014b51b11c5ec980403f26437ab86ea8a15
 import {
   getCampaign,
   joinCampaign,
   publishCampaign,
   cancelCampaign,
-  approvePayout,
   adminSetCampaignStatus,
+  adminVerifyFunding,
+  adminStartSettlement,
+  adminPayEditor,
   submitClip,
   submitShort,
   listClips,
@@ -23,15 +18,17 @@ import {
   getVerificationStatus
 } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { ArrowLeft, Upload, Play, Trophy, Youtube } from "lucide-react";
+import { ArrowLeft, Upload, Play, Trophy, Youtube, Check } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtOcv = (n) => n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00";
 const statusColor = (status) => ({
   DRAFT: { bg: "#2D2D2D", fg: "#fff" },
-  PENDING_PAYMENT: { bg: "#BF00FF", fg: "#fff" },
+  AWAITING_FUNDING: { bg: "#BF00FF", fg: "#fff" },
   ACTIVE: { bg: "#2CFF05", fg: "#000" },
+  SETTLING: { bg: "#FF9900", fg: "#000" },
   COMPLETED: { bg: "#000", fg: "#2CFF05" },
+  CANCELLED: { bg: "#FF0000", fg: "#fff" },
 })[status] || { bg: "#2D2D2D", fg: "#fff" };
 
 export default function CampaignDetail() {
@@ -104,8 +101,21 @@ export default function CampaignDetail() {
     /* Duplicate verification block removed */  
   const handlePublish = async () => { setBusy(true); try { await publishCampaign(id); await refresh(); } finally { setBusy(false); } };
   const handleCancel = async () => { setBusy(true); try { await cancelCampaign(id); await refresh(); } finally { setBusy(false); } };
-  const handlePayout = async () => { setBusy(true); try { await approvePayout(id); await refresh(); } finally { setBusy(false); } };
-  const handleActivate = async () => { setBusy(true); try { await adminSetCampaignStatus(id, "ACTIVE"); await refresh(); } finally { setBusy(false); } };
+  const handleVerifyFunding = async () => { setBusy(true); try { await adminVerifyFunding(id); await refresh(); } finally { setBusy(false); } };
+  const handleStartSettlement = async () => { setBusy(true); try { await adminStartSettlement(id); await refresh(); } finally { setBusy(false); } };
+  
+  const handlePayEditor = async (participationId, utr) => {
+    setBusy(true);
+    try {
+      await adminPayEditor(participationId, utr);
+      await refresh();
+    } catch (e) {
+      alert(e.response?.data?.detail || "Failed to mark payout paid");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const sc = statusColor(c.status);
 
   return (
@@ -119,13 +129,13 @@ export default function CampaignDetail() {
           <div className="flex items-center gap-2 mb-3 flex-wrap">
             <span className="oc-chip" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
             <span className="oc-chip" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
-            {c.status === "PENDING_PAYMENT" && <span className="oc-chip" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>MANUAL REVIEW</span>}
           </div>
           <h1 className="font-display text-4xl md:text-5xl font-black">{c.title}</h1>
-          {c.status === "PENDING_PAYMENT" && (
+          {c.status === "AWAITING_FUNDING" && (
             <div className="mt-4 p-4 border-2 border-black rounded-lg bg-[#FAF0FF]" data-testid="payment-pending-notice">
-              <p className="font-display font-black">Campaign awaiting payment approval.</p>
-              <p className="text-sm text-[#2D2D2D] mt-1">Creator payment is verified manually by an admin before editors can join.</p>
+              <p className="font-display font-black">Campaign awaiting funding verification.</p>
+              <p className="text-sm text-[#2D2D2D] mt-1">UTR / Ref: <span className="font-mono font-bold">{c.funding_reference || "None"}</span></p>
+              <p className="text-sm text-[#2D2D2D] mt-1">Admin manually verifies bank transfers before activation.</p>
             </div>
           )}
           {c.creator && <p className="text-[#2D2D2D] mt-3">by {c.creator.name}</p>}
@@ -174,7 +184,7 @@ export default function CampaignDetail() {
               <p className="font-mono text-[10px] tracking-[0.25em]">YOUR STATUS</p>
               <p className="font-display text-4xl font-black mt-2">#{myPart.rank}</p>
               <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
-                <div><p className="font-mono text-[9px]">POINTS</p><p className="font-display font-black">{fmt(myPart.total_points)}</p></div>
+                <div><p className="font-mono text-[9px]">OCV</p><p className="font-display font-black">{fmtOcv(myPart.total_ocv)}</p></div>
                 <div><p className="font-mono text-[9px]">PROJECTED</p><p className="font-display font-black">₹{fmt(myPart.projected_payout)}</p></div>
               </div>
             </div>
@@ -186,17 +196,17 @@ export default function CampaignDetail() {
           )}
           {isCreator && c.status === "DRAFT" && (
             <button onClick={handlePublish} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="publish-btn">
-              {busy ? "Publishing…" : "Publish (mock escrow)"}
+              {busy ? "Publishing…" : "Publish & Submit UTR"}
             </button>
           )}
-          {isAdmin && c.status === "PENDING_PAYMENT" && (
-            <button onClick={handleActivate} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="activate-campaign-btn">
-              {busy ? "Activating..." : "Mark payment verified"}
+          {isAdmin && c.status === "AWAITING_FUNDING" && (
+            <button onClick={handleVerifyFunding} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="activate-campaign-btn">
+              {busy ? "Activating..." : "Verify Funding & Activate"}
             </button>
           )}
-          {isCreator && c.status === "ACTIVE" && (
-            <button onClick={handlePayout} disabled={busy} className="oc-btn oc-btn-secondary w-full" data-testid="approve-payout-btn">
-              {busy ? "Processing…" : "Close & distribute payouts"}
+          {isAdmin && c.status === "ACTIVE" && (
+            <button onClick={handleStartSettlement} disabled={busy} className="oc-btn oc-btn-secondary w-full" data-testid="start-settlement-btn">
+              {busy ? "Settling..." : "Start Settlement"}
             </button>
           )}
           {isCreator && c.status === "DRAFT" && (
@@ -213,7 +223,15 @@ export default function CampaignDetail() {
         ))}
       </div>
 
-      {tab === "LEADERBOARD" && <CampaignBoard rows={lb} meId={user?.user_id} />}
+      {tab === "LEADERBOARD" && (
+        <CampaignBoard
+          rows={lb}
+          meId={user?.user_id}
+          isAdmin={isAdmin}
+          campaignStatus={c.status}
+          onPayEditor={handlePayEditor}
+        />
+      )}
       {tab === "OVERVIEW" && (
         <div className="oc-card space-y-4">
           <div>
@@ -426,49 +444,150 @@ const AssetsView = ({ assets, sourceUrls }) => (
     )}
   </div>
 );
-const CampaignBoard = ({ rows, meId }) => (
-  <div className="oc-card" data-testid="campaign-leaderboard">
-    {rows.length === 0 ? <p className="font-mono text-xs tracking-[0.2em] py-8 text-center">EMPTY — BE FIRST TO SUBMIT</p> :
-      <ol className="space-y-2">
-        {rows.map(r => {
-          const isMe = r.editor?.user_id === meId;
-          const bg = r.rank === 1 ? "#2CFF05" : r.rank === 2 ? "#BF00FF" : r.rank === 3 ? "#2D2D2D" : (isMe ? "#000" : "#fff");
-          const fg = r.rank <= 3 ? (r.rank === 1 ? "#000" : "#fff") : (isMe ? "#2CFF05" : "#000");
-          const ch = r.yt_channel || {};
-          const chLabel = ch.title || (ch.handle ? `@${ch.handle}` : null);
-          const chipBg = r.rank <= 3 ? "rgba(0,0,0,0.55)" : (isMe ? "#2D2D2D" : "#000");
-          return (
-            <li key={r.editor?.user_id} className="flex items-center gap-4 p-3 rounded-lg border-2 border-black"
-              style={{ background: bg, color: fg }} data-testid={`lb-row-${r.rank}`}>
-              <span className="font-display font-black text-2xl w-10">#{r.rank}</span>
-              <img src={r.editor?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor?.name}`} className="w-9 h-9 rounded-full border-2 border-black" alt="" />
-              <div className="flex-1 min-w-0">
-                <p className="font-bold truncate">{r.editor?.name} {isMe && <span className="font-mono text-[10px]">(YOU)</span>}</p>
-                <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                  <p className="font-mono text-[10px] opacity-80">{r.clips_submitted} clips</p>
-                  {chLabel && (
-                    <a href={ch.url || (ch.handle ? `https://youtube.com/@${ch.handle}` : "#")}
-                       target="_blank" rel="noreferrer"
-                       onClick={(e) => e.stopPropagation()}
-                       className="oc-chip inline-flex items-center gap-1"
-                       style={{ background: chipBg, color: "#2CFF05", fontSize: "0.6rem" }}
-                       data-testid={`lb-channel-${r.rank}`}>
-                      <Youtube size={10}/> {chLabel}
-                      {ch.verified && <span title="API-verified">✓</span>}
-                    </a>
-                  )}
+const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor }) => {
+  const [utrs, setUtrs] = useState({});
+
+  return (
+    <div className="oc-card" data-testid="campaign-leaderboard">
+      {rows.length === 0 ? <p className="font-mono text-xs tracking-[0.2em] py-8 text-center">EMPTY — BE FIRST TO SUBMIT</p> :
+        <ol className="space-y-3">
+          {rows.map(r => {
+            const isMe = r.editor?.user_id === meId;
+            const isSettling = campaignStatus === "SETTLING" || campaignStatus === "COMPLETED";
+            const bg = r.rank === 1 ? "#2CFF05" : r.rank === 2 ? "#BF00FF" : r.rank === 3 ? "#2D2D2D" : (isMe ? "#000" : "#fff");
+            const fg = r.rank <= 3 ? (r.rank === 1 ? "#000" : "#fff") : (isMe ? "#2CFF05" : "#000");
+            const ch = r.yt_channel || {};
+            const chLabel = ch.title || (ch.handle ? `@${ch.handle}` : null);
+            const chipBg = r.rank <= 3 ? "rgba(0,0,0,0.55)" : (isMe ? "#2D2D2D" : "#000");
+            
+            const isUpi = r.editor?.bank_details?.payout_method !== "BANK";
+            const payoutConfigured = isUpi 
+              ? !!(r.editor?.bank_details?.upi_id || r.editor?.upi_id || r.editor?.payout_upi)
+              : !!(r.editor?.bank_details?.bank_account_name && r.editor?.bank_details?.bank_account_number && r.editor?.bank_details?.bank_ifsc);
+            const payoutAmountVal = r.payout_amount !== null && r.payout_amount !== undefined ? r.payout_amount : r.projected_payout;
+
+            return (
+              <li key={r.editor?.user_id} className="border-2 border-black rounded-lg overflow-hidden" data-testid={`lb-row-${r.rank}`}>
+                <div className="flex items-center gap-4 p-3" style={{ background: bg, color: fg }}>
+                  <span className="font-display font-black text-2xl w-10">#{r.rank}</span>
+                  <img src={r.editor?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor?.name}`} className="w-9 h-9 rounded-full border-2 border-black" alt="" />
+                  <div className="flex-1 min-w-0">
+                    <p className="font-bold truncate">{r.editor?.name} {isMe && <span className="font-mono text-[10px]">(YOU)</span>}</p>
+                    <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                      <p className="font-mono text-[10px] opacity-80">{r.clips_submitted} clips</p>
+                      {chLabel && (
+                        <a href={ch.url || (ch.handle ? `https://youtube.com/@${ch.handle}` : "#")}
+                           target="_blank" rel="noreferrer"
+                           onClick={(e) => e.stopPropagation()}
+                           className="oc-chip inline-flex items-center gap-1"
+                           style={{ background: chipBg, color: "#2CFF05", fontSize: "0.6rem" }}
+                           data-testid={`lb-channel-${r.rank}`}>
+                          <Youtube size={10}/> {chLabel}
+                          {ch.verified && <span title="API-verified">✓</span>}
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-display font-black">{fmtOcv(r.total_ocv)} OCV</p>
+                    <p className="font-mono text-[10px] opacity-80">₹{fmt(payoutAmountVal)} · {r.reward_share_pct}%</p>
+                  </div>
                 </div>
-              </div>
-              <div className="text-right">
-                <p className="font-display font-black">{fmt(r.total_points)} pts</p>
-                <p className="font-mono text-[10px] opacity-80">₹{fmt(r.projected_payout)} · {r.reward_share_pct}%</p>
-              </div>
-            </li>
-          );
-        })}
-      </ol>}
-  </div>
-);
+
+                {/* Settlement audit checklist for admin or paid details for editor */}
+                {isSettling && (
+                  <div className="bg-[#FAF0FF] border-t border-black p-3 text-sm text-black">
+                    {r.payout_status === "PAID" ? (
+                      <div className="flex items-center gap-2 text-[#2CFF05] bg-black p-2 rounded">
+                        <Check size={16} strokeWidth={3} />
+                        <span className="font-mono text-[11px] font-bold">PAID VIA {isUpi ? "UPI" : "BANK WIRE"} (UTR: {r.payment_reference})</span>
+                      </div>
+                    ) : (
+                      <>
+                        {isAdmin ? (
+                          <div className="space-y-2">
+                            {isUpi ? (
+                              <div className="bg-white p-2.5 rounded border border-black text-xs font-mono">
+                                <div>
+                                  <span className="text-[#2D2D2D] block text-[9px] uppercase">Payout Method</span>
+                                  <strong>UPI</strong>
+                                </div>
+                                <div className="mt-1">
+                                  <span className="text-[#2D2D2D] block text-[9px] uppercase">UPI ID</span>
+                                  <strong className="break-all text-sm font-bold text-[#BF00FF]">
+                                    {r.editor?.bank_details?.upi_id || r.editor?.upi_id || r.editor?.payout_upi || "—"}
+                                  </strong>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="grid md:grid-cols-2 gap-2 bg-white p-2.5 rounded border border-black text-xs font-mono">
+                                <div>
+                                  <span className="text-[#2D2D2D] block text-[9px] uppercase">Payout Method</span>
+                                  <strong>BANK TRANSFER</strong>
+                                </div>
+                                <div>
+                                  <span className="text-[#2D2D2D] block text-[9px] uppercase">Bank Name</span>
+                                  <strong className="break-all">{r.editor?.bank_details?.bank_name || r.editor?.bank_name || "—"}</strong>
+                                </div>
+                                <div>
+                                  <span className="text-[#2D2D2D] block text-[9px] uppercase">Account Holder</span>
+                                  <strong className="break-all">{r.editor?.bank_details?.bank_account_name || r.editor?.bank_account_name || "—"}</strong>
+                                </div>
+                                <div>
+                                  <span className="text-[#2D2D2D] block text-[9px] uppercase">Account Number</span>
+                                  <strong className="break-all">{r.editor?.bank_details?.bank_account_number || r.editor?.bank_account_number || "—"}</strong>
+                                </div>
+                                <div>
+                                  <span className="text-[#2D2D2D] block text-[9px] uppercase">IFSC Code</span>
+                                  <strong className="break-all">{r.editor?.bank_details?.bank_ifsc || r.editor?.bank_ifsc || "—"}</strong>
+                                </div>
+                              </div>
+                            )}
+                            
+                            {!payoutConfigured ? (
+                              <p className="text-[#BF00FF] font-mono text-[10px] tracking-wider font-bold">⚠️ EDITOR PAYOUT DETAILS NOT CONFIGURED YET</p>
+                            ) : (
+                              <div className="flex items-center gap-2 mt-2">
+                                <input 
+                                  type="text" 
+                                  value={utrs[r.participation_id] || ""} 
+                                  onChange={(e) => setUtrs({ ...utrs, [r.participation_id]: e.target.value })}
+                                  placeholder="Enter payment wire UTR reference" 
+                                  className="flex-1 p-2 text-xs border border-black rounded font-mono"
+                                  data-testid={`utr-input-${r.participation_id}`}
+                                />
+                                <button 
+                                  onClick={() => {
+                                    if (!utrs[r.participation_id]) {
+                                      alert("Please enter a payment reference UTR");
+                                      return;
+                                    }
+                                    onPayEditor(r.participation_id, utrs[r.participation_id]);
+                                  }}
+                                  className="oc-btn oc-btn-primary py-1 px-3 text-xs"
+                                  data-testid={`pay-confirm-btn-${r.participation_id}`}
+                                >
+                                  Confirm Paid
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="font-mono text-[10px] text-[#BF00FF] font-bold">
+                            ⏳ Payout pending {isUpi ? "UPI" : "bank wire"} transfer by admin.
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ol>}
+    </div>
+  );
+};
 
 const SubmitClipModal = ({ campaign, onClose, onDone }) => {
   const [form, setForm] = useState({ platform: "YOUTUBE_SHORTS", clip_url: "", views: 0, retention_pct: 0, engagement_pct: 0 });

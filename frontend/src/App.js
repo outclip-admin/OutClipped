@@ -16,7 +16,7 @@ import Profile, { PublicProfile } from "@/pages/Profile";
 import Settings from "@/pages/Settings";
 import ContactUs from "@/pages/ContactUs";
 import Talent from "@/pages/Talent";
-import CreatorWallet from "@/pages/CreatorWallet";
+import Earnings from "@/pages/Earnings";
 import CreatorApply from "@/pages/CreatorApply";
 import SocialVerification from "@/pages/SocialVerification";
 import "@/App.css";
@@ -52,7 +52,7 @@ function Router() {
       <Route path="/app/campaigns/new" element={<Protected role="CREATOR"><AppLayout><CreateCampaign /></AppLayout></Protected>} />
       <Route path="/app/resources"     element={<Protected><AppLayout><Resources /></AppLayout></Protected>} />
       <Route path="/app/talent"        element={<Protected role="CREATOR"><AppLayout><Talent /></AppLayout></Protected>} />
-      <Route path="/app/wallet"        element={<Protected role="CREATOR"><AppLayout><CreatorWallet /></AppLayout></Protected>} />
+      <Route path="/app/earnings"      element={<Protected role="EDITOR"><AppLayout><Earnings /></AppLayout></Protected>} />
       <Route path="/app/profile"       element={<Protected><AppLayout><Profile /></AppLayout></Protected>} />
       <Route path="/app/contact"       element={<Protected><AppLayout><ContactUs /></AppLayout></Protected>} />
       <Route path="/app/settings"      element={<Protected><AppLayout><Settings /></AppLayout></Protected>} />

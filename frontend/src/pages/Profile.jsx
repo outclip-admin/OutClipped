@@ -242,16 +242,11 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
       </section>
 
       {/* METRICS */}
-      <section className="grid sm:grid-cols-3 gap-5 mb-12" data-testid="metrics">
+      <section className="grid sm:grid-cols-2 gap-5 mb-12" data-testid="metrics">
         <div className={t.card}>
           <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>TOTAL VIEWS GENERATED</p>
           <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${t.textPri}`}>{fmtViews(data.total_views_generated)}</p>
           <p className="font-mono text-xs text-[#2CFF05] mt-2">↗ ALL-TIME</p>
-        </div>
-        <div className={t.card}>
-          <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>OUTCLIP POINTS EARNED</p>
-          <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${t.textPri}`}>{fmt(data.total_points_earned)}</p>
-          <p className="font-mono text-xs text-[#2CFF05] mt-2">LIFETIME</p>
         </div>
         <div className={t.card}>
           <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>LIFETIME OCV</p>
@@ -344,7 +339,7 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
                     <tr className={`text-left font-mono text-[10px] tracking-[0.2em] ${t.textHint}`}>
                       <th className="pb-3">CAMPAIGN</th>
                       <th className="pb-3 text-right">RANK</th>
-                      <th className="pb-3 text-right">POINTS</th>
+                      <th className="pb-3 text-right">OCV</th>
                       <th className="pb-3 text-right">PAYOUT</th>
                     </tr>
                   </thead>
@@ -353,7 +348,7 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
                       <tr key={h.campaign_id} className={`border-t ${theme === "dark" ? "border-[#2D2D2D]" : "border-black"}`}>
                         <td className={`py-3 ${t.textPri}`}>{h.title}</td>
                         <td className="py-3 text-right font-display font-black text-[#BF00FF]">{h.rank ? `#${h.rank}` : "—"}</td>
-                        <td className={`py-3 text-right ${t.textPri}`}>{fmt(h.points)}</td>
+                        <td className={`py-3 text-right ${t.textPri}`}>{Number(h.ocv || 0).toFixed(2)}</td>
                         <td className={`py-3 text-right ${t.textPri}`}>₹{fmt(h.payout)}</td>
                       </tr>
                     ))}
@@ -402,7 +397,7 @@ const FeaturedClipCard = ({ clip, editable, theme, t, onRemove }) => {
       <h3 className={`font-display text-lg font-black leading-tight ${t.textPri}`}>{clip.title}</h3>
       <div className="mt-5 flex items-center justify-between">
         <p className={`font-mono text-xs ${t.bodyText}`}>{fmtViews(clip.views)} views</p>
-        <span className="oc-chip" style={{ background: "#2CFF05", color: "#000" }}>+{fmt(clip.points)} POINTS</span>
+        <span className="oc-chip" style={{ background: "#BF00FF", color: "#fff" }}>{Number(clip.ocv || (clip.points ? clip.points / 1000.0 : 0)).toFixed(2)} OCV</span>
       </div>
     </div>
   );
@@ -460,7 +455,7 @@ const SocialItem = ({ editable, theme, platformKey, label, Icon, color, url, onS
 const AddClipModal = ({ theme, onClose, onDone }) => {
   const t = TH[theme];
   const [form, setForm] = useState({
-    title: "", platform: "YOUTUBE_SHORTS", views: 0, points: 0, video_url: "", thumbnail_url: "",
+    title: "", platform: "YOUTUBE_SHORTS", views: 0, ocv: 0.0, video_url: "", thumbnail_url: "",
   });
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -476,7 +471,9 @@ const AddClipModal = ({ theme, onClose, onDone }) => {
       }
       await addFeaturedClip({
         title: form.title, platform: form.platform,
-        views: Number(form.views), points: Number(form.points),
+        views: Number(form.views),
+        ocv: Number(form.ocv),
+        points: Number(form.ocv) * 1000.0,
         video_url: form.video_url || null, thumbnail_url: thumbnail_url || null,
       });
       onDone();
@@ -501,8 +498,8 @@ const AddClipModal = ({ theme, onClose, onDone }) => {
             <Field t={t} label="VIEW COUNT">
               <input type="number" value={form.views} onChange={e => setForm({ ...form, views: e.target.value })} className={t.inputBase} data-testid="add-views" />
             </Field>
-            <Field t={t} label="OUTCLIP POINTS">
-              <input type="number" value={form.points} onChange={e => setForm({ ...form, points: e.target.value })} className={t.inputBase} data-testid="add-points" />
+            <Field t={t} label="OCV">
+              <input type="number" step="0.01" value={form.ocv} onChange={e => setForm({ ...form, ocv: e.target.value })} className={t.inputBase} data-testid="add-ocv" />
             </Field>
           </div>
           <Field t={t} label="VIDEO URL (optional)">

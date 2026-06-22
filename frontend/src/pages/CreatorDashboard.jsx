@@ -70,7 +70,7 @@ export default function CreatorDashboard() {
                 <YAxis stroke="#000" fontFamily="JetBrains Mono" fontSize={11} tickLine={false} axisLine={false} />
                 <Tooltip contentStyle={{ background: "#000", border: "2px solid #2CFF05", color: "#fff", borderRadius: 8, fontFamily: "JetBrains Mono", fontSize: 12 }} />
                 <Area type="monotone" dataKey="views" stroke="#2CFF05" strokeWidth={2.5} fill="url(#vG)" />
-                <Area type="monotone" dataKey="points" stroke="#BF00FF" strokeWidth={2.5} fill="url(#pG)" />
+                <Area type="monotone" name="OCV" dataKey="ocv" stroke="#BF00FF" strokeWidth={2.5} fill="url(#pG)" />
               </AreaChart>
             </ResponsiveContainer>
           )}

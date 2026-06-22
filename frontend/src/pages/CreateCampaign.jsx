@@ -21,6 +21,7 @@ export default function CreateCampaign() {
   const { user, refresh } = useAuth();
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
+  const [utr, setUtr] = useState("");
 
   const [form, setForm] = useState({
     // step 1
@@ -55,6 +56,10 @@ export default function CreateCampaign() {
   const setA  = (k, v) => setForm(s => ({ ...s, assets: { ...s.assets, [k]: v } }));
 
   const submit = async (publish) => {
+    if (publish && (!utr || utr.trim().length < 6)) {
+      alert("Please enter a valid bank transfer transaction reference (UTR number) before publishing.");
+      return;
+    }
     setBusy(true);
     try {
       const drive_links = (form.assets.drive_links || "")
@@ -65,7 +70,9 @@ export default function CreateCampaign() {
         source_video_urls: drive_links,
       };
       const c = await createCampaign(payload);
-      if (publish) await publishCampaign(c.campaign_id);
+      if (publish) {
+        await publishCampaign(c.campaign_id, { payment_reference: utr.trim() });
+      }
       await refresh();
       navigate(`/app/campaigns/${c.campaign_id}`);
     } catch (e) {
@@ -75,10 +82,6 @@ export default function CreateCampaign() {
 
   const fee = (form.bounty_pool || 0) * 0.15;
   const net = (form.bounty_pool || 0) - fee;
-  const editor_pool = net * (form.editor_pool_pct / 100);
-  const perf_pool   = net * (form.performance_pool_pct / 100);
-  const bonus_pool  = net * (form.bonus_pool_pct / 100);
-  const walletBal = Number(user?.wallet_balance || 0);
   const canPublish = true;
 
   return (
@@ -199,29 +202,30 @@ export default function CreateCampaign() {
             </div>
 
             {/* Fund split */}
-            <div className="grid md:grid-cols-5 gap-3" data-testid="fund-split">
+            <div className="grid md:grid-cols-3 gap-3" data-testid="fund-split">
               <Pill label="CAMPAIGN BUDGET" value={`₹${fmt(form.bounty_pool)}`} bg="#000" fg="#fff" />
               <Pill label="PLATFORM FEE (15%)" value={`₹${fmt(fee)}`} bg="#2D2D2D" fg="#fff" />
-              <Pill label="EDITOR POOL" value={`₹${fmt(editor_pool)}`} bg="#2CFF05" fg="#000" />
-              <Pill label="PERFORMANCE POOL" value={`₹${fmt(perf_pool)}`} bg="#BF00FF" fg="#fff" />
-              <Pill label="BONUS POOL" value={`₹${fmt(bonus_pool)}`} bg="#fff" fg="#000" border />
+              <Pill label="NET EDITOR POOL (85%)" value={`₹${fmt(net)}`} bg="#2CFF05" fg="#000" />
             </div>
 
-            <div className="p-4 border-2 border-black rounded-lg bg-[#F8F8F8]">
-              <div className="flex items-center justify-between flex-wrap gap-3">
-                <div>
-                  <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">MANUAL PAYMENT REVIEW</p>
-                  <p className="font-display text-2xl font-black mt-0.5">₹ {fmt(walletBal)}</p>
+            <div className="p-4 border-2 border-black rounded-lg bg-[#F8F8F8] space-y-4">
+              <div>
+                <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D] uppercase font-bold">1. Transfer Funds to Escrow Bank Account</p>
+                <div className="mt-2 text-xs font-mono space-y-1 bg-white p-3 border-2 border-black rounded-md">
+                  <p><b>Bank:</b> HDFC Bank</p>
+                  <p><b>Account Name:</b> Outclipped Media Pvt Ltd</p>
+                  <p><b>Account Number:</b> 50200084729104</p>
+                  <p><b>IFSC Code:</b> HDFC0000104</p>
+                  <p><b>Deposit Amount:</b> ₹{fmt(form.bounty_pool)}</p>
                 </div>
-                {!canPublish && (
-                  <a href="/app/wallet" className="oc-btn oc-btn-secondary" data-testid="add-funds-link">
-                    Add funds →
-                  </a>
-                )}
               </div>
-              {!canPublish && (
-                <p className="font-mono text-[11px] text-[#BF00FF] mt-2">
-                  Need ₹{fmt(form.bounty_pool - walletBal)} more to publish this campaign.
+              <div>
+                <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D] uppercase font-bold">2. Enter Transaction Reference (UTR / Tx ID)</p>
+                <input type="text" value={utr} onChange={e => setUtr(e.target.value)} placeholder="Enter 12-digit UTR reference number" className="oc-input mt-2" data-testid="f-utr" />
+              </div>
+              {form.bounty_pool < 1000 && (
+                <p className="font-mono text-[11px] text-red-600 font-bold mt-2">
+                  Campaign budget must be at least ₹1,000.
                 </p>
               )}
             </div>
@@ -234,8 +238,8 @@ export default function CreateCampaign() {
         {step < 4 && <button onClick={() => setStep(step + 1)} className="oc-btn oc-btn-primary" data-testid="next-step">Continue →</button>}
         {step === 4 && (
           <>
-            <button onClick={() => submit(false)} disabled={busy || !form.title} className="oc-btn oc-btn-ghost" data-testid="save-draft">Save as draft</button>
-            <button onClick={() => submit(true)} disabled={busy || !form.title} className="oc-btn oc-btn-primary" data-testid="publish-now">
+            <button onClick={() => submit(false)} disabled={busy || !form.title || form.bounty_pool < 1000} className="oc-btn oc-btn-ghost" data-testid="save-draft">Save as draft</button>
+            <button onClick={() => submit(true)} disabled={busy || !form.title || form.bounty_pool < 1000} className="oc-btn oc-btn-primary" data-testid="publish-now">
               {busy ? "Publishing…" : "Fund Campaign & Publish"}
             </button>
           </>

@@ -5,7 +5,7 @@ import { Clock, Users, Plus } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
-const CREATOR_STATUSES = ["ALL", "DRAFT", "PENDING_PAYMENT", "ACTIVE", "COMPLETED"];
+const CREATOR_STATUSES = ["ALL", "DRAFT", "AWAITING_FUNDING", "ACTIVE", "SETTLING", "COMPLETED", "CANCELLED"];
 
 const daysLeft = (iso) => {
   const d = new Date(iso) - new Date();
@@ -116,9 +116,12 @@ export default function Campaigns() {
 }
 
 const statusColor = (s) => ({
-  ACTIVE: { bg: "#2CFF05", fg: "#000" }, PENDING_PAYMENT: { bg: "#BF00FF", fg: "#fff" },
+  ACTIVE: { bg: "#2CFF05", fg: "#000" },
+  AWAITING_FUNDING: { bg: "#BF00FF", fg: "#fff" },
   DRAFT: { bg: "#2D2D2D", fg: "#fff" },
-  COMPLETED: { bg: "#000", fg: "#2CFF05" }, CANCELLED: { bg: "#000", fg: "#fff" },
+  SETTLING: { bg: "#FF9900", fg: "#000" },
+  COMPLETED: { bg: "#000", fg: "#2CFF05" },
+  CANCELLED: { bg: "#FF0000", fg: "#fff" },
 })[s] || { bg: "#000", fg: "#fff" };
 
 const CampaignCard = ({ c }) => {

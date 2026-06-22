@@ -141,16 +141,25 @@ export default function CampaignSubmissions() {
   // Filter My Clips
   const myClips = user ? clips.filter(cl => cl.editor_id === user.user_id) : [];
 
-  // Sort Top Clips by OCV descending
+  // Sort Top Clips by OCV descending, excluding soft-deleted ones
   const topClips = [...clips]
+    .filter(cl => !cl.is_deleted)
     .sort((a, b) => (b.ocv || 0) - (a.ocv || 0));
 
   // expected earnings formula helper
-  const getExpectedEarnings = (clipOcv) => {
+  const getExpectedEarnings = (clipOcv, isDeleted) => {
+    if (isDeleted) return 0;
     const netPool = c.bounty_pool * (1 - (c.platform_fee_percent || 15) / 100);
-    const totalCampaignOcv = clips.reduce((acc, cl) => acc + (cl.ocv || 0), 0);
+    const totalCampaignOcv = clips
+      .filter(cl => !cl.is_deleted)
+      .reduce((acc, cl) => acc + (cl.ocv || 0), 0);
     if (totalCampaignOcv <= 0) return 0;
     return (clipOcv / totalCampaignOcv) * netPool;
+  };
+
+  const getClipRank = (clipId) => {
+    const idx = topClips.findIndex(cl => cl.clip_id === clipId);
+    return idx !== -1 ? idx + 1 : "—";
   };
 
   return (
@@ -213,7 +222,7 @@ export default function CampaignSubmissions() {
               {myClips.map(cl => {
                 const thumbnail = getThumbnail(cl);
                 return (
-                  <div key={cl.clip_id} className="oc-card border-2 border-black p-4 flex flex-col sm:flex-row gap-4" data-testid={`my-clip-${cl.clip_id}`}>
+                  <div key={cl.clip_id} className={`oc-card border-2 border-black p-4 flex flex-col sm:flex-row gap-4 ${cl.is_deleted ? "opacity-60" : ""}`} data-testid={`my-clip-${cl.clip_id}`}>
                     <div className="w-full sm:w-36 aspect-video rounded-lg overflow-hidden border-2 border-black relative flex-shrink-0 bg-black">
                       <img src={thumbnail} className="w-full h-full object-cover" alt={cl.title || "Clip thumbnail"} />
                       <div className="absolute top-2 left-2 bg-[#BF00FF] text-white px-2 py-0.5 rounded font-display font-black text-xs border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
@@ -227,6 +236,11 @@ export default function CampaignSubmissions() {
                           <a href={cl.clip_url} target="_blank" rel="noreferrer" className="font-display font-black text-sm text-black hover:text-[#BF00FF] hover:underline flex items-center gap-1 truncate" title={cl.title || cl.clip_url}>
                             {cl.title || cl.clip_url.replace("https://", "")} <ExternalLink size={12} className="flex-shrink-0 inline" />
                           </a>
+                          {cl.is_deleted && (
+                            <span className="font-mono text-[9px] bg-red-600 text-white border border-black px-1.5 py-0.5 rounded shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] font-black uppercase flex-shrink-0">
+                              Unavailable
+                            </span>
+                          )}
                         </div>
                         {cl.channel_name && (
                           <p className="font-mono text-[10px] text-gray-500">by {cl.channel_name}</p>
@@ -236,18 +250,22 @@ export default function CampaignSubmissions() {
                         </span>
                       </div>
                       
-                      <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-black/10">
+                      <div className="grid grid-cols-4 gap-2 mt-3 pt-3 border-t border-black/10">
                         <div>
                           <p className="font-mono text-[9px] text-gray-500">VIEWS</p>
                           <p className="font-display font-black text-sm md:text-base">{fmt(cl.views)}</p>
                         </div>
                         <div>
-                          <p className="font-mono text-[9px] text-gray-500">EXPECTED EARNINGS</p>
-                          <p className="font-display font-black text-xs md:text-sm text-[#2CFF05] bg-black px-1.5 py-0.5 rounded inline-block">₹{fmt(getExpectedEarnings(cl.ocv))}</p>
+                          <p className="font-mono text-[9px] text-gray-500">PROJECTED</p>
+                          <p className="font-display font-black text-xs md:text-sm text-[#2CFF05] bg-black px-1.5 py-0.5 rounded inline-block">₹{fmt(getExpectedEarnings(cl.ocv, cl.is_deleted))}</p>
                         </div>
                         <div>
-                          <p className="font-mono text-[9px] text-gray-500">POINTS</p>
-                          <p className="font-display font-black text-sm md:text-base">{fmt(cl.points)}</p>
+                          <p className="font-mono text-[9px] text-gray-500">OCV</p>
+                          <p className="font-display font-black text-sm md:text-base">{fmtOcv(cl.ocv)}</p>
+                        </div>
+                        <div>
+                          <p className="font-mono text-[9px] text-gray-500">RANK</p>
+                          <p className="font-display font-black text-sm md:text-base">#{getClipRank(cl.clip_id)}</p>
                         </div>
                       </div>
                     </div>

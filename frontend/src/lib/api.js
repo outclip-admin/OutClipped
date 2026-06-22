@@ -22,10 +22,14 @@ export const getDashboard = () => api.get("/dashboard").then(r => r.data);
 export const listCampaigns = (params = {}) => api.get("/campaigns", { params }).then(r => r.data);
 export const getCampaign = (id) => api.get(`/campaigns/${id}`).then(r => r.data);
 export const createCampaign = (data) => api.post("/campaigns", data).then(r => r.data);
-export const publishCampaign = (id) => api.post(`/campaigns/${id}/publish`).then(r => r.data);
+export const publishCampaign = (id, data) => api.post(`/campaigns/${id}/publish`, data).then(r => r.data);
 export const cancelCampaign = (id) => api.post(`/campaigns/${id}/cancel`).then(r => r.data);
-export const approvePayout = (id) => api.post(`/campaigns/${id}/approve-payout`).then(r => r.data);
 export const adminSetCampaignStatus = (id, status) => api.post(`/admin/campaigns/${id}/status`, { status }).then(r => r.data);
+export const adminVerifyFunding = (id) => api.post(`/admin/campaigns/${id}/verify-funding`).then(r => r.data);
+export const adminStartSettlement = (id) => api.post(`/admin/campaigns/${id}/start-settlement`).then(r => r.data);
+export const adminPayEditor = (partId, payment_reference) => api.post(`/admin/participations/${partId}/pay`, { payment_reference }).then(r => r.data);
+export const saveBankDetails = (data) => api.post("/profile/bank-details", data).then(r => r.data);
+export const getEarnings = () => api.get("/earnings").then(r => r.data);
 export const joinCampaign = (id, youtube_channel) => api.post(`/campaigns/${id}/join`, { youtube_channel }).then(r => r.data);
 export const submitShort = (id, short_url) => api.post(`/campaigns/${id}/submit-short`, { short_url }).then(r => r.data);
 
@@ -56,15 +60,6 @@ export const uploadFile = (file) => {
   return api.post("/upload", fd, { headers: { "Content-Type": "multipart/form-data" } }).then(r => r.data);
 };
 
-// Wallet
-export const cashout = (amount) => api.post("/wallet/cashout", { amount }).then(r => r.data);
-export const listWithdrawals = () => api.get("/wallet/withdrawals").then(r => r.data);
-export const listAdminWithdrawalRequests = (params = {}) => api.get("/admin/withdrawal-requests", { params }).then(r => r.data);
-export const adminApproveWithdrawalRequest = (id) => api.post(`/admin/withdrawal-requests/${id}/approve`).then(r => r.data);
-export const adminSetWithdrawalStatus = (id, status) => api.post(`/admin/withdrawal-requests/${id}/status`, { status }).then(r => r.data);
-export const addFunds = (amount) => api.post("/wallet/add-funds", { amount }).then(r => r.data);
-export const walletTransactions = () => api.get("/wallet/transactions").then(r => r.data);
-export const creatorWalletSummary = () => api.get("/wallet/creator-summary").then(r => r.data);
 
 // Creator
 export const creatorDashboard = () => api.get("/dashboard/creator").then(r => r.data);

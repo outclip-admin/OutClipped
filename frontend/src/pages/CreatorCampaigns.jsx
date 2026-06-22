@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { Plus, Copy, Eye, Megaphone, IndianRupee, Users, Activity } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
+const fmtOcv = (n) => n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00";
 const fmtViews = (n) => {
   n = Number(n || 0);
   if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
@@ -83,9 +84,9 @@ const CreatorCampaignCard = ({ c, onClone, navigate }) => {
               status === "COMPLETED" ? "#000" : "#2D2D2D";
   const sFg = status === "ACTIVE" ? "#000" : "#fff";
   const days = daysLeft(c.end_date);
-  // progress: total_points / theoretical_target (use participant_count*1000 as soft target)
-  const target = Math.max(1, (c.participant_count || 1) * 5000);
-  const progress = Math.min(100, ((c.total_points || 0) / target) * 100);
+  // progress: total_ocv / theoretical_target (use participant_count*5.0 as soft target)
+  const target = Math.max(1, (c.participant_count || 1) * 5.0);
+  const progress = Math.min(100, ((c.total_ocv || 0) / target) * 100);
 
   return (
     <div className="oc-card" data-testid={`creator-camp-${c.campaign_id}`}>
@@ -97,7 +98,7 @@ const CreatorCampaignCard = ({ c, onClone, navigate }) => {
 
       <div className="mt-5 grid grid-cols-3 gap-3 text-xs">
         <Stat label="BUDGET" value={`₹${fmt(c.bounty_pool)}`} />
-        <Stat label="POINTS" value={fmt(c.total_points || 0)} />
+        <Stat label="OCV" value={fmtOcv(c.total_ocv || 0)} />
         <Stat label="EDITORS" value={c.participant_count || 0} />
       </div>
 

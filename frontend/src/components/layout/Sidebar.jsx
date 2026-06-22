@@ -9,6 +9,7 @@ const editorNav = [
   { to: "/app/dashboard", label: "Dashboard", icon: LayoutDashboard, tid: "nav-dashboard" },
   { to: "/app/campaigns", label: "Campaigns", icon: Megaphone, tid: "nav-campaigns" },
   { to: "/app/leaderboard", label: "Leaderboard", icon: Trophy, tid: "nav-leaderboard" },
+  { to: "/app/earnings", label: "Earnings", icon: WalletIcon, tid: "nav-earnings" },
   { to: "/app/resources", label: "Resources", icon: BookOpen, tid: "nav-resources" },
   { to: "/app/social-verification", label: "Social Verification", icon: ShieldCheck, tid: "nav-social-verification" },
   { to: "/app/profile", label: "Profile", icon: User, tid: "nav-profile" },
@@ -18,7 +19,6 @@ const creatorNav = [
   { to: "/app/dashboard", label: "Dashboard", icon: LayoutDashboard, tid: "nav-dashboard" },
   { to: "/app/campaigns", label: "Campaigns", icon: Megaphone, tid: "nav-campaigns" },
   { to: "/app/talent", label: "Talent", icon: UsersIcon, tid: "nav-talent" },
-  { to: "/app/wallet", label: "Wallet", icon: WalletIcon, tid: "nav-wallet" },
   { to: "/app/profile", label: "Profile", icon: User, tid: "nav-profile" },
 ];
 
