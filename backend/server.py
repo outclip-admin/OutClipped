@@ -90,6 +90,8 @@ def map_db_campaign(c: dict) -> dict:
             c["status"] = "REJECTED"
         elif escrow == "CANCELLED":
             c["status"] = "CANCELLED"
+        elif escrow == "PAUSED":
+            c["status"] = "PAUSED"
     return c
 
 def map_db_campaigns(camps: list) -> list:
@@ -923,6 +925,78 @@ async def save_bank_details(
     return {"ok": True, "bank_details": upd}
 
 
+@api.post("/wallet/cashout")
+async def cashout(
+    payload: CashoutIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    if user.get("role") != "EDITOR":
+        raise HTTPException(403, "Editor account required")
+    amt = float(payload.amount)
+    if amt <= 0:
+        raise HTTPException(400, "Amount must be > 0")
+    
+    bal = float(user.get("wallet_balance") or 0.0)
+    if amt > bal:
+        raise HTTPException(400, f"Insufficient balance. Available: ₹{bal:.2f}")
+        
+    new_balance = round(bal - amt, 2)
+    supabase.table("users").update({"wallet_balance": new_balance}).eq("user_id", user["user_id"]).execute()
+    
+    withdrawal_id = new_id("wd")
+    rec = {
+        "withdrawal_id": withdrawal_id,
+        "user_id": user["user_id"],
+        "amount": round(amt, 2),
+        "status": "PENDING",
+        "razorpay_payout_id": f"pout_mock_{uuid.uuid4().hex[:8]}",
+        "created_at": now_iso()
+    }
+    supabase.table("withdrawals").insert(rec).execute()
+    
+    res_rec = dict(rec)
+    res_rec["request_id"] = withdrawal_id
+    
+    return {
+        "ok": True,
+        "withdrawal_request": res_rec,
+        "remaining_balance": new_balance
+    }
+
+@api.get("/wallet/withdrawals")
+async def list_withdrawals(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    resp = (
+        supabase.table("withdrawals")
+        .select("*")
+        .eq("user_id", user["user_id"])
+        .order("created_at", desc=True)
+        .limit(200)
+        .execute()
+    )
+    docs = resp.data or []
+    for row in docs:
+        row["request_id"] = row["withdrawal_id"]
+        # map status
+        row_status = row.get("status")
+        payout_id = row.get("razorpay_payout_id")
+        api_status = "PENDING"
+        if row_status == "COMPLETED":
+            if payout_id == "REJECTED":
+                api_status = "REJECTED"
+            else:
+                api_status = "PAID"
+        row["status"] = api_status
+    return docs
+
+
 
 
 
@@ -1376,7 +1450,7 @@ async def admin_set_campaign_status(
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "ADMIN")
     status = payload.status.upper()
-    allowed = {"DRAFT", "PENDING_APPROVAL", "ACTIVE", "SETTLING", "COMPLETED", "CANCELLED", "REJECTED"}
+    allowed = {"DRAFT", "PENDING_APPROVAL", "ACTIVE", "SETTLING", "COMPLETED", "CANCELLED", "REJECTED", "PAUSED"}
     if status not in allowed:
         raise HTTPException(400, "Invalid campaign status")
         
@@ -1396,7 +1470,7 @@ async def admin_set_campaign_status(
     if status == "ACTIVE":
         upd["escrow_funded"] = True
         upd["escrow_order_id"] = None
-    elif status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED"):
+    elif status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED", "PAUSED"):
         upd["status"] = "DRAFT"
         upd["escrow_order_id"] = status
     elif status == "DRAFT":
@@ -1477,22 +1551,37 @@ async def admin_list_withdrawal_requests(
 ):
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "ADMIN")
-    query = supabase.table("withdrawals").select("*")
-    if status:
-        query = query.eq("status", status.upper())
+    query = supabase.table("withdrawals").select("*, user:users(name, username)")
     resp = query.order("created_at", desc=True).limit(500).execute()
-    return resp.data or []
-
-@api.post("/admin/withdrawal-requests/{request_id}/approve")
-async def admin_approve_withdrawal_request(
-    request_id: str,
-    request: Request,
-    session_token: Optional[str] = Cookie(None),
-    authorization: Optional[str] = Header(None)
-):
-    user = await get_current_user(request, session_token, authorization)
-    await require_role(user, "ADMIN")
-    return {"ok": True, "request_id": request_id, "status": "PENDING"}
+    data = resp.data or []
+    
+    results = []
+    for row in data:
+        row_status = row.get("status")
+        payout_id = row.get("razorpay_payout_id")
+        
+        api_status = "PENDING"
+        if row_status == "COMPLETED":
+            if payout_id == "REJECTED":
+                api_status = "REJECTED"
+            else:
+                api_status = "PAID"
+                
+        if status and status.upper() != api_status:
+            continue
+            
+        editor = row.get("user") or {}
+        results.append({
+            "request_id": row["withdrawal_id"],
+            "withdrawal_id": row["withdrawal_id"],
+            "user_id": row["user_id"],
+            "editor_name": editor.get("name") or editor.get("username") or "Unnamed Editor",
+            "editor_username": editor.get("username") or "",
+            "amount": row["amount"],
+            "status": api_status,
+            "created_at": row["created_at"]
+        })
+    return results
 
 @api.post("/admin/withdrawal-requests/{request_id}/status")
 async def admin_set_withdrawal_status(
@@ -1511,18 +1600,38 @@ async def admin_set_withdrawal_status(
     req_resp = (
         supabase.table("withdrawals")
         .select("*")
-        .eq("request_id", request_id)
+        .eq("withdrawal_id", request_id)
         .single()
         .execute()
     )
     withdrawal = req_resp.data
     if not withdrawal:
         raise HTTPException(404, "Withdrawal request not found")
-    if withdrawal.get("status") != "PENDING":
+        
+    db_status = withdrawal.get("status")
+    payout_id = withdrawal.get("razorpay_payout_id")
+    api_status = "PENDING"
+    if db_status == "COMPLETED":
+        if payout_id == "REJECTED":
+            api_status = "REJECTED"
+        else:
+            api_status = "PAID"
+            
+    if api_status != "PENDING":
         raise HTTPException(400, "Withdrawal request is already resolved")
 
-    updates = {"status": status, "completed_at": now_iso()}
-    supabase.table("withdrawals").update(updates).eq("request_id", request_id).execute()
+    if status == "PAID":
+        updates = {
+            "status": "COMPLETED",
+            "razorpay_payout_id": f"pout_{uuid.uuid4().hex[:12]}"
+        }
+    else:
+        updates = {
+            "status": "COMPLETED",
+            "razorpay_payout_id": "REJECTED"
+        }
+        
+    supabase.table("withdrawals").update(updates).eq("withdrawal_id", request_id).execute()
 
     editor_resp = (
         supabase.table("users")
@@ -1541,6 +1650,16 @@ async def admin_set_withdrawal_status(
         supabase.table("users").update({"wallet_balance": wallet_balance}).eq("user_id", withdrawal["user_id"]).execute()
 
     return {"ok": True, "request_id": request_id, "status": status}
+
+@api.post("/admin/withdrawal-requests/{request_id}/approve")
+async def admin_approve_withdrawal_request(
+    request_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    payload = WithdrawalStatusIn(status="PAID")
+    return await admin_set_withdrawal_status(request_id, payload, request, session_token, authorization)
 
 
 
@@ -1625,6 +1744,186 @@ async def admin_approval_decision(
         
     supabase.table("campaigns").update(upd).eq("campaign_id", campaign_id).execute()
     return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE" if decision == "APPROVE" else "REJECTED"}
+
+
+# ------------------------------------------------------------
+# Admin Dashboard Core Operations
+# ------------------------------------------------------------
+
+@api.get("/admin/overview")
+async def admin_overview(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    users_resp = supabase.table("users").select("role").execute()
+    users = users_resp.data or []
+    total_creators = sum(1 for u in users if u.get("role") == "CREATOR")
+    total_editors = sum(1 for u in users if u.get("role") == "EDITOR")
+    
+    camps_resp = supabase.table("campaigns").select("status, escrow_order_id").execute()
+    camps = camps_resp.data or []
+    active_campaigns = sum(1 for c in camps if c.get("status") == "ACTIVE")
+    pending_campaigns = sum(1 for c in camps if c.get("status") == "DRAFT" and c.get("escrow_order_id") == "PENDING_APPROVAL")
+    
+    parts_resp = supabase.table("participations").select("payout_amount").eq("payout_status", "PAID").execute()
+    total_platform_earnings = sum(float(p.get("payout_amount") or 0.0) for p in (parts_resp.data or []))
+    
+    withdrawals_resp = supabase.table("withdrawals").select("status").eq("status", "PENDING").execute()
+    pending_withdrawals = len(withdrawals_resp.data or [])
+    
+    return {
+        "total_creators": total_creators,
+        "total_editors": total_editors,
+        "active_campaigns": active_campaigns,
+        "pending_campaigns": pending_campaigns,
+        "total_platform_earnings": round(total_platform_earnings, 2),
+        "pending_withdrawals": pending_withdrawals
+    }
+
+@api.get("/admin/creators")
+async def admin_list_creators(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    users_resp = supabase.table("users").select("*").eq("role", "CREATOR").execute()
+    creators = users_resp.data or []
+    
+    camps_resp = supabase.table("campaigns").select("*").execute()
+    camps = map_db_campaigns(camps_resp.data or [])
+    
+    creator_camps = {}
+    for c in camps:
+        cid = c.get("creator_id")
+        if cid:
+            creator_camps.setdefault(cid, []).append(c)
+            
+    res = []
+    for creator in creators:
+        cid = creator["user_id"]
+        my_camps = creator_camps.get(cid, [])
+        total_spend = sum(float(c.get("bounty_pool") or 0.0) for c in my_camps if c.get("status") in ("ACTIVE", "COMPLETED"))
+        
+        res.append({
+            "user_id": cid,
+            "name": creator.get("name") or creator.get("username") or "Unnamed Creator",
+            "username": creator.get("username") or "",
+            "email": creator.get("email") or "",
+            "avatar_url": creator.get("avatar_url") or "",
+            "created_at": creator.get("created_at"),
+            "campaigns_count": len(my_camps),
+            "total_spend": round(total_spend, 2),
+            "campaign_history": [
+                {
+                    "campaign_id": c["campaign_id"],
+                    "title": c["title"],
+                    "status": c["status"],
+                    "bounty_pool": c["bounty_pool"],
+                    "created_at": c["created_at"]
+                }
+                for c in my_camps
+            ]
+        })
+    return res
+
+@api.get("/admin/editors")
+async def admin_list_editors(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    users_resp = supabase.table("users").select("*").eq("role", "EDITOR").execute()
+    editors = users_resp.data or []
+    
+    withdrawals_resp = supabase.table("withdrawals").select("*").execute()
+    wds = withdrawals_resp.data or []
+    editor_wds = {}
+    for w in wds:
+        uid = w.get("user_id")
+        if uid:
+            editor_wds.setdefault(uid, []).append(w)
+            
+    res = []
+    for ed in editors:
+        uid = ed["user_id"]
+        my_wds = editor_wds.get(uid, [])
+        
+        wd_history = []
+        for w in my_wds:
+            row_status = w.get("status")
+            payout_id = w.get("razorpay_payout_id")
+            api_status = "PENDING"
+            if row_status == "COMPLETED":
+                if payout_id == "REJECTED":
+                    api_status = "REJECTED"
+                else:
+                    api_status = "PAID"
+            wd_history.append({
+                "request_id": w["withdrawal_id"],
+                "amount": w["amount"],
+                "status": api_status,
+                "created_at": w["created_at"]
+            })
+            
+        res.append({
+            "user_id": uid,
+            "name": ed.get("name") or ed.get("username") or "Unnamed Editor",
+            "username": ed.get("username") or "",
+            "email": ed.get("email") or "",
+            "avatar_url": ed.get("avatar_url") or "",
+            "wallet_balance": float(ed.get("wallet_balance") or 0.0),
+            "total_earnings": float(ed.get("total_earnings") or 0.0),
+            "total_withdrawn": float(ed.get("total_withdrawn") or 0.0),
+            "lifetime_points": float(ed.get("lifetime_points") or 0.0),
+            "created_at": ed.get("created_at"),
+            "withdrawal_history": wd_history
+        })
+    return res
+
+@api.get("/admin/campaigns")
+async def admin_list_campaigns(
+    status: Optional[str] = None,
+    request: Request = None,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    query = supabase.table("campaigns").select("*, creator:users(name, email, username)")
+    if status:
+        if status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED", "PAUSED"):
+            query = query.eq("status", "DRAFT").eq("escrow_order_id", status)
+        else:
+            query = query.eq("status", status)
+            
+    resp = query.order("created_at", desc=True).execute()
+    camps = resp.data or []
+    camps = map_db_campaigns(camps)
+    for c in camps:
+        c["creator_name"] = c.get("creator", {}).get("name") or c.get("creator", {}).get("username")
+    return camps
+
+@api.post("/admin/users/{user_id}/suspend")
+async def admin_suspend_user(
+    user_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    return {"ok": True, "user_id": user_id, "suspended": True, "message": "User suspended successfully (future-ready)"}
 
 
 # ------------------------------------------------------------

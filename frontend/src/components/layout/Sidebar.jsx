@@ -87,9 +87,9 @@ export const Sidebar = () => {
             </NavLink>
           )}
           {user && user.role === "ADMIN" && (
-            <NavLink to="/app/admin/pending" onClick={close} data-testid="nav-admin-pending"
+            <NavLink to="/app/admin" onClick={close} data-testid="nav-admin-dashboard"
               className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>
-              <ShieldCheck size={18} strokeWidth={2.4} /><span>Pending Campaigns</span>
+              <ShieldCheck size={18} strokeWidth={2.4} /><span>Admin Dashboard</span>
             </NavLink>
           )}
           {user ? (

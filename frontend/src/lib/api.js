@@ -77,3 +77,15 @@ export const verifyYoutube = (youtube_channel) => api.post("/social/verify-youtu
 export const removeVerifiedChannel = (channelId) => api.delete(`/social/verified-channels/${channelId}`).then(r => r.data);
 export const getVerificationStatus = () => api.get("/social/verification-status").then(r => r.data);
 
+// Wallet and Admin
+export const cashout = (amount) => api.post("/wallet/cashout", { amount }).then(r => r.data);
+export const getWithdrawals = () => api.get("/wallet/withdrawals").then(r => r.data);
+export const adminGetOverview = () => api.get("/admin/overview").then(r => r.data);
+export const adminGetCreators = () => api.get("/admin/creators").then(r => r.data);
+export const adminGetEditors = () => api.get("/admin/editors").then(r => r.data);
+export const adminSuspendUser = (userId) => api.post(`/admin/users/${userId}/suspend`).then(r => r.data);
+export const adminListWithdrawalRequests = (status) => api.get("/admin/withdrawal-requests", { params: { status } }).then(r => r.data);
+export const adminSetWithdrawalStatus = (requestId, status) => api.post(`/admin/withdrawal-requests/${requestId}/status`, { status }).then(r => r.data);
+export const adminListAllCampaigns = (status) => api.get("/admin/campaigns", { params: { status } }).then(r => r.data);
+
+

@@ -13,7 +13,7 @@ import Leaderboard from "@/pages/Leaderboard";
 import Resources from "@/pages/Resources";
 import Profile, { PublicProfile } from "@/pages/Profile";
 import ContactUs from "@/pages/ContactUs";
-import PendingCampaigns from "@/pages/PendingCampaigns";
+import AdminDashboard from "@/pages/AdminDashboard";
 import Talent from "@/pages/Talent";
 import Earnings from "@/pages/Earnings";
 import CreatorApply from "@/pages/CreatorApply";
@@ -55,7 +55,8 @@ function Router() {
       <Route path="/app/profile"       element={<Protected><AppLayout><Profile /></AppLayout></Protected>} />
       <Route path="/app/contact"       element={<Protected><AppLayout><ContactUs /></AppLayout></Protected>} />
       <Route path="/app/social-verification" element={<Protected><AppLayout><SocialVerification /></AppLayout></Protected>} />
-      <Route path="/app/admin/pending" element={<Protected role="ADMIN"><AppLayout><PendingCampaigns /></AppLayout></Protected>} />
+      <Route path="/admin" element={<Navigate to="/app/admin" replace />} />
+      <Route path="/app/admin" element={<Protected role="ADMIN"><AppLayout><AdminDashboard /></AppLayout></Protected>} />
       
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
