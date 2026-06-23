@@ -19,6 +19,7 @@ from supabase import create_client, Client
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
+api = APIRouter(prefix="/api")
 # ---------------- Config ----------------
 # MONGO_URL = os.environ['MONGO_URL']
 # DB_NAME = os.environ['DB_NAME']
@@ -41,8 +42,6 @@ supabase: Client = create_client(
     SUPABASE_SERVICE_KEY
 )
 
-app = FastAPI(title="Outclip API")
-api = APIRouter(prefix="/api")
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("outclip")
@@ -78,6 +77,38 @@ def get_object(path: str):
 # ---------------- Helpers ----------------
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+def map_db_campaign(c: dict) -> dict:
+    if not c:
+        return c
+    status = c.get("status")
+    escrow = c.get("escrow_order_id")
+    if status == "DRAFT":
+        if escrow == "PENDING_APPROVAL":
+            c["status"] = "PENDING_APPROVAL"
+        elif escrow == "REJECTED":
+            c["status"] = "REJECTED"
+        elif escrow == "CANCELLED":
+            c["status"] = "CANCELLED"
+    return c
+
+def map_db_campaigns(camps: list) -> list:
+    if not camps:
+        return []
+    return [map_db_campaign(c) for c in camps]
+
+from contextlib import asynccontextmanager
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        init_storage()
+        logger.info("Storage initialized")
+    except Exception as e:
+        logger.warning(f"Storage init failed (will retry on first upload): {e}")
+    yield
+
+app = FastAPI(title="Outclip API", lifespan=lifespan)
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
@@ -459,6 +490,9 @@ class PublishCampaignIn(BaseModel):
     payment_method: str = "BANK_TRANSFER"
     payment_reference: str
 
+class ApprovalDecisionIn(BaseModel):
+    decision: Literal["APPROVE", "REJECT"]
+
 class FundingDecisionIn(BaseModel):
     decision: Literal["APPROVE", "REJECT"]
 
@@ -757,8 +791,9 @@ async def profile_by_username(username: str):
         raise HTTPException(404, "User not found")
     # Build the public profile using existing helper (which may query other tables)
     public_profile = await build_public_profile(user)
-    # Ensure the campaign history is not exposed per spec
-    public_profile.pop("campaign_history", None)
+    # Ensure the campaign history is not exposed for editors per spec
+    if public_profile.get("role") != "CREATOR":
+        public_profile.pop("campaign_history", None)
     return public_profile
 
 
@@ -983,7 +1018,7 @@ async def list_campaigns(
     query = supabase.table("campaigns").select("*")
 
     if status:
-        if status in ("DRAFT", "AWAITING_FUNDING"):
+        if status in ("DRAFT", "PENDING_APPROVAL", "REJECTED", "CANCELLED"):
             user_role = None
             try:
                 user = await get_current_user(request, session_token, authorization)
@@ -992,7 +1027,10 @@ async def list_campaigns(
                 pass
             if user_role not in ("ADMIN", "CREATOR"):
                 raise HTTPException(403, "Access denied")
-        query = query.eq("status", status)
+        if status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED"):
+            query = query.eq("status", "DRAFT").eq("escrow_order_id", status)
+        else:
+            query = query.eq("status", status)
 
     if content_type:
         query = query.eq("content_type", content_type)
@@ -1029,6 +1067,9 @@ async def list_campaigns(
 
     result = query.execute()
     docs = result.data or []
+    docs = map_db_campaigns(docs)
+    if status == "DRAFT":
+        docs = [d for d in docs if d.get("status") == "DRAFT"]
 
     # Enforce role-based security rules on the result set
     caller_id = None
@@ -1044,12 +1085,12 @@ async def list_campaigns(
     for d in docs:
         d_status = d.get("status")
         d_creator_id = d.get("creator_id")
-        if d_status in ("DRAFT", "AWAITING_FUNDING"):
+        if d_status in ("DRAFT", "PENDING_APPROVAL", "REJECTED"):
             if caller_role == "ADMIN" or (caller_role == "CREATOR" and caller_id == d_creator_id):
                 filtered_docs.append(d)
         else:
             if caller_role == "EDITOR" or not caller_role:
-                if d_status in ("ACTIVE", "SETTLING", "COMPLETED"):
+                if d_status == "ACTIVE":
                     filtered_docs.append(d)
             else:
                 filtered_docs.append(d)
@@ -1112,6 +1153,7 @@ async def get_campaign(
     campaign = resp.data if hasattr(resp, "data") else resp.get("data")
     if not campaign:
         raise HTTPException(404, "Campaign not found")
+    campaign = map_db_campaign(campaign)
 
     caller_id = None
     caller_role = None
@@ -1123,12 +1165,12 @@ async def get_campaign(
         pass
 
     status = campaign.get("status", "DRAFT")
-    if status in ("DRAFT", "AWAITING_FUNDING"):
+    if status in ("DRAFT", "PENDING_APPROVAL", "REJECTED"):
         if caller_role != "ADMIN" and (caller_role != "CREATOR" or caller_id != campaign.get("creator_id")):
             raise HTTPException(403, "Access denied")
     else:
         if caller_role == "EDITOR" or not caller_role:
-            if status not in ("ACTIVE", "SETTLING", "COMPLETED"):
+            if status != "ACTIVE":
                 raise HTTPException(403, "Access denied")
 
     creator_resp = (
@@ -1196,15 +1238,16 @@ async def create_campaign(
             "source_video_urls": payload.source_video_urls,
             "status": "DRAFT",
             "created_at": now_iso(),
-            "escrow_funded": False,
-            "funding_status": "UNFUNDED",
-            "funding_reference": None
+            "escrow_funded": False
         }
 
         # Insert the campaign using the already built schema‑matched dict
         result = supabase.table("campaigns").insert(campaign).execute()
         print("SUPABASE INSERT RESPONSE:", result)
         return clean_doc(campaign)
+    except HTTPException as http_exc:
+        # Propagate permission-related HTTPExceptions unchanged
+        raise http_exc
     except Exception as e:
         print("CREATE CAMPAIGN ERROR:", str(e))
         raise HTTPException(status_code=500, detail=str(e))
@@ -1212,12 +1255,11 @@ async def create_campaign(
 @api.post("/campaigns/{campaign_id}/publish")
 async def publish_campaign(
     campaign_id: str,
-    payload: PublishCampaignIn,
     request: Request,
     session_token: Optional[str] = Cookie(None),
     authorization: Optional[str] = Header(None)
 ):
-    """Publish a campaign for manual payment approval."""
+    """Publish a campaign for manual admin approval."""
     user = await get_current_user(request, session_token, authorization)
     camp_resp = (
         supabase.table("campaigns")
@@ -1229,21 +1271,19 @@ async def publish_campaign(
     campaign = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
     if not campaign:
         raise HTTPException(404, "Campaign not found")
+    campaign = map_db_campaign(campaign)
     if campaign.get("creator_id") != user.get("user_id"):
         raise HTTPException(403, "Only the creator can publish this campaign")
-    
-    if not payload.payment_reference or not payload.payment_reference.strip():
-        raise HTTPException(
-            status_code=400,
-            detail="Payment reference (UTR) is required to publish campaign"
-        )
-
+    if campaign.get("status") != "DRAFT":
+        raise HTTPException(400, "Only draft campaigns can be published")
+        
     upd = {
-        "status": "AWAITING_FUNDING",
-        "funding_status": "AWAITING_VERIFICATION",
-        "funding_reference": payload.payment_reference.strip(),
+        "status": "DRAFT",
+        "escrow_order_id": "PENDING_APPROVAL",
         "published_at": now_iso()
-}
+    }
+    supabase.table("campaigns").update(upd).eq("campaign_id", campaign_id).execute()
+    return {"ok": True, "campaign_id": campaign_id, "status": "PENDING_APPROVAL"}
 
 async def complete_campaign_and_credit_wallets(campaign_id: str) -> dict:
     camp_resp = (
@@ -1256,6 +1296,7 @@ async def complete_campaign_and_credit_wallets(campaign_id: str) -> dict:
     campaign = camp_resp.data
     if not campaign:
         raise HTTPException(404, "Campaign not found")
+    campaign = map_db_campaign(campaign)
     if campaign.get("status") in ("SETTLING", "COMPLETED"):
         raise HTTPException(400, "Campaign already settling or completed")
 
@@ -1335,7 +1376,7 @@ async def admin_set_campaign_status(
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "ADMIN")
     status = payload.status.upper()
-    allowed = {"DRAFT", "AWAITING_FUNDING", "ACTIVE", "SETTLING", "COMPLETED", "CANCELLED"}
+    allowed = {"DRAFT", "PENDING_APPROVAL", "ACTIVE", "SETTLING", "COMPLETED", "CANCELLED", "REJECTED"}
     if status not in allowed:
         raise HTTPException(400, "Invalid campaign status")
         
@@ -1349,14 +1390,22 @@ async def admin_set_campaign_status(
     campaign = camp_resp.data
     if not campaign:
         raise HTTPException(404, "Campaign not found")
+    campaign = map_db_campaign(campaign)
         
-    if status == "ACTIVE" and not campaign.get("escrow_funded"):
-        raise HTTPException(400, "Campaign must be escrow_funded to be ACTIVE")
+    upd = {"status": status}
+    if status == "ACTIVE":
+        upd["escrow_funded"] = True
+        upd["escrow_order_id"] = None
+    elif status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED"):
+        upd["status"] = "DRAFT"
+        upd["escrow_order_id"] = status
+    elif status == "DRAFT":
+        upd["escrow_order_id"] = None
         
     if status == "COMPLETED":
         return await complete_campaign_and_credit_wallets(campaign_id)
         
-    supabase.table("campaigns").update({"status": status}).eq("campaign_id", campaign_id).execute()
+    supabase.table("campaigns").update(upd).eq("campaign_id", campaign_id).execute()
     return {"ok": True, "campaign_id": campaign_id, "status": status}
 
 
@@ -1496,6 +1545,89 @@ async def admin_set_withdrawal_status(
 
 
 # ------------------------------------------------------------
+# Admin Manual Approval Queue
+# ------------------------------------------------------------
+@api.get("/admin/pending-campaigns")
+async def get_pending_campaigns(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    """Return campaigns awaiting manual approval (ADMIN only)."""
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    resp = (
+        supabase.table("campaigns")
+        .select("campaign_id,title,creator_id,bounty_pool,created_at,status,escrow_order_id")
+        .eq("status", "DRAFT")
+        .eq("escrow_order_id", "PENDING_APPROVAL")
+        .execute()
+    )
+    campaigns = resp.data or []
+    campaigns = map_db_campaigns(campaigns)
+    enriched = []
+    for c in campaigns:
+        creator_resp = (
+            supabase.table("users")
+            .select("name")
+            .eq("user_id", c.get("creator_id"))
+            .single()
+            .execute()
+        )
+        creator_name = creator_resp.data.get("name") if creator_resp.data else None
+        enriched.append({
+            "campaign_id": c.get("campaign_id"),
+            "title": c.get("title"),
+            "creator_id": c.get("creator_id"),
+            "creator_name": creator_name,
+            "bounty_pool": c.get("bounty_pool"),
+            "created_at": c.get("created_at"),
+            "status": c.get("status"),
+        })
+    return enriched
+
+@api.post("/admin/campaigns/{campaign_id}/approval-decision")
+async def admin_approval_decision(
+    campaign_id: str,
+    payload: ApprovalDecisionIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    """Admin approves or rejects a campaign's approval request.
+    APPROVE -> status="ACTIVE", escrow_funded=True, escrow_order_id=None
+    REJECT -> status="DRAFT", escrow_order_id="REJECTED"
+    """
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .single()
+        .execute()
+    )
+    campaign = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    campaign = map_db_campaign(campaign)
+    if campaign.get("status") != "PENDING_APPROVAL":
+        raise HTTPException(400, "Campaign not pending approval")
+        
+    decision = payload.decision.upper()
+    if decision == "APPROVE":
+        upd = {"status": "ACTIVE", "escrow_funded": True, "escrow_order_id": None}
+    elif decision == "REJECT":
+        upd = {"status": "DRAFT", "escrow_order_id": "REJECTED"}
+    else:
+        raise HTTPException(400, "Invalid decision. Must be APPROVE or REJECT")
+        
+    supabase.table("campaigns").update(upd).eq("campaign_id", campaign_id).execute()
+    return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE" if decision == "APPROVE" else "REJECTED"}
+
+
+# ------------------------------------------------------------
 # Admin Funding Queue
 # ------------------------------------------------------------
 @api.get("/admin/funding-queue")
@@ -1509,7 +1641,7 @@ async def admin_funding_queue(
     await require_role(user, "ADMIN")
     resp = (
         supabase.table("campaigns")
-        .select("campaign_id,title,creator_id,bounty_pool,funding_reference,created_at,status")
+        .select("campaign_id,title,creator_id,bounty_pool,escrow_order_id,created_at,status")
         .eq("status", "AWAITING_FUNDING")
         .execute()
     )
@@ -1530,7 +1662,7 @@ async def admin_funding_queue(
             "creator_id": c.get("creator_id"),
             "creator_name": creator_name,
             "bounty_pool": c.get("bounty_pool"),
-            "funding_reference": c.get("funding_reference"),
+            "funding_reference": c.get("escrow_order_id"),
             "created_at": c.get("created_at"),
             "funding_status": c.get("status"),
         })
@@ -1549,8 +1681,8 @@ async def admin_funding_decision(
     authorization: Optional[str] = Header(None),
 ):
     """Admin approves or rejects a campaign's funding.
-    APPROVE -> escrow_funded=True, funding_status="FUNDED"
-    REJECT -> funding_status="REJECTED", status="DRAFT"
+    APPROVE -> escrow_funded=True, status="ACTIVE" (or pending approval if approval flow requires it)
+    REJECT -> status="DRAFT"
     """
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "ADMIN")
@@ -1568,9 +1700,9 @@ async def admin_funding_decision(
     if campaign.get("status") != "AWAITING_FUNDING":
         raise HTTPException(400, "Campaign not awaiting funding")
     if payload.decision == "APPROVE":
-        upd = {"escrow_funded": True, "funding_status": "FUNDED"}
+        upd = {"escrow_funded": True, "status": "ACTIVE"}
     else:
-        upd = {"funding_status": "REJECTED", "status": "DRAFT"}
+        upd = {"status": "DRAFT"}
     supabase.table("campaigns").update(upd).eq("campaign_id", campaign_id).execute()
     return {"ok": True, "campaign_id": campaign_id, "decision": payload.decision}
 
@@ -2098,6 +2230,8 @@ async def submit_short(
         )
         yt_resp.raise_for_status()
         yt_items = yt_resp.json().get("items", [])
+    except HTTPException as http_exc:
+        raise http_exc
     except Exception as e:
         logger.warning(f"YouTube API call failed: {e}")
         raise HTTPException(502, "Failed to verify video with YouTube.")
@@ -2439,6 +2573,98 @@ async def youtube_fetch(payload: dict, request: Request,
 async def build_public_profile(user: dict):
     """Return a public profile for the user (Supabase version)."""
     uid = user["user_id"]
+    role = user.get("role")
+    
+    if role == "CREATOR":
+        # 1. Fetch campaigns
+        camps_resp = (
+            supabase.table("campaigns")
+            .select("*")
+            .eq("creator_id", uid)
+            .limit(500)
+            .execute()
+        )
+        camps = camps_resp.data if hasattr(camps_resp, "data") else camps_resp.get("data", [])
+        camps = map_db_campaigns(camps)
+        camp_ids = [c["campaign_id"] for c in camps]
+        
+        # 2. Fetch clips
+        clips = []
+        if camp_ids:
+            clips_resp = (
+                supabase.table("clips")
+                .select("clip_id, campaign_id")
+                .in_("campaign_id", camp_ids)
+                .eq("is_deleted", False)
+                .limit(5000)
+                .execute()
+            )
+            clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+            
+        # 3. Fetch participations
+        parts = []
+        if camp_ids:
+            parts_resp = (
+                supabase.table("participations")
+                .select("campaign_id, payout_amount")
+                .in_("campaign_id", camp_ids)
+                .execute()
+            )
+            parts = parts_resp.data if hasattr(parts_resp, "data") else parts_resp.get("data", [])
+            
+        # Helper maps
+        clips_by_camp = {}
+        for c in clips:
+            cid = c["campaign_id"]
+            clips_by_camp[cid] = clips_by_camp.get(cid, 0) + 1
+            
+        spend_by_camp = {}
+        for p in parts:
+            cid = p["campaign_id"]
+            spend_by_camp[cid] = spend_by_camp.get(cid, 0.0) + float(p.get("payout_amount") or 0.0)
+            
+        # Assemble campaign history for creator
+        history = []
+        for c in camps:
+            cid = c["campaign_id"]
+            history.append({
+                "campaign_id": cid,
+                "title": c.get("title"),
+                "description": c.get("description") or "",
+                "status": c.get("status"),
+                "bounty_pool": float(c.get("bounty_pool") or 0.0),
+                "thumbnail_url": c.get("thumbnail_url") or "",
+                "amount_distributed": spend_by_camp.get(cid, 0.0),
+                "submissions_count": clips_by_camp.get(cid, 0),
+                "created_at": c.get("created_at"),
+            })
+            
+        # Sort by creation date descending
+        history.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+        
+        total_budget_distributed = sum(spend_by_camp.values())
+        total_clips_received = len(clips)
+        active_campaigns = sum(1 for c in camps if c.get("status") == "ACTIVE")
+        
+        return {
+            "user_id": uid,
+            "username": user.get("username"),
+            "display_name": user.get("display_name") or user.get("name"),
+            "name": user.get("name"),
+            "avatar_url": user.get("avatar_url"),
+            "bio": user.get("bio", ""),
+            "role": role,
+            "socials": user.get("socials") or {},
+            "website_url": user.get("website") or "",
+            "creator_stats": {
+                "campaigns_created": len(camps),
+                "total_budget_distributed": total_budget_distributed,
+                "total_clips_received": total_clips_received,
+                "active_campaigns": active_campaigns
+            },
+            "campaign_history": history,
+            "created_at": user.get("created_at"),
+        }
     # Load editor's clips (Supabase)
     clips_resp = (
         supabase.table("clips")
@@ -3360,7 +3586,6 @@ async def sync_clips_endpoint(
 
 # ---------------- Mount ----------------
 
-
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
@@ -3368,18 +3593,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-@app.on_event("startup")
-async def startup():
-    try:
-        init_storage()
-        logger.info("Storage initialized")
-    except Exception as e:
-        logger.warning(f"Storage init failed (will retry on first upload): {e}")
-
-
-@app.on_event("shutdown")
-async def shutdown():
-    pass
 
 
 app.include_router(api)

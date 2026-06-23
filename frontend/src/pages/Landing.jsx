@@ -1,17 +1,10 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Logo } from "@/components/Logo";
 import { ArrowRight, Coins, Sparkles, Megaphone, Twitter, Instagram, MessageCircle, Mail, Globe } from "lucide-react";
+import { listCampaigns } from "@/lib/api";
 
-const LIVE_CAMPAIGNS = [
-  { name: "Gaming Highlights Vol. 7", bounty: 12500 },
-  { name: "Podcast Cuts — Episode 42", bounty: 8000 },
-  { name: "IRL Adventure Clips", bounty: 15000 },
-  { name: "Sports Reels Showdown", bounty: 22000 },
-  { name: "Commentary Masters", bounty: 9500 },
-  { name: "Streamer Stories", bounty: 18500 },
-  { name: "Late Night Talk Cuts", bounty: 7200 },
-];
+// Dynamic live ticker: fetch up to 3 active campaigns from the backend
 
 const SOCIALS = [
   { Icon: Twitter, label: "Twitter / X", href: "https://twitter.com" },
@@ -30,7 +23,40 @@ export default function Landing() {
     window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
   };
 
-  const ticker = [...LIVE_CAMPAIGNS, ...LIVE_CAMPAIGNS];
+  const [liveCampaigns, setLiveCampaigns] = useState([]);
+
+useEffect(() => {
+  // Fetch active campaigns (status = ACTIVE)
+  listCampaigns({ status: "ACTIVE" }).then((data) => {
+    // Ensure we have an array
+    const campaigns = Array.isArray(data) ? data : [];
+    setLiveCampaigns(campaigns);
+  });
+}, []);
+
+// Build ticker items based on the number of active campaigns
+const ticker = (() => {
+  const count = liveCampaigns.length;
+  if (count === 0) {
+    return [{ name: "Campaigns launching soon.", bounty: 0 }];
+  }
+  if (count === 1) {
+    return [
+      { name: liveCampaigns[0].title, bounty: liveCampaigns[0].bounty_pool },
+      { name: "More campaigns coming soon.", bounty: 0 },
+      { name: "More campaigns coming soon.", bounty: 0 },
+    ];
+  }
+  if (count === 2) {
+    return [
+      { name: liveCampaigns[0].title, bounty: liveCampaigns[0].bounty_pool },
+      { name: liveCampaigns[1].title, bounty: liveCampaigns[1].bounty_pool },
+      { name: "More campaigns coming soon.", bounty: 0 },
+    ];
+  }
+  // 3 or more
+  return liveCampaigns.slice(0, 3).map(c => ({ name: c.title, bounty: c.bounty_pool }));
+})();
 
   return (
     <div className="min-h-screen bg-black text-white overflow-x-hidden" data-testid="landing-page">
@@ -139,7 +165,7 @@ export default function Landing() {
               </a>
             ))}
           </div>
-          <p className="text-xs text-gray-600 mt-14 font-mono">© OUTCLIP · OUTPERFORM. CLIMB. EARN.</p>
+          <p className="text-xs text-gray-600 mt-14 font-mono">© OUTCLIPPED · OUTPERFORM. CLIMB. EARN.</p>
         </div>
       </section>
 

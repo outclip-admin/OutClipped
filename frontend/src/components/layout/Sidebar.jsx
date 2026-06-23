@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Trophy, Megaphone, BookOpen, User, Settings, LogOut, MessageCircle,
+import { LayoutDashboard, Trophy, Megaphone, BookOpen, User, LogOut, MessageCircle,
          Menu, X, Wallet as WalletIcon, Users as UsersIcon, ShieldCheck } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/contexts/AuthContext";
@@ -86,10 +86,10 @@ export const Sidebar = () => {
               <MessageCircle size={18} strokeWidth={2.4} /><span>Contact Us</span>
             </NavLink>
           )}
-          {user && !isEditor && (
-            <NavLink to="/app/settings" onClick={close} data-testid="nav-settings"
+          {user && user.role === "ADMIN" && (
+            <NavLink to="/app/admin/pending" onClick={close} data-testid="nav-admin-pending"
               className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>
-              <Settings size={18} strokeWidth={2.4} /><span>Settings</span>
+              <ShieldCheck size={18} strokeWidth={2.4} /><span>Pending Campaigns</span>
             </NavLink>
           )}
           {user ? (

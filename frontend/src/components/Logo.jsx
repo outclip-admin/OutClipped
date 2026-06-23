@@ -14,7 +14,7 @@ export const Logo = ({ size = 32, withWordmark = true, dark = true }) => {
       </svg>
       {withWordmark && (
         <span className="font-display font-black text-xl tracking-tight" style={{ color: main }}>
-          OUT<span style={{ color: arrowFill }}>CLIP</span>
+          OUT<span style={{ color: arrowFill }}>CLIPPED</span>
         </span>
       )}
     </div>

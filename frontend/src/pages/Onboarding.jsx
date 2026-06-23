@@ -23,8 +23,8 @@ export default function Onboarding() {
     <div className="min-h-screen bg-black text-white flex items-center justify-center p-6" data-testid="onboarding">
       <div className="max-w-4xl w-full">
         <Logo size={48} />
-        <h1 className="font-display text-4xl md:text-5xl font-black mt-8">Who are you on Outclip?</h1>
-        <p className="text-gray-400 mt-3 max-w-xl">Pick the role that matches what you'll do most. You can change this later in settings.</p>
+        <h1 className="font-display text-4xl md:text-5xl font-black mt-8">Who are you on Outclipped?</h1>
+        <p className="text-gray-400 mt-3 max-w-xl">Pick the role that matches what you'll do most.</p>
         <div className="mt-10 grid md:grid-cols-2 gap-6">
           <button onClick={() => pick("EDITOR")} disabled={loading}
             data-testid="role-editor-btn"

@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useNavigate } from "react-router-dom";
 import { getMyFullProfile, getProfileByUsername, updateProfile,
          addFeaturedClip, removeFeaturedClip, uploadFile } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { Share2, Pencil, Plus, Trash2, Lock, ChevronDown, ChevronUp,
-         Youtube, Instagram, Twitter, MessageCircle, Music2, Check, X, ExternalLink } from "lucide-react";
+         Youtube, Instagram, Twitter, MessageCircle, Music2, Check, X, ExternalLink, Link } from "lucide-react";
 
 const fmtViews = (n) => {
   n = Number(n || 0);
@@ -21,6 +21,7 @@ const PLATFORMS = [
   { key: "instagram", label: "Instagram",Icon: Instagram,      color: "#BF00FF" },
   { key: "twitter",   label: "Twitter/X",Icon: Twitter,        color: "#000000" },
   { key: "discord",   label: "Discord",  Icon: MessageCircle,  color: "#BF00FF" },
+  { key: "website",   label: "Website",  Icon: Link,           color: "#2CFF05" },
 ];
 
 const CLIP_PLATFORMS = [
@@ -73,10 +74,10 @@ export function PublicProfile() {
     <div className="min-h-screen bg-black text-white" data-testid="public-profile">
       <header className="max-w-6xl mx-auto px-6 py-6 flex items-center justify-between">
         <a href="/" className="font-display font-black text-xl tracking-tight">
-          OUT<span className="text-[#2CFF05]">CLIP</span>
+          OUT<span className="text-[#2CFF05]">CLIPPED</span>
         </a>
         <a href="/" className="font-mono text-xs tracking-[0.2em] text-[#2D2D2D] hover:text-[#2CFF05]" data-testid="public-back">
-          ← BACK TO OUTCLIP
+          ← BACK TO OUTCLIPPED
         </a>
       </header>
       <div className="max-w-6xl mx-auto px-6 pb-20">
@@ -96,9 +97,46 @@ export default function Profile() {
   return <ProfileView data={data} editable={true} theme="light" onReload={load} setUser={setUser} />;
 }
 
+const getStatusBadge = (status) => {
+  const s = (status || "").toUpperCase();
+  if (s === "COMPLETED") {
+    return (
+      <span className="px-3 py-1 text-xs font-semibold rounded-full bg-green-500/10 text-green-500 border border-green-500/20">
+        Completed
+      </span>
+    );
+  }
+  if (s === "ACTIVE" || s === "IN_PROGRESS" || s === "SETTLING") {
+    return (
+      <span className="px-3 py-1 text-xs font-semibold rounded-full bg-orange-500/10 text-orange-500 border border-orange-500/20">
+        Active
+      </span>
+    );
+  }
+  return (
+    <span className="px-3 py-1 text-xs font-semibold rounded-full bg-gray-500/10 text-gray-400 border border-gray-500/20">
+      Draft
+    </span>
+  );
+};
+
+const CampaignThumbnail = ({ url, title }) => {
+  if (url) {
+    return <img src={url} className="w-12 h-12 rounded-xl object-cover border border-black/10 flex-shrink-0" alt={title} />;
+  }
+  const letter = (title || "C").charAt(0).toUpperCase();
+  return (
+    <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-purple-600 to-indigo-600 flex items-center justify-center text-white font-display font-black text-lg border border-black/10 shadow-sm flex-shrink-0">
+      {letter}
+    </div>
+  );
+};
+
 // ===== Shared view =====
 const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => {
+  const navigate = useNavigate();
   const t = TH[theme];
+  const isCreator = data.role === "CREATOR";
   const [editing, setEditing] = useState({ name: false, bio: false });
   const [draft, setDraft] = useState({
     display_name: data.display_name, bio: data.bio, socials: { ...(data.socials || {}) },
@@ -229,6 +267,19 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
               )}
             </div>
 
+            {/* SOCIAL LINKS (shown on both, website too) */}
+            <div className="mt-4 flex items-center gap-4 text-gray-400">
+              {PLATFORMS.map(({ key, Icon }) => {
+                const url = (data.socials || {})[key];
+                if (!url) return null;
+                return (
+                  <a key={key} href={url} target="_blank" rel="noreferrer" className="hover:text-[#2CFF05] transition-colors" title={key.toUpperCase()}>
+                    <Icon size={20} />
+                  </a>
+                );
+              })}
+            </div>
+
             <div className="mt-6 flex items-center gap-3 flex-wrap">
               <button onClick={copyShare} className="oc-btn oc-btn-primary" data-testid="share-btn">
                 <Share2 size={16} /> Share profile
@@ -241,123 +292,235 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
         </div>
       </section>
 
-      {/* METRICS */}
-      <section className="grid sm:grid-cols-2 gap-5 mb-12" data-testid="metrics">
-        <div className={t.card}>
-          <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>TOTAL VIEWS GENERATED</p>
-          <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${t.textPri}`}>{fmtViews(data.total_views_generated)}</p>
-          <p className="font-mono text-xs text-[#2CFF05] mt-2">↗ ALL-TIME</p>
-        </div>
-        <div className={t.card}>
-          <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>LIFETIME OCV</p>
-          <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${t.textPri}`}>{Number(data.lifetime_ocv || 0).toFixed(2)}</p>
-          <p className="font-mono text-xs text-[#2CFF05] mt-2">VERIFIED VIEWS</p>
-        </div>
-      </section>
-
-      {/* SOCIALS */}
-      <section className={`${t.card} mb-12`} data-testid="socials">
-        <h3 className={`font-display text-2xl font-black ${t.textPri} mb-5`}>Socials</h3>
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
-          {PLATFORMS.map(({ key, label, Icon, color }) => {
-            const url = (data.socials || {})[key];
-            if (!editable && !url) return null;
-            return (
-              <SocialItem key={key} editable={editable} theme={theme}
-                          platformKey={key} label={label} Icon={Icon} color={color}
-                          url={url}
-                          onSave={async (v) => {
-                            const next = { ...(data.socials || {}), [key]: v };
-                            await saveField({ socials: next });
-                          }} />
-            );
-          })}
-        </div>
-        {!editable && Object.values(data.socials || {}).filter(Boolean).length === 0 && (
-          <p className={`font-mono text-xs tracking-[0.2em] ${t.textHint} py-4`}>NO SOCIALS LISTED</p>
-        )}
-      </section>
-
-      {/* BEST CLIPS */}
-      <section className="mb-12" data-testid="featured-clips">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className={`font-display text-3xl font-black ${t.textPri}`}>Best Clips</h2>
-          {editable && (data.featured_clips?.length || 0) < 6 && (
-            <button onClick={() => setShowAddClip(true)} className="oc-btn oc-btn-primary" data-testid="add-clip-btn">
-              <Plus size={16} /> Add clip
-            </button>
-          )}
-        </div>
-        {(data.featured_clips || []).length === 0 ? (
-          <div className={`${t.card} text-center py-14`} data-testid="clips-empty">
-            <p className={`font-mono text-xs tracking-[0.25em] ${t.textHint}`}>NO FEATURED CLIPS YET</p>
-            {editable && <p className={`text-sm ${t.bodyText} mt-2`}>Add up to 6 of your best clips.</p>}
-          </div>
-        ) : (
-          <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-6">
-            {(data.featured_clips || []).map(c => (
-              <FeaturedClipCard key={c.id} clip={c} editable={editable} theme={theme} t={t} onRemove={() => removeClip(c.id)} />
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* AWARDS */}
-      <section className="mb-12" data-testid="awards">
-        <h2 className={`font-display text-3xl font-black ${t.textPri} mb-4`}>Awards</h2>
-        <div className="flex gap-4 overflow-x-auto pb-3 -mx-2 px-2" data-testid="awards-row">
-          {(data.badges || []).map(b => (
-            <div key={b.id}
-                 className={`flex-shrink-0 w-52 ${t.card} relative`}
-                 style={{ opacity: b.earned ? 1 : 0.45,
-                          borderColor: b.earned ? t.badgeEarnedBorder : (theme === "dark" ? "#2D2D2D" : "#2D2D2D") }}
-                 data-testid={`badge-${b.id}`}>
-              {!b.earned && <Lock size={14} className={`absolute top-3 right-3 ${t.textHint}`} />}
-              <div className="text-4xl">{b.icon}</div>
-              <p className={`font-display font-black text-lg mt-2 ${t.textPri}`}>{b.name}</p>
-              <p className={`text-xs ${t.bodyText} mt-1`}>{b.description}</p>
-              {b.earned && <p className="font-mono text-[10px] tracking-[0.2em] text-[#2CFF05] mt-5">EARNED</p>}
+      {isCreator ? (
+        <>
+          {/* CREATOR STATS */}
+          <section className="grid grid-cols-2 lg:grid-cols-4 gap-5 mb-12" data-testid="creator-stats">
+            <div className={t.card}>
+              <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>CAMPAIGNS CREATED</p>
+              <p className={`font-display text-3xl md:text-4xl font-black mt-2 ${t.textPri}`}>{data.creator_stats?.campaigns_created || 0}</p>
             </div>
-          ))}
-        </div>
-      </section>
+            <div className={t.card}>
+              <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>TOTAL BUDGET DISTRIBUTED</p>
+              <p className={`font-display text-3xl md:text-4xl font-black mt-2 ${t.textPri}`}>₹{fmt(data.creator_stats?.total_budget_distributed || 0)}</p>
+            </div>
+            <div className={t.card}>
+              <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>TOTAL CLIPS RECEIVED</p>
+              <p className={`font-display text-3xl md:text-4xl font-black mt-2 ${t.textPri}`}>{fmtViews(data.creator_stats?.total_clips_received || 0)}</p>
+            </div>
+            <div className={t.card}>
+              <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>ACTIVE CAMPAIGNS</p>
+              <p className={`font-display text-3xl md:text-4xl font-black mt-2 ${t.textPri}`}>{data.creator_stats?.active_campaigns || 0}</p>
+            </div>
+          </section>
 
-      {/* CAMPAIGN HISTORY — edit only */}
-      {editable && (
-        <section data-testid="campaign-history">
-          <button onClick={() => setShowHistory(!showHistory)}
-                  className="oc-btn oc-btn-ghost" data-testid="toggle-history">
-            View Campaign History {showHistory ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-          </button>
-          {showHistory && (
-            <div className={`mt-4 ${t.card}`}>
+          {/* CAMPAIGN HISTORY (CREATOR) */}
+          <section className="mb-12" data-testid="creator-campaign-history">
+            <div className="flex items-center justify-between mb-6">
+              <div>
+                <h2 className={`font-display text-2xl font-black ${t.textPri}`}>Campaigns</h2>
+                <p className={`font-mono text-xs ${t.textHint} mt-1`}>Campaigns you've created and managed.</p>
+              </div>
+              {editable && (
+                <button onClick={() => navigate("/app/campaigns/new")} className="oc-btn oc-btn-primary" data-testid="new-campaign-btn">
+                  <Plus size={16} /> New Campaign
+                </button>
+              )}
+            </div>
+
+            <div className={`${t.card} overflow-x-auto`}>
               {(data.campaign_history || []).length === 0 ? (
-                <p className={`font-mono text-xs tracking-[0.2em] ${t.textHint} py-6 text-center`}>NO CAMPAIGN HISTORY YET</p>
+                <div className="text-center py-14">
+                  <p className={`font-mono text-xs tracking-[0.25em] ${t.textHint}`}>NO CAMPAIGNS CREATED YET</p>
+                  {editable && <p className={`text-sm ${t.bodyText} mt-2`}>Click "New Campaign" to create one.</p>}
+                </div>
               ) : (
-                <table className="w-full text-sm" data-testid="history-table">
+                <table className="w-full text-left border-collapse" data-testid="creator-campaigns-table">
                   <thead>
-                    <tr className={`text-left font-mono text-[10px] tracking-[0.2em] ${t.textHint}`}>
-                      <th className="pb-3">CAMPAIGN</th>
-                      <th className="pb-3 text-right">RANK</th>
-                      <th className="pb-3 text-right">OCV</th>
-                      <th className="pb-3 text-right">PAYOUT</th>
+                    <tr className="border-b border-[#F0F0F0]/10 font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">
+                      <th className="pb-4 font-bold text-left">CAMPAIGN</th>
+                      <th className="pb-4 font-bold text-left">STATUS</th>
+                      <th className="pb-4 font-bold text-right">TOTAL BUDGET</th>
+                      <th className="pb-4 font-bold text-right">SPENT</th>
+                      <th className="pb-4 font-bold text-right">SUBMITTED CLIPS</th>
+                      <th className="pb-4 font-bold text-right">CREATED ON</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {data.campaign_history.map(h => (
-                      <tr key={h.campaign_id} className={`border-t ${theme === "dark" ? "border-[#2D2D2D]" : "border-black"}`}>
-                        <td className={`py-3 ${t.textPri}`}>{h.title}</td>
-                        <td className="py-3 text-right font-display font-black text-[#BF00FF]">{h.rank ? `#${h.rank}` : "—"}</td>
-                        <td className={`py-3 text-right ${t.textPri}`}>{Number(h.ocv || 0).toFixed(2)}</td>
-                        <td className={`py-3 text-right ${t.textPri}`}>₹{fmt(h.payout)}</td>
+                    {(data.campaign_history || []).map(c => (
+                      <tr key={c.campaign_id} className="border-b border-[#F0F0F0]/5 hover:bg-[#F9F9F9]/5 transition-colors">
+                        <td className="py-4 flex items-center gap-3">
+                          <CampaignThumbnail url={c.thumbnail_url} title={c.title} />
+                          <div>
+                            <p className={`font-display font-black text-base ${t.textPri}`}>{c.title}</p>
+                            <p className={`text-xs ${t.textHint} max-w-xs truncate`}>{c.description || "No description"}</p>
+                          </div>
+                        </td>
+                        <td className="py-4">
+                          {getStatusBadge(c.status)}
+                        </td>
+                        <td className={`py-4 text-right font-semibold ${t.textPri}`}>
+                          ₹{fmt(c.bounty_pool)}
+                        </td>
+                        <td className={`py-4 text-right font-semibold ${t.textPri}`}>
+                          ₹{fmt(c.amount_distributed || 0)}
+                        </td>
+                        <td className={`py-4 text-right ${t.textPri}`}>
+                          {c.submissions_count || 0}
+                        </td>
+                        <td className={`py-4 text-right ${t.textPri}`}>
+                          {c.created_at ? new Date(c.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—"}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               )}
             </div>
+          </section>
+
+          {/* SOCIALS EDITING FOR CREATORS (editable only) */}
+          {editable && (
+            <section className={`${t.card} mb-12`} data-testid="socials">
+              <h3 className={`font-display text-2xl font-black ${t.textPri} mb-5`}>Manage Social & Website Links</h3>
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+                {PLATFORMS.map(({ key, label, Icon, color }) => {
+                  const url = (data.socials || {})[key];
+                  return (
+                    <SocialItem key={key} editable={editable} theme={theme}
+                                platformKey={key} label={label} Icon={Icon} color={color}
+                                url={url}
+                                onSave={async (v) => {
+                                  const next = { ...(data.socials || {}), [key]: v };
+                                  await saveField({ socials: next });
+                                }} />
+                  );
+                })}
+              </div>
+            </section>
           )}
-        </section>
+        </>
+      ) : (
+        <>
+          {/* METRICS */}
+          <section className="grid sm:grid-cols-2 gap-5 mb-12" data-testid="metrics">
+            <div className={t.card}>
+              <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>TOTAL VIEWS GENERATED</p>
+              <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${t.textPri}`}>{fmtViews(data.total_views_generated)}</p>
+              <p className="font-mono text-xs text-[#2CFF05] mt-2">↗ ALL-TIME</p>
+            </div>
+            <div className={t.card}>
+              <p className={`font-mono text-[10px] tracking-[0.3em] ${t.textHint}`}>LIFETIME OCV</p>
+              <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${t.textPri}`}>{Number(data.lifetime_ocv || 0).toFixed(2)}</p>
+              <p className="font-mono text-xs text-[#2CFF05] mt-2">VERIFIED VIEWS</p>
+            </div>
+          </section>
+
+          {/* SOCIALS */}
+          <section className={`${t.card} mb-12`} data-testid="socials">
+            <h3 className={`font-display text-2xl font-black ${t.textPri} mb-5`}>Socials</h3>
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+              {PLATFORMS.map(({ key, label, Icon, color }) => {
+                const url = (data.socials || {})[key];
+                if (!editable && !url) return null;
+                return (
+                  <SocialItem key={key} editable={editable} theme={theme}
+                              platformKey={key} label={label} Icon={Icon} color={color}
+                              url={url}
+                              onSave={async (v) => {
+                                const next = { ...(data.socials || {}), [key]: v };
+                                  await saveField({ socials: next });
+                              }} />
+                );
+              })}
+            </div>
+            {!editable && Object.values(data.socials || {}).filter(Boolean).length === 0 && (
+              <p className={`font-mono text-xs tracking-[0.2em] ${t.textHint} py-4`}>NO SOCIALS LISTED</p>
+            )}
+          </section>
+
+          {/* BEST CLIPS */}
+          <section className="mb-12" data-testid="featured-clips">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className={`font-display text-3xl font-black ${t.textPri}`}>Best Clips</h2>
+              {editable && (data.featured_clips?.length || 0) < 6 && (
+                <button onClick={() => setShowAddClip(true)} className="oc-btn oc-btn-primary" data-testid="add-clip-btn">
+                  <Plus size={16} /> Add clip
+                </button>
+              )}
+            </div>
+            {(data.featured_clips || []).length === 0 ? (
+              <div className={`${t.card} text-center py-14`} data-testid="clips-empty">
+                <p className={`font-mono text-xs tracking-[0.25em] ${t.textHint}`}>NO FEATURED CLIPS YET</p>
+                {editable && <p className={`text-sm ${t.bodyText} mt-2`}>Add up to 6 of your best clips.</p>}
+              </div>
+            ) : (
+              <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-6">
+                {(data.featured_clips || []).map(c => (
+                  <FeaturedClipCard key={c.id} clip={c} editable={editable} theme={theme} t={t} onRemove={() => removeClip(c.id)} />
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* AWARDS */}
+          <section className="mb-12" data-testid="awards">
+            <h2 className={`font-display text-3xl font-black ${t.textPri} mb-4`}>Awards</h2>
+            <div className="flex gap-4 overflow-x-auto pb-3 -mx-2 px-2" data-testid="awards-row">
+              {(data.badges || []).map(b => (
+                <div key={b.id}
+                     className={`flex-shrink-0 w-52 ${t.card} relative`}
+                     style={{ opacity: b.earned ? 1 : 0.45,
+                              borderColor: b.earned ? t.badgeEarnedBorder : (theme === "dark" ? "#2D2D2D" : "#2D2D2D") }}
+                     data-testid={`badge-${b.id}`}>
+                  {!b.earned && <Lock size={14} className={`absolute top-3 right-3 ${t.textHint}`} />}
+                  <div className="text-4xl">{b.icon}</div>
+                  <p className={`font-display font-black text-lg mt-2 ${t.textPri}`}>{b.name}</p>
+                  <p className={`text-xs ${t.bodyText} mt-1`}>{b.description}</p>
+                  {b.earned && <p className="font-mono text-[10px] tracking-[0.2em] text-[#2CFF05] mt-5">EARNED</p>}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* CAMPAIGN HISTORY — edit only */}
+          {editable && (
+            <section data-testid="campaign-history">
+              <button onClick={() => setShowHistory(!showHistory)}
+                      className="oc-btn oc-btn-ghost" data-testid="toggle-history">
+                View Campaign History {showHistory ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </button>
+              {showHistory && (
+                <div className={`mt-4 ${t.card}`}>
+                  {(data.campaign_history || []).length === 0 ? (
+                    <p className={`font-mono text-xs tracking-[0.2em] ${t.textHint} py-6 text-center`}>NO CAMPAIGN HISTORY YET</p>
+                  ) : (
+                    <table className="w-full text-sm" data-testid="history-table">
+                      <thead>
+                        <tr className={`text-left font-mono text-[10px] tracking-[0.2em] ${t.textHint}`}>
+                          <th className="pb-3">CAMPAIGN</th>
+                          <th className="pb-3 text-right">RANK</th>
+                          <th className="pb-3 text-right">OCV</th>
+                          <th className="pb-3 text-right">PAYOUT</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.campaign_history.map(h => (
+                          <tr key={h.campaign_id} className={`border-t ${theme === "dark" ? "border-[#2D2D2D]" : "border-black"}`}>
+                            <td className={`py-3 ${t.textPri}`}>{h.title}</td>
+                            <td className="py-3 text-right font-display font-black text-[#BF00FF]">{h.rank ? `#${h.rank}` : "—"}</td>
+                            <td className={`py-3 text-right ${t.textPri}`}>{Number(h.ocv || 0).toFixed(2)}</td>
+                            <td className={`py-3 text-right ${t.textPri}`}>₹{fmt(h.payout)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+        </>
       )}
 
       {showAddClip && <AddClipModal theme={theme}
