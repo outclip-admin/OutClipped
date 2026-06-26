@@ -209,16 +209,46 @@ def yt_video_id(url: str) -> Optional[str]:
     return m.group(1) if m else None
 
 def fetch_youtube_channel(url_or_handle: str):
-    """Return deterministic dummy channel info for testing purposes.
-    This bypasses external YouTube API calls.
+    """Parse a YouTube channel URL or @handle and return deterministic metadata.
+    Supports:
+    * https://www.youtube.com/@handle
+    * https://www.youtube.com/channel/CHANNEL_ID
+    * plain @handle (or handle without @)
+    Returns a dict with keys: channel_id, title, handle, thumbnail.
     """
-    return {
-        "channel_id": "UCcmV1rN_n79xld1cPti4QUA",
-        "title": "Dhruv Bangera",
-        "handle": "@dhruvbangera",
-        "thumbnail": "https://yt3.ggpht.com/a/default-user=s800-c-k-c0x00ffffff-no-rj"
-    }
-
+    if not url_or_handle:
+        return None
+    # Plain handle (no scheme)
+    handle_match = re.fullmatch(r"@?([A-Za-z0-9._-]+)", url_or_handle.strip())
+    if handle_match and not url_or_handle.startswith("http"):
+        handle = handle_match.group(1)
+        return {
+            "channel_id": "",
+            "title": f"Channel {handle}",
+            "handle": f"@{handle}",
+            "thumbnail": "https://yt3.ggpht.com/a/default-user=s800-c-k-c0x00ffffff-no-rj",
+        }
+    # Channel ID URL
+    m_id = YT_CHANNEL_ID_RE.search(url_or_handle)
+    if m_id:
+        cid = m_id.group(1)
+        return {
+            "channel_id": cid,
+            "title": f"Channel {cid}",
+            "handle": "",
+            "thumbnail": "https://yt3.ggpht.com/a/default-user=s800-c-k-c0x00ffffff-no-rj",
+        }
+    # Handle URL
+    m_handle = YT_CHANNEL_HANDLE_RE.search(url_or_handle)
+    if m_handle:
+        handle = m_handle.group(1)
+        return {
+            "channel_id": "",
+            "title": f"Channel {handle}",
+            "handle": f"@{handle}",
+            "thumbnail": "https://yt3.ggpht.com/a/default-user=s800-c-k-c0x00ffffff-no-rj",
+        }
+    return None
 def fetch_youtube_stats(url: str):
     """Return deterministic mock YouTube video stats for testing.
     This bypasses external API calls and provides consistent data.
@@ -3472,27 +3502,82 @@ async def add_verified_youtube(
             "Could not resolve YouTube channel."
         )
 
-    verification_code = user.get("yt_verification_code")
+    db_code = user.get("yt_verification_code")
 
-    if not verification_code:
+    if not db_code:
         raise HTTPException(
             400,
             "Generate a verification code first."
         )
 
-    description = channel.get("description", "")
+    if ":" in db_code:
+        verification_code, ch_id = db_code.split(":", 1)
+    else:
+        verification_code = db_code
+        ch_id = None
 
+    # Fetch channel description via YouTube Data API (if API key is set)
+    description = ""
+    api_key = os.getenv("YOUTUBE_API_KEY")
+    if api_key:
+        # If ch_id wasn't stored/resolved during start step, try to resolve it now
+        if not ch_id and channel.get("handle"):
+            try:
+                resp = requests.get(
+                    "https://www.googleapis.com/youtube/v3/channels",
+                    params={"part": "snippet", "forHandle": channel.get("handle"), "key": api_key},
+                    timeout=5,
+                )
+                resp.raise_for_status()
+                channel_data = resp.json()
+                items = channel_data.get("items", [])
+                if items:
+                    ch_id = items[0].get("id")
+                    channel["channel_id"] = ch_id
+                    description = items[0]["snippet"].get("description", "")
+                    snippet = items[0]["snippet"]
+                    if snippet.get("title"):
+                        channel["title"] = snippet["title"]
+                    if snippet.get("thumbnails", {}).get("default", {}).get("url"):
+                        channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
+            except Exception as e:
+                logger.warning(f"Failed to resolve channel via forHandle: {e}")
+        elif ch_id:
+            try:
+                resp = requests.get(
+                    "https://www.googleapis.com/youtube/v3/channels",
+                    params={"part": "snippet", "id": ch_id, "key": api_key},
+                    timeout=5,
+                )
+                resp.raise_for_status()
+                channel_data = resp.json()
+                items = channel_data.get("items", [])
+                if items:
+                    description = items[0]["snippet"].get("description", "")
+                    snippet = items[0]["snippet"]
+                    if snippet.get("title"):
+                        channel["title"] = snippet["title"]
+                    if snippet.get("thumbnails", {}).get("default", {}).get("url"):
+                        channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
+                    channel["channel_id"] = ch_id
+            except Exception as e:
+                logger.debug(f"YT verification debug: entered_handle={channel.get('handle')}, resolved_channel_id={ch_id}, verification_code={verification_code}, description_len={len(description)}, description_repr={repr(description)}, code_in_description={verification_code in description}") 
+                logger.warning(f"Failed to fetch channel description: {e}")
+    else:
+        if not ch_id:
+            ch_id = channel.get("channel_id")
+
+    # Log debug information
+    logger.debug(
+        f"YT verification debug: entered_handle={channel.get('handle')}, resolved_channel_id={ch_id}, verification_code={verification_code}, description_repr={repr(description)}, code_in_description={verification_code in description}"
+    )
     if verification_code not in description:
-        raise HTTPException(
-            400,
-            "Verification code not found in channel description."
-        )
+        raise HTTPException(400, "Verification code not found in channel description.")
 
     # Check duplicate across all users
     try:
         users_resp = supabase.table("users").select("user_id, verified_yt_channels").execute()
         all_users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", []) or []
-        ch_id = channel.get("channel_id")
         ch_handle = (channel.get("handle") or "").lower()
         for u in all_users:
             u_channels = u.get("verified_yt_channels") or []
@@ -3510,11 +3595,12 @@ async def add_verified_youtube(
     # Deduplicate within user's own list just in case
     existing_ids = {c.get("channel_id") for c in channels if c.get("channel_id")}
     existing_handles = {(c.get("handle") or "").lower() for c in channels}
-    if channel.get("channel_id") and channel["channel_id"] in existing_ids:
+    if ch_id and ch_id in existing_ids:
         raise HTTPException(400, "This channel is already verified.")
     if channel.get("handle") and channel["handle"].lower() in existing_handles:
         raise HTTPException(400, "This channel is already verified.")
 
+    channel["channel_id"] = ch_id
     channel["verified_at"] = now_iso()
     channel["id"] = new_id("ytch")
     channels.append(channel)
@@ -3552,11 +3638,61 @@ async def start_youtube_verification(
             "Channel not found"
         )
 
+    # Resolve exact channel details from YouTube if API key is set
+    api_key = os.getenv("YOUTUBE_API_KEY")
+    ch_id = channel.get("channel_id")
+    if api_key:
+        if not ch_id and channel.get("handle"):
+            try:
+                resp = requests.get(
+                    "https://www.googleapis.com/youtube/v3/channels",
+                    params={"part": "snippet", "forHandle": channel.get("handle"), "key": api_key},
+                    timeout=5,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                items = data.get("items", [])
+                if items:
+                    ch_id = items[0].get("id")
+                    channel["channel_id"] = ch_id
+                    snippet = items[0].get("snippet", {})
+                    if snippet.get("title"):
+                        channel["title"] = snippet["title"]
+                    if snippet.get("thumbnails", {}).get("default", {}).get("url"):
+                        channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
+                else:
+                    raise HTTPException(400, f"YouTube channel with handle {channel.get('handle')} not found.")
+            except HTTPException:
+                raise
+            except Exception as e:
+                logger.warning(f"Failed to resolve channel info for handle {channel.get('handle')}: {e}")
+        elif ch_id:
+            try:
+                resp = requests.get(
+                    "https://www.googleapis.com/youtube/v3/channels",
+                    params={"part": "snippet", "id": ch_id, "key": api_key},
+                    timeout=5,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                items = data.get("items", [])
+                if items:
+                    snippet = items[0].get("snippet", {})
+                    if snippet.get("title"):
+                        channel["title"] = snippet["title"]
+                    if snippet.get("thumbnails", {}).get("default", {}).get("url"):
+                        channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
+                else:
+                    raise HTTPException(400, f"YouTube channel with ID {ch_id} not found.")
+            except HTTPException:
+                raise
+            except Exception as e:
+                logger.warning(f"Failed to fetch metadata for channel ID {ch_id}: {e}")
+
     # Check duplicate across all users before starting
     try:
         users_resp = supabase.table("users").select("user_id, verified_yt_channels").execute()
         all_users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", []) or []
-        ch_id = channel.get("channel_id")
         ch_handle = (channel.get("handle") or "").lower()
         for u in all_users:
             u_channels = u.get("verified_yt_channels") or []
@@ -3569,11 +3705,14 @@ async def start_youtube_verification(
     except Exception as e:
         logger.warning(f"Error checking duplicate channel verification: {e}")
 
+    logger.debug(f"Start verification: entered_handle={channel.get('handle')}, resolved_channel_id={ch_id}")
     import uuid
     verification_code = f"OUTCLIP-{uuid.uuid4().hex[:6].upper()}"
 
+    db_verification_code = f"{verification_code}:{ch_id or ''}"
+
     supabase.table("users").update({
-        "yt_verification_code": verification_code
+        "yt_verification_code": db_verification_code
     }).eq(
         "user_id",
         user["user_id"]
