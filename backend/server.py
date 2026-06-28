@@ -83,7 +83,9 @@ def map_db_campaign(c: dict) -> dict:
         return c
     status = c.get("status")
     escrow = c.get("escrow_order_id")
-    if status == "DRAFT":
+    if status == "PENDING_PAYMENT":
+        c["status"] = "AWAITING_FUNDING"
+    elif status == "DRAFT":
         if escrow == "PENDING_APPROVAL":
             c["status"] = "PENDING_APPROVAL"
         elif escrow == "REJECTED":
@@ -167,37 +169,57 @@ def calc_points(views: int, retention_pct: float, engagement_pct: float):
 # ---------------- OCV (Outclip Value) Helper Functions ----------------
 def get_retention_multiplier(retention_pct: float) -> float:
     if retention_pct < 25.0:
-        return 0.70
+        return 0.60
     elif retention_pct < 40.0:
-        return 0.85
+        return 0.80
     elif retention_pct < 55.0:
-        return 1.00
+        return 0.95
     elif retention_pct < 70.0:
-        return 1.15
+        return 1.00
     elif retention_pct < 85.0:
-        return 1.30
+        return 1.15
     else:
-        return 1.50
+        return 1.30
 
 def get_engagement_multiplier(engagement_pct: float) -> float:
     if engagement_pct < 0.5:
         return 0.80
     elif engagement_pct < 1.0:
+        return 0.90
+    elif engagement_pct < 2.5:
         return 1.00
-    elif engagement_pct < 2.0:
-        return 1.15
     elif engagement_pct < 4.0:
-        return 1.30
+        return 1.10
+    elif engagement_pct < 6.0:
+        return 1.20
     else:
-        return 1.50
+        return 1.30
 
 def calculate_ocv(views: int, retention_pct: float, engagement_pct: float) -> float:
-    if views < 500:
-        return 0.0
     ret_mult = get_retention_multiplier(retention_pct)
     eng_mult = get_engagement_multiplier(engagement_pct)
-    ocv = (views / 1000.0) * ret_mult * eng_mult
+    ocv = float(views) * ret_mult * eng_mult
     return round(ocv, 2)
+
+def enrich_campaign_ocv_metrics(campaign: dict) -> dict:
+    if not campaign:
+        return campaign
+    bounty = float(campaign.get("bounty_pool") or 0.0)
+    target = bounty * 10.0
+    campaign["target_ocv"] = round(target, 2)
+    if "total_ocv" not in campaign:
+        try:
+            c_clips_resp = supabase.table("clips").select("ocv").eq("campaign_id", campaign["campaign_id"]).eq("is_deleted", False).execute()
+            c_clips = c_clips_resp.data or []
+            campaign["total_ocv"] = round(sum(float(c.get("ocv") or 0.0) for c in c_clips), 2)
+        except Exception:
+            campaign["total_ocv"] = 0.0
+    campaign["current_ocv"] = campaign["total_ocv"]
+    if target > 0:
+        campaign["progress_percentage"] = min(round((campaign["current_ocv"] / target) * 100.0, 2), 100.0)
+    else:
+        campaign["progress_percentage"] = 0.0
+    return campaign
 
 # ---------------- YouTube ----------------
 YT_ID_RE = re.compile(r"(?:youtube\.com/(?:shorts/|watch\?v=)|youtu\.be/)([A-Za-z0-9_-]{11})")
@@ -804,7 +826,7 @@ async def get_earnings(
         filtered_parts.append(p)
     
     # Calculate totals
-    paid_earnings = sum(float(p.get("payout_amount") or 0.0) for p in filtered_parts if p.get("payout_status") == "PAID")
+    paid_earnings = sum(float(p.get("payout_amount") or 0.0) for p in filtered_parts if p.get("payout_status") == "COMPLETED")
     pending_earnings = sum(float(p.get("payout_amount") or 0.0) for p in filtered_parts if p.get("payout_status") == "PENDING")
     
     history = []
@@ -817,27 +839,36 @@ async def get_earnings(
             "campaign_status": camp.get("status", "Unknown Status"),
             "bounty_pool": camp.get("bounty_pool", 0.0),
             "payout_amount": p["payout_amount"],
-            "payout_status": p["payout_status"],
+            "payout_status": "PAID" if p["payout_status"] == "COMPLETED" else "PENDING",
             "payment_reference": p.get("payment_reference"),
             "paid_at": p.get("paid_at")
         })
         
+    socials = user.get("socials") or {}
+    bank_details = socials.get("bank_details") or {}
+    payout_method = bank_details.get("payout_method") or "UPI"
+    upi_id = bank_details.get("upi_id") or user.get("payout_upi")
+    bank_name = bank_details.get("bank_name")
+    bank_account_number = bank_details.get("bank_account_number")
+    bank_account_name = bank_details.get("bank_account_name")
+    bank_ifsc = bank_details.get("bank_ifsc")
+
     return {
         "paid_earnings": round(paid_earnings, 2),
         "pending_earnings": round(pending_earnings, 2),
-        "payout_method": user.get("payout_method") or "UPI",
-        "upi_id": user.get("upi_id"),
-        "bank_name": user.get("bank_name"),
-        "bank_account_number": user.get("bank_account_number"),
-        "bank_account_name": user.get("bank_account_name"),
-        "bank_ifsc": user.get("bank_ifsc"),
+        "payout_method": payout_method,
+        "upi_id": upi_id,
+        "bank_name": bank_name,
+        "bank_account_number": bank_account_number,
+        "bank_account_name": bank_account_name,
+        "bank_ifsc": bank_ifsc,
         "bank_details": {
-            "payout_method": user.get("payout_method") or "UPI",
-            "upi_id": user.get("upi_id"),
-            "bank_name": user.get("bank_name"),
-            "bank_account_number": user.get("bank_account_number"),
-            "bank_account_name": user.get("bank_account_name"),
-            "bank_ifsc": user.get("bank_ifsc")
+            "payout_method": payout_method,
+            "upi_id": upi_id,
+            "bank_name": bank_name,
+            "bank_account_number": bank_account_number,
+            "bank_account_name": bank_account_name,
+            "bank_ifsc": bank_ifsc
         },
         "history": history
     }
@@ -871,7 +902,7 @@ async def save_bank_details(
         if not payload.bank_ifsc or not payload.bank_ifsc.strip():
             raise HTTPException(400, "Bank IFSC is required when payout method is BANK.")
             
-    upd = {
+    bank_data = {
         "payout_method": p_method,
         "upi_id": payload.upi_id,
         "bank_name": payload.bank_name,
@@ -880,8 +911,18 @@ async def save_bank_details(
         "bank_ifsc": payload.bank_ifsc
     }
     
+    # Store bank details inside the user's socials JSONB column
+    user_socials = user.get("socials") or {}
+    user_socials["bank_details"] = bank_data
+    
+    upd = {
+        "socials": user_socials
+    }
+    if p_method == "UPI" and payload.upi_id:
+        upd["payout_upi"] = payload.upi_id
+
     supabase.table("users").update(upd).eq("user_id", user["user_id"]).execute()
-    return {"ok": True, "bank_details": upd}
+    return {"ok": True, "bank_details": bank_data}
 
 
 @api.post("/wallet/cashout")
@@ -1155,17 +1196,8 @@ async def list_campaigns(
 
         d["participant_count"] = len(participants.data or [])
 
-        # Dynamic total_ocv calculation
-        c_clips_resp = (
-            supabase.table("clips")
-            .select("ocv")
-            .eq("campaign_id", d["campaign_id"])
-            .eq("is_deleted", False)
-            .limit(10000)
-            .execute()
-        )
-        c_clips = c_clips_resp.data or []
-        d["total_ocv"] = round(sum(float(c.get("ocv") or 0.0) for c in c_clips), 2)
+        # Dynamic OCV metrics enrichment
+        enrich_campaign_ocv_metrics(d)
 
     return docs
 
@@ -1223,18 +1255,8 @@ async def get_campaign(
     )
     campaign["participant_count"] = len(participants.data or [])
 
-    # Dynamic total_ocv calculation for single campaign
-    c_clips_resp = (
-        supabase.table("clips")
-        .select("ocv")
-        .eq("campaign_id", campaign_id)
-        .eq("is_deleted", False)
-        .limit(10000)
-        .execute()
-    )
-    c_clips = c_clips_resp.data or []
-    campaign["total_ocv"] = round(sum(float(c.get("ocv") or 0.0) for c in c_clips), 2)
-
+    # Dynamic OCV metrics enrichment
+    enrich_campaign_ocv_metrics(campaign)
     return clean_doc(campaign)
 
 @api.post("/campaigns")
@@ -1278,6 +1300,7 @@ async def create_campaign(
         # Insert the campaign using the already built schema‑matched dict
         result = supabase.table("campaigns").insert(campaign).execute()
         print("SUPABASE INSERT RESPONSE:", result)
+        enrich_campaign_ocv_metrics(campaign)
         return clean_doc(campaign)
     except HTTPException as http_exc:
         # Propagate permission-related HTTPExceptions unchanged
@@ -1424,6 +1447,9 @@ async def admin_set_campaign_status(
         raise HTTPException(404, "Campaign not found")
     campaign = map_db_campaign(campaign)
         
+    # Check if previously funded/active
+    is_funded = campaign.get("escrow_funded") is True or campaign.get("status") == "ACTIVE"
+
     upd = {"status": status}
     if status == "ACTIVE":
         upd["escrow_funded"] = True
@@ -1431,6 +1457,16 @@ async def admin_set_campaign_status(
     elif status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED", "PAUSED"):
         upd["status"] = "DRAFT"
         upd["escrow_order_id"] = status
+        # Refund creator wallet if previously funded/active campaign is cancelled or rejected
+        if is_funded:
+            creator_id = campaign.get("creator_id")
+            creator_resp = supabase.table("users").select("wallet_balance").eq("user_id", creator_id).single().execute()
+            creator = creator_resp.data
+            if creator:
+                bounty = float(campaign.get("bounty_pool") or 0.0)
+                new_bal = round(float(creator.get("wallet_balance") or 0.0) + bounty, 2)
+                supabase.table("users").update({"wallet_balance": new_bal}).eq("user_id", creator_id).execute()
+            upd["escrow_funded"] = False
     elif status == "DRAFT":
         upd["escrow_order_id"] = None
         
@@ -1475,7 +1511,7 @@ async def pay_editor(
         raise HTTPException(404, "Participation not found")
         
     upd = {
-        "payout_status": "PAID",
+        "payout_status": "COMPLETED",
         "payment_reference": payload.payment_reference,
         "paid_at": now_iso()
     }
@@ -1485,14 +1521,14 @@ async def pay_editor(
     camp_id = part["campaign_id"]
     parts_resp = (
         supabase.table("participations")
-        .select("payout_status")
+        .select("payout_amount,payout_status")
         .eq("campaign_id", camp_id)
         .execute()
     )
     all_parts = parts_resp.data or []
     
     # If all participants who have clips/earnings are paid, mark campaign completed
-    if all(p.get("payout_status") == "PAID" for p in all_parts if float(p.get("payout_amount") or 0) > 0):
+    if all(p.get("payout_status") == "COMPLETED" for p in all_parts if float(p.get("payout_amount") or 0) > 0):
         supabase.table("campaigns").update({
             "status": "COMPLETED",
             "completed_at": now_iso()
@@ -1590,10 +1626,10 @@ async def admin_set_withdrawal_status(
         # Update withdrawal status and payment reference
         supabase.table("withdrawals").update(updates).eq("withdrawal_id", request_id).execute()
         # Find a pending participation for this user (if any) and sync payment_reference
-        part_resp = supabase.table("participations").select("participation_id").eq("editor_id", withdrawal["user_id"]).eq("payout_status", "PENDING").single().execute()
-        part = part_resp.data
-        if part:
-            supabase.table("participations").update({"payment_reference": payload.payment_reference}).eq("participation_id", part["participation_id"]).execute()
+        part_resp = supabase.table("participations").select("participation_id").eq("editor_id", withdrawal["user_id"]).eq("payout_status", "PENDING").execute()
+        parts = part_resp.data or []
+        if parts:
+            supabase.table("participations").update({"payment_reference": payload.payment_reference}).eq("participation_id", parts[0]["participation_id"]).execute()
     except Exception as e:
         print("[ERROR] Failed to update withdrawal:", e)
         raise
@@ -1669,8 +1705,7 @@ async def get_pending_campaigns(
     resp = (
         supabase.table("campaigns")
         .select("campaign_id,title,creator_id,bounty_pool,created_at,status,escrow_order_id")
-        .eq("status", "DRAFT")
-        .eq("escrow_order_id", "PENDING_APPROVAL")
+        .in_("status", ["PENDING_PAYMENT", "AWAITING_FUNDING"])
         .execute()
     )
     campaigns = resp.data or []
@@ -1685,7 +1720,7 @@ async def get_pending_campaigns(
             .execute()
         )
         creator_name = creator_resp.data.get("name") if creator_resp.data else None
-        enriched.append({
+        d = {
             "campaign_id": c.get("campaign_id"),
             "title": c.get("title"),
             "creator_id": c.get("creator_id"),
@@ -1693,7 +1728,9 @@ async def get_pending_campaigns(
             "bounty_pool": c.get("bounty_pool"),
             "created_at": c.get("created_at"),
             "status": c.get("status"),
-        })
+        }
+        enrich_campaign_ocv_metrics(d)
+        enriched.append(d)
     return enriched
 
 @api.post("/admin/campaigns/{campaign_id}/approval-decision")
@@ -1758,9 +1795,9 @@ async def admin_overview(
     camps_resp = supabase.table("campaigns").select("status, escrow_order_id").execute()
     camps = camps_resp.data or []
     active_campaigns = sum(1 for c in camps if c.get("status") == "ACTIVE")
-    pending_campaigns = sum(1 for c in camps if c.get("status") == "DRAFT" and c.get("escrow_order_id") == "PENDING_APPROVAL")
+    pending_campaigns = sum(1 for c in camps if c.get("status") in ("PENDING_PAYMENT", "AWAITING_FUNDING"))
     
-    parts_resp = supabase.table("participations").select("payout_amount").eq("payout_status", "PAID").execute()
+    parts_resp = supabase.table("participations").select("payout_amount").eq("payout_status", "COMPLETED").execute()
     total_platform_earnings = sum(float(p.get("payout_amount") or 0.0) for p in (parts_resp.data or []))
     
     withdrawals_resp = supabase.table("withdrawals").select("status").eq("status", "PENDING").execute()
@@ -1903,6 +1940,7 @@ async def admin_list_campaigns(
     camps = map_db_campaigns(camps)
     for c in camps:
         c["creator_name"] = c.get("creator", {}).get("name") or c.get("creator", {}).get("username")
+        enrich_campaign_ocv_metrics(c)
     return camps
 
 @api.post("/admin/users/{user_id}/suspend")
@@ -1989,7 +2027,27 @@ async def admin_funding_decision(
         raise HTTPException(404, "Campaign not found")
     if campaign.get("status") not in ("AWAITING_FUNDING", "PENDING_PAYMENT"):
         raise HTTPException(400, "Campaign not awaiting funding")
+        
     if payload.decision == "APPROVE":
+        # Check if already approved (to prevent duplicate approvals)
+        if campaign.get("escrow_funded") is True or campaign.get("status") == "ACTIVE":
+            raise HTTPException(400, "Campaign is already funded and active")
+            
+        creator_id = campaign.get("creator_id")
+        creator_resp = supabase.table("users").select("wallet_balance").eq("user_id", creator_id).single().execute()
+        creator = creator_resp.data
+        if not creator:
+            raise HTTPException(404, "Campaign creator not found")
+            
+        bounty = float(campaign.get("bounty_pool") or 0.0)
+        creator_bal = float(creator.get("wallet_balance") or 0.0)
+        if creator_bal < bounty:
+            raise HTTPException(400, f"Insufficient creator wallet balance (Bounty: {bounty:.2f}, Wallet: {creator_bal:.2f})")
+            
+        # Deduct bounty pool from creator's wallet
+        new_bal = round(creator_bal - bounty, 2)
+        supabase.table("users").update({"wallet_balance": new_bal}).eq("user_id", creator_id).execute()
+        
         upd = {"escrow_funded": True, "status": "ACTIVE"}
     else:
         upd = {"status": "DRAFT"}
@@ -2025,7 +2083,7 @@ async def admin_settlement_queue(
             .execute()
         )
         parts = parts_resp.data or []
-        unpaid = [p for p in parts if p.get("payout_status") != "PAID"]
+        unpaid = [p for p in parts if p.get("payout_status") != "COMPLETED"]
         unpaid_count = len(unpaid)
         unpaid_amount = round(sum(float(p.get("payout_amount") or 0) for p in unpaid), 2)
         creator_resp = (
@@ -3094,7 +3152,7 @@ async def leaderboard_campaign(
         # Editor (user) info
         editor_resp = (
             supabase.table("users")
-            .select("user_id,name,username,avatar_url,payout_method,upi_id,bank_name,bank_account_number,bank_account_name,bank_ifsc")
+            .select("user_id,name,username,avatar_url,payout_upi,socials")
             .eq("user_id", p["editor_id"]).single()
             .execute()
         )
@@ -3102,22 +3160,27 @@ async def leaderboard_campaign(
         
         # Strip bank details if not admin, pack into dictionary if admin
         if editor:
+            socials = editor.get("socials") or {}
+            bank_details = socials.get("bank_details") or {}
+            p_method = bank_details.get("payout_method") or "UPI"
+            u_id = bank_details.get("upi_id") or editor.get("payout_upi")
+            b_name = bank_details.get("bank_name")
+            b_acc_num = bank_details.get("bank_account_number")
+            b_acc_name = bank_details.get("bank_account_name")
+            b_ifsc = bank_details.get("bank_ifsc")
+            
             if is_admin:
                 editor["bank_details"] = {
-                    "payout_method": editor.get("payout_method") or "UPI",
-                    "upi_id": editor.get("upi_id"),
-                    "bank_name": editor.get("bank_name"),
-                    "bank_account_number": editor.get("bank_account_number"),
-                    "bank_account_name": editor.get("bank_account_name"),
-                    "bank_ifsc": editor.get("bank_ifsc")
+                    "payout_method": p_method,
+                    "upi_id": u_id,
+                    "bank_name": b_name,
+                    "bank_account_number": b_acc_num,
+                    "bank_account_name": b_acc_name,
+                    "bank_ifsc": b_ifsc
                 }
             else:
-                editor.pop("payout_method", None)
-                editor.pop("upi_id", None)
-                editor.pop("bank_name", None)
-                editor.pop("bank_account_number", None)
-                editor.pop("bank_account_name", None)
-                editor.pop("bank_ifsc", None)
+                editor.pop("payout_upi", None)
+                editor.pop("socials", None)
 
         # Clips submitted by this editor in this campaign
         clips_resp = (
@@ -3148,7 +3211,7 @@ async def leaderboard_campaign(
                 "reward_share_pct": round(share * 100, 2),
                 "projected_payout": round(pool_net * share, 2),
                 "participation_id": p.get("participation_id"),
-                "payout_status": p.get("payout_status"),
+                "payout_status": "PAID" if p.get("payout_status") == "COMPLETED" else "PENDING",
                 "payout_amount": p.get("payout_amount"),
                 "payment_reference": p.get("payment_reference"),
                 "paid_at": p.get("paid_at")
@@ -3289,8 +3352,8 @@ async def dashboard(request: Request,
         )
         clips = clips_resp.data or []
         # Calculate paid and pending earnings dynamically
-        paid_earnings = sum(float(p.get("payout_amount") or 0.0) for p in parts if p.get("payout_status") == "PAID")
-        pending_earnings = sum(float(p.get("payout_amount") or 0.0) for p in parts if p.get("payout_status") == "AWAITING_PAYMENT")
+        paid_earnings = sum(float(p.get("payout_amount") or 0.0) for p in parts if p.get("payout_status") == "COMPLETED")
+        pending_earnings = sum(float(p.get("payout_amount") or 0.0) for p in parts if p.get("payout_status") == "PENDING")
 
         camp_ids = [p["campaign_id"] for p in parts if p.get("campaign_id")]
         campaigns_map = {}

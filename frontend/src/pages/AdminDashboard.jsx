@@ -710,7 +710,7 @@ export default function AdminDashboard() {
                                   <span className="font-bold text-sm">₹{fmt(e.total_earnings)}</span>
                                 </div>
                                 <div>
-                                  <span className="font-mono text-[9px] text-gray-400 block uppercase">Lifetime Points</span>
+                                  <span className="font-mono text-[9px] text-gray-400 block uppercase">Lifetime OCV</span>
                                   <span className="font-bold text-sm text-purple-600">{fmt(e.lifetime_points)}</span>
                                 </div>
                               </div>
@@ -758,7 +758,7 @@ export default function AdminDashboard() {
                             leaderboardRankBy === "points" ? "bg-black text-[#2CFF05]" : "text-gray-500"
                           }`}
                         >
-                          Rank by Points
+                          Rank by OCV
                         </button>
                       </div>
                     </div>
@@ -794,7 +794,7 @@ export default function AdminDashboard() {
                               {leaderboardRankBy === "earnings" ? (
                                 <p className="font-display font-bold text-sm">₹{fmt(e.total_earnings)}</p>
                               ) : (
-                                <p className="font-mono font-bold text-xs text-purple-600">{fmt(e.lifetime_points)} pts</p>
+                                <p className="font-mono font-bold text-xs text-purple-600">{fmt(e.lifetime_points)} OCV</p>
                               )}
                             </div>
                           </div>
@@ -1004,7 +1004,7 @@ export default function AdminDashboard() {
                 <span className="font-bold text-xs text-green-600">₹{fmt(selectedEditor.total_withdrawn)}</span>
               </div>
               <div className="bg-gray-50 p-2 rounded border border-gray-100">
-                <span className="font-mono text-[8px] text-gray-400 block uppercase leading-none mb-1">Points</span>
+                <span className="font-mono text-[8px] text-gray-400 block uppercase leading-none mb-1">OCV</span>
                 <span className="font-bold text-xs text-purple-600">{fmt(selectedEditor.lifetime_points)}</span>
               </div>
             </div>

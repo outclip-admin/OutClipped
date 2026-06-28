@@ -53,15 +53,17 @@ def clean_database():
     if camp_ids:
         supabase.table("clips").delete().in_("campaign_id", camp_ids).execute()
         supabase.table("participations").delete().in_("campaign_id", camp_ids).execute()
-        # supabase.table("settlement_logs").delete().in_("campaign_id", camp_ids).execute()  # removed per new architecture
         supabase.table("campaigns").delete().in_("campaign_id", camp_ids).execute()
+    # Delete clips & participations by editor_id just in case they were registered elsewhere
+    supabase.table("clips").delete().in_("editor_id", [EDITOR_1_ID, EDITOR_2_ID]).execute()
+    supabase.table("participations").delete().in_("editor_id", [EDITOR_1_ID, EDITOR_2_ID]).execute()
     supabase.table("withdrawals").delete().in_("user_id", [EDITOR_1_ID, EDITOR_2_ID]).execute()
     supabase.table("users").delete().in_("user_id", [CREATOR_ID, EDITOR_1_ID, EDITOR_2_ID, ADMIN_ID]).execute()
 
 def setup_users():
     verified_channels = [{"channel_id": "UCcmV1rN_n79xld1cPti4QUA", "handle": "dhruv_bangera", "title": "Dhruv Bangera"}]
     users = [
-        {"user_id": CREATOR_ID, "email": "creator@e2e.test", "name": "E2E Creator", "username": "e2e_creator", "role": "CREATOR", "wallet_balance": 0.0, "total_earnings": 0.0, "created_at": now_iso()},
+        {"user_id": CREATOR_ID, "email": "creator@e2e.test", "name": "E2E Creator", "username": "e2e_creator", "role": "CREATOR", "wallet_balance": 20000.0, "total_earnings": 0.0, "created_at": now_iso()},
         {"user_id": EDITOR_1_ID, "email": "editor1@e2e.test", "name": "E2E Editor 1", "username": "e2e_editor_1", "role": "EDITOR", "wallet_balance": 0.0, "total_earnings": 0.0, "created_at": now_iso(), "verified_yt_channels": verified_channels},
         {"user_id": EDITOR_2_ID, "email": "editor2@e2e.test", "name": "E2E Editor 2", "username": "e2e_editor_2", "role": "EDITOR", "wallet_balance": 0.0, "total_earnings": 0.0, "created_at": now_iso(), "verified_yt_channels": verified_channels},
         {"user_id": ADMIN_ID, "email": "admin@e2e.test", "name": "E2E Admin", "username": "e2e_admin", "role": "ADMIN", "wallet_balance": 0.0, "total_earnings": 0.0, "created_at": now_iso()},
@@ -106,6 +108,14 @@ def test_e2e_flow():
         # 3. Admin approve funding
         resp = client.post(f"/api/admin/campaigns/{campaign_id}/funding-decision", json={"decision": "APPROVE"}, cookies={"session_token": TOKEN_ADMIN})
         assert resp.status_code == 200
+        # Verify creator wallet balance decreased
+        creator_post = supabase.table("users").select("wallet_balance").eq("user_id", CREATOR_ID).single().execute().data
+        assert float(creator_post["wallet_balance"]) == 10000.0
+        
+        # Verify duplicate approval attempts are rejected
+        resp_dup = client.post(f"/api/admin/campaigns/{campaign_id}/funding-decision", json={"decision": "APPROVE"}, cookies={"session_token": TOKEN_ADMIN})
+        assert resp_dup.status_code == 400
+        
         assert supabase.table("campaigns").select("escrow_funded").eq("campaign_id", campaign_id).single().execute().data["escrow_funded"] is True
 
         # 4. Activate

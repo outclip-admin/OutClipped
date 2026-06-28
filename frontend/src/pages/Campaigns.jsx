@@ -1,16 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { listCampaigns } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
-import { Clock, Users, Plus } from "lucide-react";
+import { Users, Plus } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const CREATOR_STATUSES = ["ALL", "DRAFT", "AWAITING_FUNDING", "ACTIVE", "SETTLING", "COMPLETED", "CANCELLED"];
-
-const daysLeft = (iso) => {
-  const d = new Date(iso) - new Date();
-  return Math.max(0, Math.ceil(d / (1000 * 60 * 60 * 24)));
-};
 
 export default function Campaigns() {
   const { user } = useAuth();
@@ -125,35 +120,46 @@ const statusColor = (s) => ({
 })[s] || { bg: "#000", fg: "#fff" };
 
 const CampaignCard = ({ c }) => {
-  const days = daysLeft(c.end_date);
   const sc = statusColor(c.status);
+  const progress = c.progress_percentage !== undefined ? c.progress_percentage : 0;
+
   return (
-    <a href={`/app/campaigns/${c.campaign_id}`} className="oc-card hover:translate-y-[-3px] transition-transform block" data-testid={`camp-card-${c.campaign_id}`}>
-      <div className="flex items-start justify-between mb-3">
+    <a href={`/app/campaigns/${c.campaign_id}`} className="oc-card hover:translate-y-[-3px] transition-all block w-full max-w-full overflow-hidden" data-testid={`camp-card-${c.campaign_id}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <span className="oc-chip" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
         <span className="oc-chip" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
       </div>
-      <h3 className="font-display text-2xl font-black leading-tight">{c.title}</h3>
+      
+      <h3 className="font-display text-2xl font-black leading-tight break-words">{c.title}</h3>
+      
       {c.creator && (
-        <div className="flex items-center gap-2 mt-3">
+        <div className="flex items-center gap-2 mt-3 min-w-0">
           <img src={c.creator.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${c.creator.name}`}
-               className="w-6 h-6 rounded-full border border-black" alt="" />
-          <p className="text-sm text-[#2D2D2D]">{c.creator.name}</p>
+               className="w-6 h-6 rounded-full border border-black shrink-0" alt="" />
+          <p className="text-sm text-[#2D2D2D] truncate">{c.creator.name || c.creator.username}</p>
         </div>
       )}
-      <div className="mt-5 flex items-end justify-between">
-        <div>
+      
+      <div className="mt-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="shrink-0">
           <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">BOUNTY POOL</p>
-          <p className="font-display text-3xl font-black">₹{fmt(c.bounty_pool)}</p>
+          <p className="font-display text-3xl font-black leading-none mt-1">₹{fmt(c.bounty_pool)}</p>
         </div>
-        <div className="text-right">
-          <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D] flex items-center gap-1 justify-end"><Clock size={11}/> ENDS IN</p>
-          <p className="font-display font-black text-xl" style={{ color: days < 2 ? "#BF00FF" : "#000" }}>{days}d</p>
+        
+        <div className="flex-1 w-full min-w-[120px]">
+          <div className="flex items-center justify-between mb-1 text-[10px] font-mono text-[#2D2D2D]">
+            <span>PROGRESS</span>
+            <span className="font-bold">{progress.toFixed(0)}%</span>
+          </div>
+          <div className="h-2 bg-[#F0F0F0] rounded-full overflow-hidden border border-black w-full">
+            <div className="h-full transition-all" style={{ width: `${progress}%`, background: "linear-gradient(90deg, #2CFF05, #BF00FF)" }} />
+          </div>
         </div>
       </div>
-      <div className="mt-4 pt-4 border-t-2 border-black flex items-center justify-between text-xs font-mono">
-        <span className="flex items-center gap-1"><Users size={12}/> {c.participant_count} editors</span>
-        <span className="text-[#BF00FF]">VIEW →</span>
+      
+      <div className="mt-4 pt-4 border-t-2 border-black flex items-center justify-between text-xs font-mono gap-2">
+        <span className="flex items-center gap-1 min-w-0"><Users size={12} className="shrink-0"/> <span className="truncate">{c.participant_count || 0} editors</span></span>
+        <span className="text-[#BF00FF] shrink-0 font-bold">VIEW →</span>
       </div>
     </a>
   );

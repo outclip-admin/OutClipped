@@ -12,20 +12,17 @@ const editorNav = [
   { to: "/app/earnings", label: "Earnings", icon: WalletIcon, tid: "nav-earnings" },
   { to: "/app/resources", label: "Resources", icon: BookOpen, tid: "nav-resources" },
   { to: "/app/social-verification", label: "Social Verification", icon: ShieldCheck, tid: "nav-social-verification" },
-  { to: "/app/profile", label: "Profile", icon: User, tid: "nav-profile" },
 ];
 
 const creatorNav = [
   { to: "/app/dashboard", label: "Dashboard", icon: LayoutDashboard, tid: "nav-dashboard" },
   { to: "/app/campaigns", label: "Campaigns", icon: Megaphone, tid: "nav-campaigns" },
   { to: "/app/talent", label: "Talent", icon: UsersIcon, tid: "nav-talent" },
-  { to: "/app/profile", label: "Profile", icon: User, tid: "nav-profile" },
 ];
 
 const guestNav = [
   { to: "/app/campaigns", label: "Campaigns", icon: Megaphone, tid: "nav-campaigns" },
   { to: "/app/leaderboard", label: "Leaderboard", icon: Trophy, tid: "nav-leaderboard" },
-  { action: "login", label: "Edit Profile", icon: User, tid: "nav-profile" },
 ];
 
 export const Sidebar = () => {
@@ -59,8 +56,7 @@ export const Sidebar = () => {
           </button>
           <button onClick={close} className="md:hidden text-white p-1" data-testid="sidebar-close"><X size={22} /></button>
         </div>
-        <p className="px-6 font-mono text-[10px] tracking-[0.25em] text-gray-400 mt-3 flex-shrink-0">OUTPERFORM · CLIMB · EARN</p>
-        <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
+        <nav className="flex-1 px-3 pt-3 pb-5 space-y-1 overflow-y-auto">
           {navItems.map(({ to, label, icon: Icon, tid, action }) => {
             if (action === "login") {
               return (
@@ -80,6 +76,12 @@ export const Sidebar = () => {
           })}
         </nav>
         <div className="px-3 pb-5 space-y-1 border-t border-[#2D2D2D] pt-4 flex-shrink-0">
+          {user && (
+            <NavLink to="/app/profile" onClick={close} data-testid="nav-profile"
+              className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>
+              <User size={18} strokeWidth={2.4} /><span>Profile</span>
+            </NavLink>
+          )}
           {user && (
             <NavLink to="/app/contact" onClick={close} data-testid="nav-contact"
               className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>

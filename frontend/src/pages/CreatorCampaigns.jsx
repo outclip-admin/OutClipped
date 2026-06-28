@@ -12,10 +12,7 @@ const fmtViews = (n) => {
   return String(n);
 };
 
-const daysLeft = (iso) => {
-  const d = new Date(iso) - new Date();
-  return Math.max(0, Math.ceil(d / (1000 * 60 * 60 * 24)));
-};
+
 
 export default function CreatorCampaigns() {
   const navigate = useNavigate();
@@ -83,10 +80,8 @@ const CreatorCampaignCard = ({ c, onClone, navigate }) => {
   const sBg = status === "ACTIVE" ? "#2CFF05" : status === "PENDING_PAYMENT" ? "#BF00FF" :
               status === "COMPLETED" ? "#000" : "#2D2D2D";
   const sFg = status === "ACTIVE" ? "#000" : "#fff";
-  const days = daysLeft(c.end_date);
-  // progress: total_ocv / theoretical_target (use participant_count*5.0 as soft target)
-  const target = Math.max(1, (c.participant_count || 1) * 5.0);
-  const progress = Math.min(100, ((c.total_ocv || 0) / target) * 100);
+  const target = c.target_ocv || Math.max(1, (c.bounty_pool || 0) * 10.0);
+  const progress = c.progress_percentage !== undefined ? c.progress_percentage : Math.min(100, ((c.current_ocv || c.total_ocv || 0) / target) * 100);
 
   return (
     <div className="oc-card" data-testid={`creator-camp-${c.campaign_id}`}>
@@ -96,9 +91,9 @@ const CreatorCampaignCard = ({ c, onClone, navigate }) => {
       </div>
       <h3 className="font-display text-xl font-black leading-tight">{c.title}</h3>
 
-      <div className="mt-5 grid grid-cols-3 gap-3 text-xs">
+      <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
         <Stat label="BUDGET" value={`₹${fmt(c.bounty_pool)}`} />
-        <Stat label="OCV" value={fmtOcv(c.total_ocv || 0)} />
+        <Stat label="OCV" value={fmtOcv(c.current_ocv || c.total_ocv || 0)} />
         <Stat label="EDITORS" value={c.participant_count || 0} />
       </div>
 
@@ -110,11 +105,23 @@ const CreatorCampaignCard = ({ c, onClone, navigate }) => {
         <div className="h-2 bg-[#F0F0F0] rounded-full overflow-hidden border border-black">
           <div className="h-full transition-all" style={{ width: `${progress}%`, background: "linear-gradient(90deg, #2CFF05, #BF00FF)" }} />
         </div>
+        <div className="flex items-center justify-between mt-1 text-[10px] font-mono text-[#2D2D2D]">
+          <span>{fmt(c.current_ocv || c.total_ocv || 0)} / {fmt(target)} OCV</span>
+        </div>
+      </div>
+
+      {/* OCV Conversion Card */}
+      <div className="mt-3 p-3 bg-gray-50 border border-black rounded-lg flex items-center justify-between text-[11px] font-mono text-black">
+        <span className="font-bold">OCV ➔ MONEY</span>
+        <div className="flex gap-4">
+          <span>1,000 OCV = ₹100</span>
+          <span>10 OCV = ₹1</span>
+        </div>
       </div>
 
       <div className="mt-5 flex items-center justify-between border-t-2 border-black pt-4">
         <div className="font-mono text-[10px] text-[#2D2D2D]">
-          {status === "COMPLETED" ? "ENDED" : `${days}d remaining`}
+          {status === "COMPLETED" ? "ENDED" : ""}
         </div>
         <div className="flex gap-2">
           <button onClick={() => onClone(c.campaign_id)} className="oc-btn oc-btn-ghost px-3 py-1.5 text-xs"

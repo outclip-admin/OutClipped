@@ -145,6 +145,30 @@ export default function CampaignDetail() {
             <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-2xl">{c.clip_count}</p></div>
             <div data-testid="campaign-ocv"><p className="font-mono text-[10px] text-[#2D2D2D]">CAMPAIGN OCV</p><p className="font-display font-black text-2xl">{fmtOcv(campaignOcv)}</p></div>
           </div>
+
+          {/* Campaign Progress Section */}
+          <div className="mt-6 border-t-2 border-black pt-5">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="font-mono text-[9px] tracking-[0.2em] text-[#2D2D2D]">CAMPAIGN PROGRESS</span>
+              <span className="font-mono text-[10px] font-bold">{(c.progress_percentage !== undefined ? c.progress_percentage : Math.min(100, ((c.current_ocv || c.total_ocv || campaignOcv || 0) / (c.target_ocv || Math.max(1, (c.bounty_pool || 0) * 10.0))) * 100)).toFixed(0)}%</span>
+            </div>
+            <div className="h-2 bg-[#F0F0F0] rounded-full overflow-hidden border border-black">
+              <div className="h-full transition-all" style={{ width: `${c.progress_percentage !== undefined ? c.progress_percentage : Math.min(100, ((c.current_ocv || c.total_ocv || campaignOcv || 0) / (c.target_ocv || Math.max(1, (c.bounty_pool || 0) * 10.0))) * 100)}%`, background: "linear-gradient(90deg, #2CFF05, #BF00FF)" }} />
+            </div>
+            <div className="flex items-center justify-between mt-1 text-[10px] font-mono text-[#2D2D2D]">
+              <span>{fmt(c.current_ocv || c.total_ocv || campaignOcv || 0)} / {fmt(c.target_ocv || (c.bounty_pool * 10))} OCV</span>
+            </div>
+          </div>
+
+          {/* OCV Conversion Card */}
+          <div className="mt-3 p-3 bg-gray-50 border border-black rounded-lg flex items-center justify-between text-[11px] font-mono text-black">
+            <span className="font-bold">OCV ➔ MONEY</span>
+            <div className="flex gap-4">
+              <span>1,000 OCV = ₹100</span>
+              <span>10 OCV = ₹1</span>
+            </div>
+          </div>
+
           <div className="mt-6 border-t-2 border-black pt-5">
             <h3 className="font-display text-xl font-black mb-2">Brief</h3>
             <p className="text-sm whitespace-pre-wrap">{c.description}</p>
@@ -230,6 +254,7 @@ export default function CampaignDetail() {
           isAdmin={isAdmin}
           campaignStatus={c.status}
           onPayEditor={handlePayEditor}
+          campaign={c}
         />
       )}
       {tab === "OVERVIEW" && (
@@ -238,9 +263,8 @@ export default function CampaignDetail() {
             <h3 className="font-display text-xl font-black">Description</h3>
             <p className="text-sm whitespace-pre-wrap mt-2">{c.description || "—"}</p>
           </div>
-          <div className="grid sm:grid-cols-3 gap-3 pt-3 border-t-2 border-black">
+          <div className="grid sm:grid-cols-2 gap-3 pt-3 border-t-2 border-black">
             <div><p className="font-mono text-[10px] text-[#2D2D2D]">START</p><p className="font-display font-black">{(c.start_date || "").slice(0,10)}</p></div>
-            <div><p className="font-mono text-[10px] text-[#2D2D2D]">END</p><p className="font-display font-black">{(c.end_date || "").slice(0,10)}</p></div>
             <div><p className="font-mono text-[10px] text-[#2D2D2D]">DAILY LIMIT</p><p className="font-display font-black">10 Clips / Day</p></div>
           </div>
           {(c.min_duration_days || c.early_close_penalty_pct) && (
@@ -444,7 +468,7 @@ const AssetsView = ({ assets, sourceUrls }) => (
     )}
   </div>
 );
-const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor }) => {
+const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor, campaign }) => {
   const [utrs, setUtrs] = useState({});
 
   return (
@@ -466,9 +490,17 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor }) => 
               : !!(r.editor?.bank_details?.bank_account_name && r.editor?.bank_details?.bank_account_number && r.editor?.bank_details?.bank_ifsc);
             const payoutAmountVal = r.payout_amount !== null && r.payout_amount !== undefined ? r.payout_amount : r.projected_payout;
 
+            const targetOcv = campaign ? (campaign.target_ocv || ((campaign.bounty_pool || 0) * 10.0)) : 1;
+            const contrib = targetOcv > 0 ? ((r.total_ocv || 0) / targetOcv * 100) : 0;
+            const getUnicodeBar = (pct) => {
+              const len = 10;
+              const filled = Math.min(len, Math.max(0, Math.round((pct / 100) * len)));
+              return "█".repeat(filled) + "─".repeat(len - filled);
+            };
+
             return (
               <li key={r.editor?.user_id} className="border-2 border-black rounded-lg overflow-hidden" data-testid={`lb-row-${r.rank}`}>
-                <div className="flex items-center gap-4 p-3" style={{ background: bg, color: fg }}>
+                <div className="flex items-center gap-4 p-3 flex-wrap sm:flex-nowrap" style={{ background: bg, color: fg }}>
                   <span className="font-display font-black text-2xl w-10">#{r.rank}</span>
                   <img src={r.editor?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor?.name}`} className="w-9 h-9 rounded-full border-2 border-black" alt="" />
                   <div className="flex-1 min-w-0">
@@ -488,9 +520,18 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor }) => 
                       )}
                     </div>
                   </div>
-                  <div className="text-right">
-                    <p className="font-display font-black">{fmtOcv(r.total_ocv)} OCV</p>
-                    <p className="font-mono text-[10px] opacity-80">₹{fmt(payoutAmountVal)} · {r.reward_share_pct}%</p>
+                  
+                  {/* Expected Earnings & OCV */}
+                  <div className="text-right min-w-[100px]">
+                    <p className="font-display font-black text-xl leading-tight">₹{fmt(payoutAmountVal)}</p>
+                    <p className="font-mono text-[10px] opacity-80">{fmt(r.total_ocv)} OCV</p>
+                  </div>
+
+                  {/* Contribution */}
+                  <div className="text-right min-w-[120px] border-l border-current/20 pl-3">
+                    <span className="font-mono text-[9px] opacity-80 block uppercase leading-none">Contribution</span>
+                    <span className="font-display font-black text-sm">{contrib.toFixed(1)}%</span>
+                    <p className="font-mono text-[9px] tracking-tight mt-0.5 leading-none">{getUnicodeBar(contrib)}</p>
                   </div>
                 </div>
 

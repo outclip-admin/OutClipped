@@ -560,7 +560,7 @@ const FeaturedClipCard = ({ clip, editable, theme, t, onRemove }) => {
       <h3 className={`font-display text-lg font-black leading-tight ${t.textPri}`}>{clip.title}</h3>
       <div className="mt-5 flex items-center justify-between">
         <p className={`font-mono text-xs ${t.bodyText}`}>{fmtViews(clip.views)} views</p>
-        <span className="oc-chip" style={{ background: "#BF00FF", color: "#fff" }}>{Number(clip.ocv || (clip.points ? clip.points / 1000.0 : 0)).toFixed(2)} OCV</span>
+        <span className="oc-chip" style={{ background: "#BF00FF", color: "#fff" }}>{Number(clip.ocv || clip.points || 0).toFixed(2)} OCV</span>
       </div>
     </div>
   );
@@ -636,7 +636,7 @@ const AddClipModal = ({ theme, onClose, onDone }) => {
         title: form.title, platform: form.platform,
         views: Number(form.views),
         ocv: Number(form.ocv),
-        points: Number(form.ocv) * 1000.0,
+        points: Number(form.ocv),
         video_url: form.video_url || null, thumbnail_url: thumbnail_url || null,
       });
       onDone();
