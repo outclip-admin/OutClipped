@@ -146,15 +146,17 @@ export default function CampaignSubmissions() {
     .filter(cl => !cl.is_deleted)
     .sort((a, b) => (b.ocv || 0) - (a.ocv || 0));
 
-  // expected earnings formula helper
+  // expected earnings formula: clip_ocv × (bounty_pool / target_ocv)
   const getExpectedEarnings = (clipOcv, isDeleted) => {
     if (isDeleted) return 0;
-    const netPool = c.bounty_pool * (1 - (c.platform_fee_percent || 15) / 100);
-    const totalCampaignOcv = clips
-      .filter(cl => !cl.is_deleted)
-      .reduce((acc, cl) => acc + (cl.ocv || 0), 0);
-    if (totalCampaignOcv <= 0) return 0;
-    return (clipOcv / totalCampaignOcv) * netPool;
+    // Use backend-supplied ocv_value if available; otherwise derive it locally
+    const ocvVal = c.ocv_value != null
+      ? c.ocv_value
+      : (() => {
+          const target = c.target_ocv || ((c.bounty_pool || 0) * 10);
+          return target > 0 ? (c.bounty_pool || 0) / target : 0;
+        })();
+    return (clipOcv || 0) * ocvVal;
   };
 
   const getClipRank = (clipId) => {
@@ -307,16 +309,16 @@ export default function CampaignSubmissions() {
 
                       <div className="w-28 aspect-video rounded-lg overflow-hidden border-2 border-black relative flex-shrink-0 bg-black sm:hidden block">
                         <img src={thumbnail} className="w-full h-full object-cover" alt={cl.title || "Clip thumbnail"} />
-                        <div className="absolute bottom-1 right-1 bg-black text-[#2CFF05] px-1 rounded font-display font-bold text-[10px] border border-black">
-                          {fmtOcv(cl.ocv)} OCV
+                        <div className="absolute bottom-1 right-1 bg-black/80 text-white px-1 py-0.5 rounded font-mono text-[9px] border border-black/40">
+                          {fmt(cl.views)} views
                         </div>
                       </div>
                     </div>
                     
                     <div className="w-28 aspect-video rounded-lg overflow-hidden border-2 border-black relative flex-shrink-0 bg-black hidden sm:block">
                       <img src={thumbnail} className="w-full h-full object-cover" alt={cl.title || "Clip thumbnail"} />
-                      <div className="absolute bottom-1 right-1 bg-black text-[#2CFF05] px-1 rounded font-display font-bold text-[10px] border border-black">
-                        {fmtOcv(cl.ocv)} OCV
+                      <div className="absolute bottom-1 right-1 bg-black/80 text-white px-1 py-0.5 rounded font-mono text-[9px] border border-black/40">
+                        {fmt(cl.views)} views
                       </div>
                     </div>
 
@@ -337,10 +339,15 @@ export default function CampaignSubmissions() {
                       </a>
                     </div>
                     
-                    <div className="text-right flex-shrink-0 w-full sm:w-auto flex sm:flex-col justify-between sm:justify-center border-t sm:border-t-0 pt-2 sm:pt-0 border-black/10">
-                      <p className="font-mono text-[9px] text-gray-500 hidden sm:block">VIEWS</p>
-                      <span className="font-mono text-[10px] text-gray-500 sm:hidden">VIEWS</span>
-                      <p className="font-display font-black text-base">{fmt(cl.views)}</p>
+                    <div className="text-right flex-shrink-0 w-full sm:w-auto flex sm:flex-col justify-between sm:justify-center border-t sm:border-t-0 pt-2 sm:pt-0 border-black/10 min-w-[110px]">
+                      <p className="font-mono text-[9px] text-gray-500 hidden sm:block">PROJECTED EARNING</p>
+                      <span className="font-mono text-[10px] text-gray-500 sm:hidden">PROJECTED EARNING</span>
+                      <p className="font-display font-black text-sm md:text-base text-[#2CFF05] bg-black px-2 py-0.5 rounded inline-block text-center mt-0.5 shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] border border-black">
+                        ₹{fmt(getExpectedEarnings(cl.ocv, cl.is_deleted))}
+                      </p>
+                      <p className="font-mono text-[10px] text-gray-500 mt-1 font-bold">
+                        {fmtOcv(cl.ocv)} OCV
+                      </p>
                     </div>
                   </div>
                 );

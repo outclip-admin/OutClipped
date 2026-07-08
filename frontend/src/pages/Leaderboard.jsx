@@ -1,24 +1,78 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { lbLifetime, lbMonthly } from "@/lib/api";
-import { Trophy } from "lucide-react";
+import { Trophy, AlertCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-
-const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 
 export default function Leaderboard() {
   const { user } = useAuth();
   const [tab, setTab] = useState("LIFETIME");
   const [rows, setRows] = useState([]);
+  const [userRanking, setUserRanking] = useState(null);
+  
+  // Timing / loading states
+  const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showTimeout, setShowTimeout] = useState(false);
+  const [error, setError] = useState(null);
+  
+  const timer300 = useRef(null);
+  const timer5000 = useRef(null);
+
+  const load = () => {
+    // Clear existing timers
+    if (timer300.current) clearTimeout(timer300.current);
+    if (timer5000.current) clearTimeout(timer5000.current);
+
+    setLoading(true);
+    setShowSkeleton(false);
+    setShowTimeout(false);
+    setError(null);
+
+    // Start 300ms delayed skeleton loader
+    timer300.current = setTimeout(() => {
+      setShowSkeleton(true);
+    }, 300);
+
+    // Start 5000ms delayed timeout loader
+    timer5000.current = setTimeout(() => {
+      setShowTimeout(true);
+    }, 5000);
+
+    const fetchLb = tab === "LIFETIME" ? lbLifetime() : lbMonthly();
+    fetchLb
+      .then(data => {
+        if (data && data.rankings) {
+          setRows(data.rankings);
+          setUserRanking(data.user_ranking);
+        } else {
+          setRows(data || []);
+          setUserRanking(null);
+        }
+      })
+      .catch(err => {
+        console.error(err);
+        setError("Failed to load rankings. Please try again.");
+      })
+      .finally(() => {
+        if (timer300.current) clearTimeout(timer300.current);
+        if (timer5000.current) clearTimeout(timer5000.current);
+        setLoading(false);
+      });
+  };
 
   useEffect(() => {
-    (tab === "LIFETIME" ? lbLifetime() : lbMonthly()).then(setRows);
+    load();
+    return () => {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
+    };
   }, [tab]);
 
   const top3 = rows.slice(0, 3);
   const rest = rows.slice(3);
 
   return (
-    <div data-testid="leaderboard-page">
+    <div data-testid="leaderboard-page" className="relative pb-24">
       <header className="flex items-end justify-between flex-wrap gap-4 mb-8">
         <div>
           <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">LEADERBOARD</p>
@@ -33,8 +87,56 @@ export default function Leaderboard() {
         ))}
       </div>
 
-      {rows.length === 0 ? (
-        <div className="oc-card text-center py-16">
+      {loading ? (
+        showTimeout ? (
+          <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="lb-timeout">
+            <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
+            <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
+            <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          </div>
+        ) : showSkeleton ? (
+          <div data-testid="leaderboard-skeleton">
+            {/* Podium Skeletons */}
+            <div className="grid md:grid-cols-3 gap-5 mb-8">
+              {[1, 2, 3].map(i => (
+                <div key={i} className="oc-card oc-card-offset h-44 bg-[#F9F9F9] border-2 border-dashed border-gray-300 flex flex-col justify-between animate-pulse">
+                  <div className="w-12 h-8 bg-gray-200 rounded" />
+                  <div className="flex items-center gap-3 mt-4">
+                    <div className="w-10 h-10 rounded-full bg-gray-200" />
+                    <div className="flex-1 space-y-2">
+                      <div className="h-4 bg-gray-200 rounded w-2/3" />
+                      <div className="h-3 bg-gray-200 rounded w-1/2" />
+                    </div>
+                  </div>
+                  <div className="h-6 bg-gray-200 rounded w-1/2 mt-4" />
+                </div>
+              ))}
+            </div>
+            {/* List Skeletons */}
+            <div className="space-y-2">
+              {[1, 2, 3, 4, 5].map(i => (
+                <div key={i} className="flex items-center gap-4 p-3 rounded-lg border-2 border-dashed border-gray-200 bg-white animate-pulse">
+                  <div className="w-12 h-6 bg-gray-200 rounded" />
+                  <div className="w-9 h-9 rounded-full bg-gray-200" />
+                  <div className="flex-1">
+                    <div className="h-4 bg-gray-200 rounded w-1/3" />
+                  </div>
+                  <div className="w-20 h-6 bg-gray-200 rounded" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="h-96" /> // spacer for under 300ms
+        )
+      ) : error ? (
+        <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="lb-error">
+          <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
+          <p className="font-display text-lg font-black text-black">{error}</p>
+          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="oc-card text-center py-16" data-testid="lb-empty">
           <Trophy size={36} className="mx-auto mb-3" />
           <p className="font-mono text-xs tracking-[0.2em]">NO RANKINGS YET</p>
         </div>
@@ -64,6 +166,7 @@ export default function Leaderboard() {
               })}
             </div>
           )}
+          
           <ol className="space-y-2">
             {rest.map(r => {
               const ocv = tab === "LIFETIME" ? r.lifetime_ocv : r.monthly_ocv;
@@ -84,6 +187,37 @@ export default function Leaderboard() {
             })}
           </ol>
         </>
+      )}
+
+      {/* Floating sticky card for the current logged-in editor */}
+      {!loading && !error && userRanking && (
+        <div 
+          className="sticky bottom-4 left-0 right-0 z-20 mt-8 shadow-2xl p-4 rounded-xl border-4 border-black bg-black text-[#2CFF05] flex items-center justify-between gap-4 transition-all"
+          data-testid="sticky-my-rank"
+        >
+          <div className="flex items-center gap-4 min-w-0">
+            <span className="font-display font-black text-xl text-white shrink-0">
+              {userRanking.rank ? `#${userRanking.rank}` : "Not Ranked Yet"}
+            </span>
+            <img 
+              src={userRanking.editor.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${userRanking.editor.name}`} 
+              className="w-10 h-10 rounded-full border-2 border-[#2CFF05] shrink-0" 
+              alt="" 
+            />
+            <div className="min-w-0">
+              <p className="font-bold text-white truncate">{userRanking.editor.name} <span className="font-mono text-[10px] text-[#2CFF05]">(YOU)</span></p>
+              <p className="font-mono text-[10px] text-[#888] truncate">@{userRanking.editor.username}</p>
+            </div>
+          </div>
+          <div className="text-right shrink-0">
+            <p className="font-display font-black text-xl text-[#2CFF05]">
+              {Number((tab === "LIFETIME" ? userRanking.lifetime_ocv : userRanking.monthly_ocv) || 0).toFixed(2)} OCV
+            </p>
+            {!userRanking.rank && (
+              <p className="font-mono text-[9px] text-[#888] mt-0.5">Submit clips to get ranked</p>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

@@ -77,8 +77,11 @@ export default function CreateCampaign() {
     } finally { setBusy(false); }
   };
 
-  const fee = (form.bounty_pool || 0) * 0.15;
+  const PLATFORM_FEE_RATE = 0.15; // keep in sync with backend PLATFORM_FEE env (default 15%)
+  const fee = (form.bounty_pool || 0) * PLATFORM_FEE_RATE;
   const net = (form.bounty_pool || 0) - fee;
+  // Per-campaign OCV value: bounty_pool / target_ocv (target_ocv = bounty_pool * 10)
+  const ocvRate = (form.bounty_pool || 0) > 0 ? 1 / 10 : null; // ₹ per OCV for this campaign
   const canPublish = true;
 
   return (

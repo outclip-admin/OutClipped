@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { listCampaigns, cloneCampaign } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
-import { Plus, Copy, Eye, Megaphone, IndianRupee, Users, Activity } from "lucide-react";
+import { Plus, Copy, Eye, Megaphone, IndianRupee, Users, Activity, AlertCircle } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtOcv = (n) => n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00";
@@ -12,13 +12,49 @@ const fmtViews = (n) => {
   return String(n);
 };
 
-
-
 export default function CreatorCampaigns() {
   const navigate = useNavigate();
   const [items, setItems] = useState([]);
-  const load = () => listCampaigns({ mine: true }).then(setItems);
-  useEffect(() => { load(); }, []);
+  const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showTimeout, setShowTimeout] = useState(false);
+  const [error, setError] = useState(null);
+
+  const timer300 = useRef(null);
+  const timer5000 = useRef(null);
+
+  const load = () => {
+    if (timer300.current) clearTimeout(timer300.current);
+    if (timer5000.current) clearTimeout(timer5000.current);
+
+    setLoading(true);
+    setShowSkeleton(false);
+    setShowTimeout(false);
+    setError(null);
+
+    timer300.current = setTimeout(() => setShowSkeleton(true), 300);
+    timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
+
+    listCampaigns({ mine: true })
+      .then(setItems)
+      .catch(err => {
+        console.error(err);
+        setError("Failed to load campaigns. Please try again.");
+      })
+      .finally(() => {
+        if (timer300.current) clearTimeout(timer300.current);
+        if (timer5000.current) clearTimeout(timer5000.current);
+        setLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    load();
+    return () => {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
+    };
+  }, []);
 
   const active = items.filter(c => c.status === "ACTIVE");
   const totalBudget = items.filter(c => ["PENDING_PAYMENT", "ACTIVE", "COMPLETED"].includes(c.status)).reduce((s, c) => s + (c.bounty_pool || 0), 0);
@@ -29,6 +65,46 @@ export default function CreatorCampaigns() {
     const c = await cloneCampaign(id);
     navigate(`/app/campaigns/${c.campaign_id}`);
   };
+
+  if (loading) {
+    if (showTimeout) {
+      return (
+        <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="creator-campaigns-timeout">
+          <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
+          <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
+          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        </div>
+      );
+    }
+    if (showSkeleton) {
+      return (
+        <div className="space-y-8 animate-pulse animate-fade-in p-6" data-testid="creator-campaigns-skeleton">
+          <div className="h-10 bg-gray-200 rounded w-1/4" />
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 animate-fade-in">
+            {[1, 2, 3, 4].map(i => (
+              <div key={i} className="oc-card h-20 bg-gray-100 border border-gray-200" />
+            ))}
+          </div>
+          <div className="space-y-3">
+            {[1, 2, 3].map(i => (
+              <div key={i} className="h-24 bg-gray-100 rounded-xl border border-gray-200" />
+            ))}
+          </div>
+        </div>
+      );
+    }
+    return <div className="h-96" />; // spacer
+  }
+
+  if (error) {
+    return (
+      <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="creator-campaigns-error">
+        <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
+        <p className="font-display text-lg font-black text-black">{error}</p>
+        <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+      </div>
+    );
+  }
 
   return (
     <div data-testid="creator-campaigns-page">
@@ -110,14 +186,22 @@ const CreatorCampaignCard = ({ c, onClone, navigate }) => {
         </div>
       </div>
 
-      {/* OCV Conversion Card */}
-      <div className="mt-3 p-3 bg-gray-50 border border-black rounded-lg flex items-center justify-between text-[11px] font-mono text-black">
-        <span className="font-bold">OCV ➔ MONEY</span>
-        <div className="flex gap-4">
-          <span>1,000 OCV = ₹100</span>
-          <span>10 OCV = ₹1</span>
-        </div>
-      </div>
+      {/* OCV Conversion Card — dynamic per-campaign rate */}
+      {(() => {
+        const ocvVal = target > 0 ? (c.bounty_pool || 0) / target : null;
+        if (!ocvVal) return null;
+        const per1000 = (ocvVal * 1000).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+        const per10   = (ocvVal * 10).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+        return (
+          <div className="mt-3 p-3 bg-gray-50 border border-black rounded-lg flex items-center justify-between text-[11px] font-mono text-black">
+            <span className="font-bold">OCV ➔ MONEY</span>
+            <div className="flex gap-4">
+              <span>1,000 OCV = ₹{per1000}</span>
+              <span>10 OCV = ₹{per10}</span>
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="mt-5 flex items-center justify-between border-t-2 border-black pt-4">
         <div className="font-mono text-[10px] text-[#2D2D2D]">

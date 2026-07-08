@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { creatorDashboard } from "@/lib/api";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Cell,
          AreaChart, Area, PieChart, Pie, Legend } from "recharts";
-import { Eye, Film, Users, Activity, IndianRupee, Crown, Play, ArrowUpRight } from "lucide-react";
+import { Eye, Film, Users, Activity, IndianRupee, Crown, Play, ArrowUpRight, AlertCircle } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtViews = (n) => {
@@ -20,8 +20,85 @@ const TIER_COLORS = {
 
 export default function CreatorDashboard() {
   const [d, setD] = useState(null);
-  useEffect(() => { creatorDashboard().then(setD); }, []);
-  if (!d) return <p className="font-mono text-sm oc-pulse">LOADING…</p>;
+  const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showTimeout, setShowTimeout] = useState(false);
+  const [error, setError] = useState(null);
+
+  const timer300 = useRef(null);
+  const timer5000 = useRef(null);
+
+  const load = () => {
+    if (timer300.current) clearTimeout(timer300.current);
+    if (timer5000.current) clearTimeout(timer5000.current);
+
+    setLoading(true);
+    setShowSkeleton(false);
+    setShowTimeout(false);
+    setError(null);
+
+    timer300.current = setTimeout(() => setShowSkeleton(true), 300);
+    timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
+
+    creatorDashboard()
+      .then(setD)
+      .catch(err => {
+        console.error(err);
+        setError("Failed to load creator dashboard. Please try again.");
+      })
+      .finally(() => {
+        if (timer300.current) clearTimeout(timer300.current);
+        if (timer5000.current) clearTimeout(timer5000.current);
+        setLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    load();
+    return () => {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
+    };
+  }, []);
+
+  if (loading) {
+    if (showTimeout) {
+      return (
+        <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="creator-dashboard-timeout">
+          <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
+          <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
+          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        </div>
+      );
+    }
+    if (showSkeleton) {
+      return (
+        <div className="space-y-8 animate-pulse animate-fade-in p-6" data-testid="creator-dashboard-skeleton">
+          <div className="h-10 bg-gray-200 rounded w-1/4" />
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 animate-fade-in">
+            {[1, 2, 3, 4, 5].map(i => (
+              <div key={i} className="oc-card h-24 bg-gray-100 border border-gray-200" />
+            ))}
+          </div>
+          <div className="grid lg:grid-cols-3 gap-8 animate-fade-in">
+            <div className="lg:col-span-2 h-80 bg-gray-100 rounded-2xl border border-gray-200" />
+            <div className="h-80 bg-gray-100 rounded-2xl border border-gray-200" />
+          </div>
+        </div>
+      );
+    }
+    return <div className="h-96" />; // spacer
+  }
+
+  if (error) {
+    return (
+      <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="creator-dashboard-error">
+        <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
+        <p className="font-display text-lg font-black text-black">{error}</p>
+        <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+      </div>
+    );
+  }
 
   const { stats, top_clips, top_editors, timeline, content_type_distribution } = d;
 

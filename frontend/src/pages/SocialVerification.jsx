@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Youtube, Instagram, Shield, CheckCircle, Plus, Trash2, Clock, AlertCircle } from "lucide-react";
 import { getVerifiedChannels, startYoutubeVerification, verifyYoutube, removeVerifiedChannel } from "@/lib/api";
@@ -223,22 +223,52 @@ export default function SocialVerification() {
   const navigate = useNavigate();
   const [channels, setChannels] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showTimeout, setShowTimeout] = useState(false);
+  const [error, setError] = useState(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [removingId, setRemovingId] = useState(null);
 
+  const timer300 = useRef(null);
+  const timer5000 = useRef(null);
+
   const load = async () => {
+    if (timer300.current) clearTimeout(timer300.current);
+    if (timer5000.current) clearTimeout(timer5000.current);
+
     setLoading(true);
+    setShowSkeleton(false);
+    setShowTimeout(false);
+    setError(null);
+
+    timer300.current = setTimeout(() => {
+      setShowSkeleton(true);
+    }, 300);
+
+    timer5000.current = setTimeout(() => {
+      setShowTimeout(true);
+    }, 5000);
+
     try {
       const res = await getVerifiedChannels();
       setChannels(res.youtube || []);
     } catch (e) {
-      // Not critical
+      console.error(e);
+      setError("Failed to load verified channels. Please try again.");
     } finally {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
       setLoading(false);
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    return () => {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
+    };
+  }, []);
 
   const handleAdded = (ch) => {
     setChannels(prev => [...prev, ch]);
@@ -288,7 +318,31 @@ export default function SocialVerification() {
 
           <div className="border-t-2 border-black pt-4">
             {loading ? (
-              <p className="font-mono text-xs tracking-[0.2em] oc-pulse py-4">LOADING…</p>
+              showTimeout ? (
+                <div className="py-4 text-center border-2 border-black rounded-xl p-4" data-testid="yt-timeout">
+                  <p className="font-display text-sm font-black text-black">Still loading... This is taking longer than expected.</p>
+                  <button onClick={load} className="oc-btn oc-btn-primary text-xs mt-2">Retry</button>
+                </div>
+              ) : showSkeleton ? (
+                <div className="space-y-3 animate-fade-in" data-testid="yt-skeleton">
+                  {[1, 2].map(i => (
+                    <div key={i} className="flex items-center gap-4 p-3 rounded-xl border-2 border-dashed border-gray-200 bg-[#F9F9F9]">
+                      <div className="w-10 h-10 rounded-full bg-gray-200 oc-pulse" />
+                      <div className="flex-1 space-y-2">
+                        <div className="h-4 bg-gray-200 rounded w-1/3 oc-pulse" />
+                        <div className="h-3 bg-gray-200 rounded w-1/4 oc-pulse" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="h-20" /> // spacer
+              )
+            ) : error ? (
+              <div className="py-4 text-center border-2 border-black rounded-xl p-4 text-[#FF0000]" data-testid="yt-error">
+                <p className="font-display text-sm font-black">{error}</p>
+                <button onClick={load} className="oc-btn oc-btn-primary text-xs mt-2">Retry</button>
+              </div>
             ) : channels.length === 0 ? (
               <div className="py-4 flex items-center gap-2 text-[#2D2D2D]" data-testid="no-yt-accounts">
                 <AlertCircle size={16} />

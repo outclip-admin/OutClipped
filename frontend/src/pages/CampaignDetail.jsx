@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   getCampaign,
@@ -18,7 +18,7 @@ import {
   getVerificationStatus
 } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { ArrowLeft, Upload, Play, Trophy, Youtube, Check } from "lucide-react";
+import { ArrowLeft, Upload, Play, Trophy, Youtube, Check, AlertCircle } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtOcv = (n) => n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00";
@@ -45,22 +45,134 @@ export default function CampaignDetail() {
   const [showShortModal, setShowShortModal] = useState(false);
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showTimeout, setShowTimeout] = useState(false);
+  const [error, setError] = useState(null);
+
+  const timer300 = useRef(null);
+  const timer5000 = useRef(null);
 
   const refresh = async () => {
-    const [cc, cl, l] = await Promise.all([getCampaign(id), listClips({ campaign_id: id }), lbCampaign(id)]);
-    setC(cc); setClips(cl); setLb(l);
+    if (timer300.current) clearTimeout(timer300.current);
+    if (timer5000.current) clearTimeout(timer5000.current);
+
+    setLoading(true);
+    setShowSkeleton(false);
+    setShowTimeout(false);
+    setError(null);
+
+    timer300.current = setTimeout(() => {
+      setShowSkeleton(true);
+    }, 300);
+
+    timer5000.current = setTimeout(() => {
+      setShowTimeout(true);
+    }, 5000);
+
+    try {
+      const [cc, cl, l] = await Promise.all([getCampaign(id), listClips({ campaign_id: id }), lbCampaign(id)]);
+      setC(cc); setClips(cl || []); setLb(l || []);
+    } catch (err) {
+      console.error(err);
+      setError("Failed to load campaign details. Please try again.");
+    } finally {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
+      setLoading(false);
+    }
   };
-  useEffect(() => { refresh(); }, [id]);
 
-  if (!c) return <p className="font-mono text-sm oc-pulse">LOADING…</p>;
+  useEffect(() => {
+    refresh();
+    return () => {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
+    };
+  }, [id]);
 
-  const myPart = lb.find(r => r.editor?.user_id === user?.user_id);
+  if (loading) {
+    if (showTimeout) {
+      return (
+        <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="campaign-detail-timeout">
+          <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
+          <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
+          <button onClick={refresh} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        </div>
+      );
+    }
+    if (showSkeleton) {
+      return (
+        <div className="space-y-8 animate-fade-in" data-testid="campaign-detail-skeleton">
+          {/* Back button and title skeleton */}
+          <div className="h-6 bg-gray-200 rounded w-1/6 oc-pulse" />
+          <div className="flex justify-between items-start flex-wrap gap-4">
+            <div className="space-y-2 flex-1">
+              <div className="h-10 bg-gray-200 rounded w-1/3 oc-pulse" />
+              <div className="h-4 bg-gray-200 rounded w-1/4 oc-pulse" />
+            </div>
+            <div className="w-32 h-10 bg-gray-200 rounded oc-pulse" />
+          </div>
+
+          {/* Two column grid skeleton */}
+          <div className="grid lg:grid-cols-3 gap-8 mt-8">
+            {/* Main content area skeleton */}
+            <div className="lg:col-span-2 space-y-6">
+              <div className="oc-card h-80 bg-[#F9F9F9] border-2 border-dashed border-gray-300 p-6 flex flex-col justify-between">
+                <div className="space-y-4">
+                  <div className="h-6 bg-gray-200 rounded w-1/4 oc-pulse" />
+                  <div className="h-4 bg-gray-200 rounded w-full oc-pulse" />
+                  <div className="h-4 bg-gray-200 rounded w-5/6 oc-pulse" />
+                </div>
+                <div className="h-12 bg-gray-200 rounded w-full oc-pulse" />
+              </div>
+              {/* Tabs skeleton */}
+              <div className="flex gap-4">
+                {[1, 2, 3, 4].map(i => (
+                  <div key={i} className="w-24 h-8 bg-gray-200 rounded oc-pulse" />
+                ))}
+              </div>
+            </div>
+
+            {/* Sidebar content area skeleton */}
+            <div className="space-y-6">
+              <div className="oc-card h-96 bg-[#F9F9F9] border-2 border-dashed border-gray-300 p-6 flex flex-col justify-between">
+                <div className="space-y-4">
+                  <div className="h-5 bg-gray-200 rounded w-1/3 oc-pulse" />
+                  {[1, 2, 3, 4].map(i => (
+                    <div key={i} className="flex justify-between border-b border-dashed border-gray-200 pb-2">
+                      <div className="w-16 h-4 bg-gray-200 rounded oc-pulse" />
+                      <div className="w-12 h-4 bg-gray-200 rounded oc-pulse" />
+                    </div>
+                  ))}
+                </div>
+                <div className="h-10 bg-gray-200 rounded w-full oc-pulse" />
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return <div className="h-96" />; // zero layout shift spacer
+  }
+
+  if (error) {
+    return (
+      <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="campaign-detail-error">
+        <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
+        <p className="font-display text-lg font-black text-black">{error}</p>
+        <button onClick={refresh} className="oc-btn oc-btn-primary mt-4">Retry</button>
+      </div>
+    );
+  }
+
+  const myPart = (lb || []).find(r => r.editor?.user_id === user?.user_id);
   const isCreator = user?.user_id === c.creator_id;
   const isEditor = user?.role === "EDITOR";
   const isAdmin = user?.role === "ADMIN";
   const joined = !!myPart;
   const acceptingClips = c.status === "ACTIVE";
-  const campaignOcv = lb.reduce((acc, r) => acc + (r.total_ocv || 0), 0);
+  const campaignOcv = (lb || []).reduce((acc, r) => acc + (r.total_ocv || 0), 0);
 
   const handleJoin = async (channel) => {
     setBusy(true);
@@ -160,14 +272,23 @@ export default function CampaignDetail() {
             </div>
           </div>
 
-          {/* OCV Conversion Card */}
-          <div className="mt-3 p-3 bg-gray-50 border border-black rounded-lg flex items-center justify-between text-[11px] font-mono text-black">
-            <span className="font-bold">OCV ➔ MONEY</span>
-            <div className="flex gap-4">
-              <span>1,000 OCV = ₹100</span>
-              <span>10 OCV = ₹1</span>
-            </div>
-          </div>
+          {/* OCV Conversion Card — dynamic per-campaign rate */}
+          {(() => {
+            const targetOcv = c.target_ocv || ((c.bounty_pool || 0) * 10);
+            const ocvVal = targetOcv > 0 ? (c.bounty_pool || 0) / targetOcv : null;
+            if (!ocvVal) return null;
+            const per1000 = (ocvVal * 1000).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+            const per10   = (ocvVal * 10).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+            return (
+              <div className="mt-3 p-3 bg-gray-50 border border-black rounded-lg flex items-center justify-between text-[11px] font-mono text-black">
+                <span className="font-bold">OCV ➔ MONEY</span>
+                <div className="flex gap-4">
+                  <span>1,000 OCV = ₹{per1000}</span>
+                  <span>10 OCV = ₹{per10}</span>
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="mt-6 border-t-2 border-black pt-5">
             <h3 className="font-display text-xl font-black mb-2">Brief</h3>
@@ -655,7 +776,22 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
         views: Number(form.views), retention_pct: Number(form.retention_pct), engagement_pct: Number(form.engagement_pct),
       });
       onDone();
-    } catch (e) { alert(e.response?.data?.detail || "Failed"); }
+    } catch (e) {
+      let errMsg = "Failed to submit clip.";
+      const detail = e.response?.data?.detail;
+      if (typeof detail === "string") {
+        errMsg = detail;
+      } else if (Array.isArray(detail)) {
+        errMsg = detail.map(d => d.msg || d.message).join(", ");
+      } else if (detail && typeof detail === "object") {
+        errMsg = detail.message || detail.msg || JSON.stringify(detail);
+      } else if (e.response?.data?.message) {
+        errMsg = e.response.data.message;
+      } else if (e.message) {
+        errMsg = e.message;
+      }
+      alert(errMsg);
+    }
     finally { setBusy(false); }
   };
 
@@ -716,7 +852,20 @@ const SubmitShortModal = ({ campaignId, onClose, onDone }) => {
       await submitShort(campaignId, url.trim());
       onDone();
     } catch (e) {
-      setError(e.response?.data?.detail || "Submission failed. Please try again.");
+      let errMsg = "Submission failed. Please try again.";
+      const detail = e.response?.data?.detail;
+      if (typeof detail === "string") {
+        errMsg = detail;
+      } else if (Array.isArray(detail)) {
+        errMsg = detail.map(d => d.msg || d.message).join(", ");
+      } else if (detail && typeof detail === "object") {
+        errMsg = detail.message || detail.msg || JSON.stringify(detail);
+      } else if (e.response?.data?.message) {
+        errMsg = e.response.data.message;
+      } else if (e.message) {
+        errMsg = e.message;
+      }
+      setError(errMsg);
     } finally {
       setBusy(false);
     }

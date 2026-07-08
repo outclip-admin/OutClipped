@@ -78,8 +78,9 @@ export const removeVerifiedChannel = (channelId) => api.delete(`/social/verified
 export const getVerificationStatus = () => api.get("/social/verification-status").then(r => r.data);
 
 // Wallet and Admin
-export const cashout = (amount) => api.post("/wallet/cashout", { amount }).then(r => r.data);
+export const cashout = (data) => api.post("/wallet/cashout", data).then(r => r.data);
 export const getWithdrawals = () => api.get("/wallet/withdrawals").then(r => r.data);
+export const verifyAccount = () => api.post("/wallet/verify-account").then(r => r.data);
 export const adminGetOverview = () => api.get("/admin/overview").then(r => r.data);
 export const adminGetCreators = () => api.get("/admin/creators").then(r => r.data);
 export const adminGetEditors = () => api.get("/admin/editors").then(r => r.data);

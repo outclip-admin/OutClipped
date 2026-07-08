@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { listTalent } from "@/lib/api";
-import { Search, Award, TrendingUp, Eye, Wallet, ChevronRight } from "lucide-react";
+import { Search, Award, TrendingUp, Eye, Wallet, ChevronRight, AlertCircle } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtViews = (n) => {
@@ -23,17 +23,56 @@ export default function Talent() {
   const [minRet, setMinRet] = useState(0);
   const [sort, setSort] = useState("elo_desc");
   const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showTimeout, setShowTimeout] = useState(false);
+  const [error, setError] = useState(null);
+
+  const timer300 = useRef(null);
+  const timer5000 = useRef(null);
 
   const load = () => {
+    if (timer300.current) clearTimeout(timer300.current);
+    if (timer5000.current) clearTimeout(timer5000.current);
+
+    setLoading(true);
+    setShowSkeleton(false);
+    setShowTimeout(false);
+    setError(null);
+
+    timer300.current = setTimeout(() => {
+      setShowSkeleton(true);
+    }, 300);
+
+    timer5000.current = setTimeout(() => {
+      setShowTimeout(true);
+    }, 5000);
+
     const params = { sort_by: sort };
     if (tier !== "ALL") params.tier = tier;
     if (niche) params.niche = niche;
     if (minViews > 0) params.min_lifetime_views = minViews;
     if (minRet > 0) params.min_retention = minRet;
-    listTalent(params).then(setItems);
+    listTalent(params)
+      .then(setItems)
+      .catch(err => {
+        console.error(err);
+        setError("Failed to load editors. Please try again.");
+      })
+      .finally(() => {
+        if (timer300.current) clearTimeout(timer300.current);
+        if (timer5000.current) clearTimeout(timer5000.current);
+        setLoading(false);
+      });
   };
 
-  useEffect(() => { load(); }, [tier, niche, minViews, minRet, sort]);
+  useEffect(() => {
+    load();
+    return () => {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
+    };
+  }, [tier, niche, minViews, minRet, sort]);
 
   return (
     <div data-testid="talent-page">
@@ -91,7 +130,54 @@ export default function Talent() {
       </div>
 
       {/* GRID */}
-      {items.length === 0 ? (
+      {loading ? (
+        showTimeout ? (
+          <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="talent-timeout">
+            <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
+            <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
+            <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          </div>
+        ) : showSkeleton ? (
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5 animate-fade-in" data-testid="talent-skeleton">
+            {[1, 2, 3].map(i => (
+              <div key={i} className="oc-card h-[22rem] bg-[#F9F9F9] border-2 border-dashed border-gray-300 flex flex-col justify-between p-5">
+                <div>
+                  <div className="flex items-start gap-4">
+                    <div className="w-16 h-16 rounded-xl bg-gray-200 oc-pulse shrink-0" />
+                    <div className="flex-1 space-y-2">
+                      <div className="h-5 bg-gray-200 rounded w-2/3 oc-pulse" />
+                      <div className="h-3 bg-gray-200 rounded w-1/2 oc-pulse" />
+                      <div className="flex gap-2">
+                        <div className="w-12 h-5 bg-gray-200 rounded oc-pulse" />
+                        <div className="w-12 h-5 bg-gray-200 rounded oc-pulse" />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="h-3 bg-gray-200 rounded w-full mt-4 oc-pulse" />
+                  <div className="h-3 bg-gray-200 rounded w-3/4 mt-2 oc-pulse" />
+                </div>
+                <div className="grid grid-cols-2 gap-2 mt-4">
+                  {[1, 2, 3, 4].map(j => (
+                    <div key={j} className="h-12 bg-gray-200 rounded oc-pulse" />
+                  ))}
+                </div>
+                <div className="flex gap-2 mt-4 pt-4 border-t border-dashed border-gray-200">
+                  <div className="h-8 bg-gray-200 rounded flex-1 oc-pulse" />
+                  <div className="h-8 bg-gray-200 rounded flex-1 oc-pulse" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="h-96" /> // spacer for under 300ms
+        )
+      ) : error ? (
+        <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="talent-error">
+          <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
+          <p className="font-display text-lg font-black text-black">{error}</p>
+          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        </div>
+      ) : items.length === 0 ? (
         <div className="oc-card text-center py-16"><p className="font-mono text-xs tracking-[0.25em] text-[#2D2D2D]">NO EDITORS MATCH</p></div>
       ) : (
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5" data-testid="talent-grid">

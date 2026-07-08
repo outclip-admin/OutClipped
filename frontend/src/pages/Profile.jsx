@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { getMyFullProfile, getProfileByUsername, updateProfile,
          addFeaturedClip, removeFeaturedClip, uploadFile } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { Share2, Pencil, Plus, Trash2, Lock, ChevronDown, ChevronUp,
+import { Share2, Pencil, Plus, Trash2, Lock, ChevronDown, ChevronUp, AlertCircle,
          Youtube, Instagram, Twitter, MessageCircle, Music2, Check, X, ExternalLink, Link } from "lucide-react";
 
 const fmtViews = (n) => {
@@ -57,22 +57,88 @@ export function PublicProfile() {
   const { username } = useParams();
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showTimeout, setShowTimeout] = useState(false);
+  
+  const timer300 = useRef(null);
+  const timer5000 = useRef(null);
+
+  const load = () => {
+    if (timer300.current) clearTimeout(timer300.current);
+    if (timer5000.current) clearTimeout(timer5000.current);
+
+    setLoading(true);
+    setShowSkeleton(false);
+    setShowTimeout(false);
+    setErr(null);
+
+    timer300.current = setTimeout(() => setShowSkeleton(true), 300);
+    timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
+
+    getProfileByUsername(username)
+      .then(setData)
+      .catch(e => {
+        console.error(e);
+        setErr("not found");
+      })
+      .finally(() => {
+        if (timer300.current) clearTimeout(timer300.current);
+        if (timer5000.current) clearTimeout(timer5000.current);
+        setLoading(false);
+      });
+  };
+
   useEffect(() => {
-    getProfileByUsername(username).then(setData).catch(() => setErr("not found"));
+    load();
+    return () => {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
+    };
   }, [username]);
+
+  if (loading) {
+    if (showTimeout) {
+      return (
+        <div className="min-h-screen bg-black text-white flex items-center justify-center animate-fade-in" data-testid="public-timeout">
+          <div className="text-center p-6 border border-[#2D2D2D] rounded-2xl max-w-sm">
+            <p className="font-display text-lg font-bold">Still loading... This is taking longer than expected.</p>
+            <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          </div>
+        </div>
+      );
+    }
+    if (showSkeleton) {
+      return (
+        <div className="min-h-screen bg-black text-white p-10 max-w-6xl mx-auto space-y-8 animate-pulse animate-fade-in" data-testid="profile-skeleton">
+          <div className="h-10 bg-[#2d2d2d] rounded w-1/4" />
+          <div className="flex flex-col md:flex-row gap-8 items-start animate-fade-in">
+            <div className="w-32 h-32 rounded-full bg-[#2d2d2d]" />
+            <div className="flex-1 space-y-3 w-full">
+              <div className="h-6 bg-[#2d2d2d] rounded w-1/3" />
+              <div className="h-4 bg-[#2d2d2d] rounded w-1/4" />
+              <div className="h-12 bg-[#2d2d2d] rounded w-full" />
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return <div className="min-h-screen bg-black" />; // spacer
+  }
+
   if (err) return (
     <div className="min-h-screen bg-black text-white flex items-center justify-center" data-testid="public-404">
-      <div className="text-center">
+      <div className="text-center animate-fade-in">
         <p className="font-display text-5xl font-black">404</p>
         <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D] mt-5">EDITOR NOT FOUND</p>
         <a href="/" className="oc-btn oc-btn-primary mt-6">Go home</a>
       </div>
     </div>
   );
-  if (!data) return <div className="min-h-screen bg-black text-white p-10 font-mono text-sm oc-pulse">LOADING…</div>;
+
   return (
-    <div className="min-h-screen bg-black text-white" data-testid="public-profile">
-      <header className="max-w-6xl mx-auto px-6 py-6 flex items-center justify-between">
+    <div className="min-h-screen bg-black text-white animate-fade-in" data-testid="public-profile">
+      <header className="max-w-6xl mx-auto px-6 py-6 flex items-center justify-between animate-fade-in">
         <a href="/" className="font-display font-black text-xl tracking-tight">
           OUT<span className="text-[#2CFF05]">CLIPPED</span>
         </a>
@@ -80,7 +146,7 @@ export function PublicProfile() {
           ← BACK TO OUTCLIPPED
         </a>
       </header>
-      <div className="max-w-6xl mx-auto px-6 pb-20">
+      <div className="max-w-6xl mx-auto px-6 pb-20 animate-fade-in">
         <ProfileView data={data} editable={false} theme="dark" />
       </div>
     </div>
@@ -91,9 +157,85 @@ export function PublicProfile() {
 export default function Profile() {
   const { user, setUser } = useAuth();
   const [data, setData] = useState(null);
-  const load = () => getMyFullProfile().then(setData);
-  useEffect(() => { load(); }, []);
-  if (!data) return <p className="font-mono text-sm oc-pulse">LOADING PROFILE…</p>;
+  const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showTimeout, setShowTimeout] = useState(false);
+  const [error, setError] = useState(null);
+  
+  const timer300 = useRef(null);
+  const timer5000 = useRef(null);
+
+  const load = () => {
+    if (timer300.current) clearTimeout(timer300.current);
+    if (timer5000.current) clearTimeout(timer5000.current);
+
+    setLoading(true);
+    setShowSkeleton(false);
+    setShowTimeout(false);
+    setError(null);
+
+    timer300.current = setTimeout(() => setShowSkeleton(true), 300);
+    timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
+
+    getMyFullProfile()
+      .then(setData)
+      .catch(err => {
+        console.error(err);
+        setError("Failed to load profile. Please try again.");
+      })
+      .finally(() => {
+        if (timer300.current) clearTimeout(timer300.current);
+        if (timer5000.current) clearTimeout(timer5000.current);
+        setLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    load();
+    return () => {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
+    };
+  }, []);
+
+  if (loading) {
+    if (showTimeout) {
+      return (
+        <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="profile-timeout">
+          <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
+          <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
+          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        </div>
+      );
+    }
+    if (showSkeleton) {
+      return (
+        <div className="space-y-8 animate-pulse p-6 max-w-6xl mx-auto animate-fade-in" data-testid="profile-skeleton">
+          <div className="h-10 bg-gray-200 rounded w-1/4" />
+          <div className="flex flex-col md:flex-row gap-8 items-start animate-fade-in">
+            <div className="w-32 h-32 rounded-full bg-gray-200" />
+            <div className="flex-1 space-y-3 w-full">
+              <div className="h-6 bg-gray-200 rounded w-1/3" />
+              <div className="h-4 bg-gray-200 rounded w-1/4" />
+              <div className="h-12 bg-gray-200 rounded w-full" />
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return <div className="h-96" />; // spacer
+  }
+
+  if (error) {
+    return (
+      <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="profile-error">
+        <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
+        <p className="font-display text-lg font-black text-black">{error}</p>
+        <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+      </div>
+    );
+  }
+
   return <ProfileView data={data} editable={true} theme="light" onReload={load} setUser={setUser} />;
 }
 

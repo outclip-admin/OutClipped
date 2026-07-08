@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { getDashboard } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Cell } from "recharts";
-import { ArrowUpRight, Plus, Wallet as WalletIcon, Receipt, CheckCircle2, X } from "lucide-react";
+import { ArrowUpRight, Plus, Wallet as WalletIcon, Receipt, CheckCircle2, X, AlertCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
@@ -23,14 +23,118 @@ const Stat = ({ label, value, bg, color, tid }) => (
 
 export default function Dashboard() {
   const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showTimeout, setShowTimeout] = useState(false);
+  const [error, setError] = useState(null);
   const navigate = useNavigate();
 
-  const load = () => getDashboard().then(setData);
-  useEffect(() => { load(); }, []);
+  const timer300 = useRef(null);
+  const timer5000 = useRef(null);
 
-  if (!data) return <p className="font-mono text-sm oc-pulse">LOADING DASHBOARD…</p>;
+  const load = () => {
+    if (timer300.current) clearTimeout(timer300.current);
+    if (timer5000.current) clearTimeout(timer5000.current);
 
-  if (data.role === "EDITOR") return <EditorDash data={data} onReload={load} />;
+    setLoading(true);
+    setShowSkeleton(false);
+    setShowTimeout(false);
+    setError(null);
+
+    timer300.current = setTimeout(() => {
+      setShowSkeleton(true);
+    }, 300);
+
+    timer5000.current = setTimeout(() => {
+      setShowTimeout(true);
+    }, 5000);
+
+    getDashboard()
+      .then(setData)
+      .catch(err => {
+        console.error(err);
+        setError("Failed to load dashboard data. Please try again.");
+      })
+      .finally(() => {
+        if (timer300.current) clearTimeout(timer300.current);
+        if (timer5000.current) clearTimeout(timer5000.current);
+        setLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    load();
+    return () => {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
+    };
+  }, []);
+
+  if (loading) {
+    if (showTimeout) {
+      return (
+        <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="dashboard-timeout">
+          <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
+          <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
+          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        </div>
+      );
+    }
+    if (showSkeleton) {
+      return (
+        <div className="space-y-8 animate-fade-in" data-testid="dashboard-skeleton">
+          {/* Header skeleton */}
+          <div className="h-10 bg-gray-200 rounded w-1/4 oc-pulse" />
+          
+          {/* Stats grid skeleton */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+            {[1, 2, 3].map(i => (
+              <div key={i} className="oc-card oc-card-offset h-28 bg-[#F9F9F9] border-2 border-dashed border-gray-300 flex flex-col justify-between p-4">
+                <div className="w-20 h-3 bg-gray-200 rounded oc-pulse" />
+                <div className="w-28 h-8 bg-gray-200 rounded mt-2 oc-pulse" />
+              </div>
+            ))}
+          </div>
+
+          {/* Section skeleton */}
+          <div>
+            <div className="h-6 bg-gray-200 rounded w-1/5 mb-4 oc-pulse" />
+            <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-5">
+              {[1, 2, 3].map(i => (
+                <div key={i} className="oc-card h-32 bg-[#F9F9F9] border-2 border-dashed border-gray-200 flex flex-col justify-between p-4">
+                  <div className="h-5 bg-gray-200 rounded w-2/3 oc-pulse" />
+                  <div className="grid grid-cols-3 gap-2 mt-4">
+                    <div className="h-6 bg-gray-200 rounded oc-pulse" />
+                    <div className="h-6 bg-gray-200 rounded oc-pulse" />
+                    <div className="h-6 bg-gray-200 rounded oc-pulse" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Chart card skeleton */}
+          <div className="oc-card h-64 bg-[#F9F9F9] border-2 border-dashed border-gray-200 flex flex-col justify-between p-4">
+            <div className="h-5 bg-gray-200 rounded w-1/4 oc-pulse" />
+            <div className="h-44 bg-gray-100 rounded w-full mt-4 oc-pulse" />
+          </div>
+        </div>
+      );
+    }
+    return <div className="h-96" />; // zero layout shift spacer
+  }
+
+  if (error) {
+    return (
+      <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="dashboard-error">
+        <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
+        <p className="font-display text-lg font-black text-black">{error}</p>
+        <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+      </div>
+    );
+  }
+
+  if (data?.role === "EDITOR") return <EditorDash data={data} onReload={load} />;
   return <CreatorDash data={data} navigate={navigate} />;
 }
 
@@ -50,9 +154,9 @@ const EditorDash = ({ data, onReload }) => {
       </header>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 mb-10">
-        <Stat tid="stat-paid" label="Paid Earnings" value={`₹ ${fmt(stats.paid_earnings)}`} bg="#2CFF05" color="#000" />
+        <Stat tid="stat-paid" label="Wallet Balance" value={`₹ ${fmt(stats.wallet_balance)}`} bg="#2CFF05" color="#000" />
         <Stat tid="stat-pending" label="Pending Settlement" value={`₹ ${fmt(stats.pending_earnings)}`} bg="#BF00FF" color="#fff" />
-        <Stat tid="stat-campaigns" label="Campaigns Joined" value={stats.campaigns_joined} bg="#2D2D2D" color="#fff" />
+        <Stat tid="stat-campaigns" label="Total Earnings" value={`₹ ${fmt(stats.total_earnings)}`} bg="#2D2D2D" color="#fff" />
       </div>
 
       {/* Active campaigns FIRST */}

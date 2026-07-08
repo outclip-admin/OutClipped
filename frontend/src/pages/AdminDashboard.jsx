@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import {
   adminGetOverview,
   adminGetCreators,
@@ -29,7 +29,8 @@ import {
   Mail,
   User as UserIcon,
   ChevronRight,
-  Ban
+  Ban,
+  AlertCircle
 } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
@@ -54,9 +55,15 @@ export default function AdminDashboard() {
   
   // Loading & Busy States
   const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showTimeout, setShowTimeout] = useState(false);
+  const [error, setError] = useState(null);
   const [actionBusyId, setActionBusyId] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   
+  const timer300 = useRef(null);
+  const timer5000 = useRef(null);
+
   // Modals / Details Views
   const [selectedCampaign, setSelectedCampaign] = useState(null);
   const [selectedEditor, setSelectedEditor] = useState(null);
@@ -67,7 +74,17 @@ export default function AdminDashboard() {
 
   // Load everything initial or on refresh
   const loadData = async () => {
+    if (timer300.current) clearTimeout(timer300.current);
+    if (timer5000.current) clearTimeout(timer5000.current);
+
     setLoading(true);
+    setShowSkeleton(false);
+    setShowTimeout(false);
+    setError(null);
+
+    timer300.current = setTimeout(() => setShowSkeleton(true), 300);
+    timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
+
     try {
       const [over, crs, eds, acs, wds] = await Promise.all([
         adminGetOverview(),
@@ -87,7 +104,10 @@ export default function AdminDashboard() {
       setPendingCamps(pendingRes);
     } catch (e) {
       console.error("Failed to load admin data", e);
+      setError("Failed to load platform control panel. Please try again.");
     } finally {
+      if (timer300.current) clearTimeout(timer300.current);
+      if (timer5000.current) clearTimeout(timer5000.current);
       setLoading(false);
     }
   };
@@ -260,8 +280,32 @@ export default function AdminDashboard() {
       )}
 
       {loading ? (
-        <div className="text-center py-20">
-          <p className="font-mono text-sm oc-pulse tracking-widest text-[#2D2D2D]">SYNCHRONIZING PLATFORM CONTROL PANEL...</p>
+        showTimeout ? (
+          <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="admin-timeout">
+            <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
+            <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
+            <button onClick={loadData} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          </div>
+        ) : showSkeleton ? (
+          <div className="space-y-8 animate-pulse animate-fade-in p-6" data-testid="admin-skeleton">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              {[1, 2, 3, 4].map(i => (
+                <div key={i} className="oc-card h-24 bg-gray-100 border border-gray-200" />
+              ))}
+            </div>
+            <div className="grid lg:grid-cols-4 gap-8">
+              <div className="lg:col-span-1 h-80 bg-gray-100 rounded-xl" />
+              <div className="lg:col-span-3 h-80 bg-gray-100 rounded-xl" />
+            </div>
+          </div>
+        ) : (
+          <div className="h-96" /> // spacer
+        )
+      ) : error ? (
+        <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="admin-error">
+          <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
+          <p className="font-display text-lg font-black text-black">{error}</p>
+          <button onClick={loadData} className="oc-btn oc-btn-primary mt-4">Retry</button>
         </div>
       ) : (
         <div className="grid lg:grid-cols-4 gap-8">

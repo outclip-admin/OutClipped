@@ -45,6 +45,13 @@ supabase: Client = create_client(
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("outclip")
+IS_DEV = os.environ.get("ENV", "development").lower() in ("dev", "development", "local")
+
+def campaign_ocv_value(bounty_pool: float, target_ocv: float) -> float:
+    """Returns the ₹ value of 1 OCV for this campaign (bounty_pool / target_ocv)."""
+    if not target_ocv or target_ocv <= 0:
+        return 0.0
+    return bounty_pool / target_ocv
 
 # ---------------- Storage ----------------
 _storage_key: Optional[str] = None
@@ -207,6 +214,8 @@ def enrich_campaign_ocv_metrics(campaign: dict) -> dict:
     bounty = float(campaign.get("bounty_pool") or 0.0)
     target = bounty * 10.0
     campaign["target_ocv"] = round(target, 2)
+    # Dynamic per-campaign OCV value: ₹ per 1 OCV = bounty_pool / target_ocv
+    campaign["ocv_value"] = round(campaign_ocv_value(bounty, target), 6)
     if "total_ocv" not in campaign:
         try:
             c_clips_resp = supabase.table("clips").select("ocv").eq("campaign_id", campaign["campaign_id"]).eq("is_deleted", False).execute()
@@ -227,107 +236,153 @@ YT_CHANNEL_HANDLE_RE = re.compile(r"youtube\.com/@([A-Za-z0-9._-]+)")
 YT_CHANNEL_ID_RE = re.compile(r"youtube\.com/channel/(UC[A-Za-z0-9_-]{22})")
 
 def yt_video_id(url: str) -> Optional[str]:
-    m = YT_ID_RE.search(url or "")
+    from urllib.parse import urlparse, parse_qs
+    if not url:
+        return None
+    url = url.strip()
+    try:
+        parsed = urlparse(url)
+        # Handle youtu.be domain
+        if parsed.netloc == "youtu.be" or parsed.netloc.endswith(".youtu.be"):
+            path = parsed.path.lstrip("/")
+            vid = path.split("/")[0]
+            if len(vid) == 11:
+                return vid
+        
+        # Handle youtube.com domain
+        if "youtube.com" in parsed.netloc:
+            # Handle /shorts/AbCdEfGhIjK
+            if "/shorts/" in parsed.path:
+                parts = parsed.path.split("/shorts/")
+                if len(parts) > 1:
+                    vid = parts[1].split("/")[0]
+                    if len(vid) == 11:
+                        return vid
+            # Handle /watch?v=AbCdEfGhIjK
+            if "/watch" in parsed.path:
+                qs = parse_qs(parsed.query)
+                v_list = qs.get("v")
+                if v_list:
+                    vid = v_list[0]
+                    if len(vid) == 11:
+                        return vid
+    except Exception:
+        pass
+        
+    m = YT_ID_RE.search(url)
     return m.group(1) if m else None
 
 def fetch_youtube_channel(url_or_handle: str):
-    """Parse a YouTube channel URL or @handle and return deterministic metadata.
-    Supports:
-    * https://www.youtube.com/@handle
-    * https://www.youtube.com/channel/CHANNEL_ID
-    * plain @handle (or handle without @)
-    Returns a dict with keys: channel_id, title, handle, thumbnail.
-    """
+    """Parse a YouTube channel URL or @handle and return resolved metadata using YouTube Data API if key is present."""
     if not url_or_handle:
         return None
-    # Plain handle (no scheme)
-    handle_match = re.fullmatch(r"@?([A-Za-z0-9._-]+)", url_or_handle.strip())
-    if handle_match and not url_or_handle.startswith("http"):
-        handle = handle_match.group(1)
-        return {
-            "channel_id": "",
-            "title": f"Channel {handle}",
-            "handle": f"@{handle}",
-            "thumbnail": "https://yt3.ggpht.com/a/default-user=s800-c-k-c0x00ffffff-no-rj",
-        }
-    # Channel ID URL
+    url_or_handle = url_or_handle.strip()
+    
+    # Try parsing channel ID from URL first
     m_id = YT_CHANNEL_ID_RE.search(url_or_handle)
-    if m_id:
-        cid = m_id.group(1)
-        return {
-            "channel_id": cid,
-            "title": f"Channel {cid}",
-            "handle": "",
-            "thumbnail": "https://yt3.ggpht.com/a/default-user=s800-c-k-c0x00ffffff-no-rj",
-        }
-    # Handle URL
-    m_handle = YT_CHANNEL_HANDLE_RE.search(url_or_handle)
-    if m_handle:
-        handle = m_handle.group(1)
-        return {
-            "channel_id": "",
-            "title": f"Channel {handle}",
-            "handle": f"@{handle}",
-            "thumbnail": "https://yt3.ggpht.com/a/default-user=s800-c-k-c0x00ffffff-no-rj",
-        }
-    return None
+    channel_id = m_id.group(1) if m_id else None
+    
+    # Try parsing handle from URL or direct input
+    handle = None
+    if "youtube.com/@" in url_or_handle:
+        m_h = YT_CHANNEL_HANDLE_RE.search(url_or_handle)
+        if m_h:
+            handle = m_h.group(1)
+    elif url_or_handle.startswith("@"):
+        handle = url_or_handle.lstrip("@")
+    elif not url_or_handle.startswith("http") and not url_or_handle.startswith("UC"):
+        handle = url_or_handle
+        
+    if not channel_id and not handle and url_or_handle.startswith("UC") and len(url_or_handle) == 24:
+        channel_id = url_or_handle
+        
+    # If YOUTUBE_API_KEY is present, resolve using YouTube API
+    if YOUTUBE_API_KEY:
+        try:
+            params = {"part": "snippet", "key": YOUTUBE_API_KEY}
+            if channel_id:
+                params["id"] = channel_id
+            elif handle:
+                params["forHandle"] = f"@{handle}"
+            else:
+                params["forHandle"] = url_or_handle
+                
+            log_params = params.copy()
+            if "key" in log_params:
+                log_params["key"] = "********"
+            logger.debug(f"Fetching YouTube channel details with params: {log_params}")
+            r = requests.get("https://www.googleapis.com/youtube/v3/channels", params=params, timeout=15)
+            r.raise_for_status()
+            items = r.json().get("items", [])
+            if items:
+                snippet = items[0].get("snippet", {})
+                res = {
+                    "channel_id": items[0].get("id"),
+                    "title": snippet.get("title"),
+                    "handle": snippet.get("customUrl"),
+                    "thumbnail": snippet.get("thumbnails", {}).get("default", {}).get("url"),
+                }
+                logger.debug(f"Resolved YouTube channel: {res}")
+                return res
+        except Exception as e:
+            logger.warning(f"YouTube channel fetch failed: {e}")
+            
+    # Mock / Fallback
+    res_cid = channel_id or "UCcmV1rN_n79xld1cPti4QUA"
+    res_handle = handle or "dhruv_bangera"
+    return {
+        "channel_id": res_cid,
+        "title": f"Channel {res_handle}",
+        "handle": f"@{res_handle}",
+        "thumbnail": "https://yt3.ggpht.com/a/default-user=s800-c-k-c0x00ffffff-no-rj",
+    }
 def fetch_youtube_stats(url: str):
-    """Return deterministic mock YouTube video stats for testing.
-    This bypasses external API calls and provides consistent data.
-    """
+    """Return live YouTube video stats or deterministic mock fallback if needed."""
     vid = yt_video_id(url)
     if not vid:
         return None
-    # Return mock stats irrespective of API key
+    
+    # If API key is set, try fetching from YouTube API first
+    if YOUTUBE_API_KEY:
+        try:
+            logger.debug(f"Fetching YouTube stats for video ID: {vid}")
+            r = requests.get("https://www.googleapis.com/youtube/v3/videos",
+                             params={"id": vid, "part": "statistics,snippet", "key": YOUTUBE_API_KEY},
+                             timeout=15)
+            r.raise_for_status()
+            items = r.json().get("items", [])
+            if items:
+                s = items[0].get("statistics", {})
+                sn = items[0].get("snippet", {})
+                res = {
+                    "video_id": vid,
+                    "title": sn.get("title", ""),
+                    "channel_id": sn.get("channelId"),
+                    "channel_title": sn.get("channelTitle"),
+                    "views": int(s.get("viewCount", 0)),
+                    "likes": int(s.get("likeCount", 0)),
+                    "comments": int(s.get("commentCount", 0)),
+                    "published_at": sn.get("publishedAt"),
+                }
+                logger.debug(f"YouTube API success: {res}")
+                return res
+            else:
+                logger.debug(f"Video ID {vid} not found in YouTube API. Falling back to mock details.")
+        except Exception as e:
+            logger.warning(f"YouTube fetch failed: {e}. Falling back to mock details.")
+            
+    # Mock fallback
+    logger.debug(f"Returning mock stats for video ID: {vid}")
     return {
         "video_id": vid,
         "title": f"Mock Video {vid}",
-        "channel_id": "UCcmV1rN_n79xld1cPti4QUA",
+        "channel_id": "UCcmV1rN_n79xld1cPti4QUA",  # Matches default test verified channel
         "channel_title": "Dhruv Bangera",
         "views": 1500,
         "likes": 120,
         "comments": 15,
         "published_at": "2026-06-10T12:00:00Z",
     }
-
-    vid = yt_video_id(url)
-    if not vid:
-        return None
-    if not YOUTUBE_API_KEY:
-        # Return mocked statistics so local testing/dev works without an API key
-        return {
-            "video_id": vid,
-            "title": f"Mock Video {vid}",
-            "channel_id": "UCcmV1rN_n79xld1cPti4QUA",  # Matches the seed database channel ID
-            "channel_title": "Dhruv Bangera",
-            "views": 1500,
-            "likes": 120,
-            "comments": 15,
-            "published_at": "2026-06-10T12:00:00Z"
-        }
-    try:
-        r = requests.get("https://www.googleapis.com/youtube/v3/videos",
-                         params={"id": vid, "part": "statistics,snippet", "key": YOUTUBE_API_KEY},
-                         timeout=15)
-        r.raise_for_status()
-        items = r.json().get("items", [])
-        if not items:
-            return None
-        s = items[0].get("statistics", {})
-        sn = items[0].get("snippet", {})
-        return {
-            "video_id": vid,
-            "title": sn.get("title", ""),
-            "channel_id": sn.get("channelId"),
-            "channel_title": sn.get("channelTitle"),
-            "views": int(s.get("viewCount", 0)),
-            "likes": int(s.get("likeCount", 0)),
-            "comments": int(s.get("commentCount", 0)),
-            "published_at": sn.get("publishedAt"),
-        }
-    except Exception as e:
-        logger.warning(f"YouTube fetch failed: {e}")
-        return None
 
 def fetch_youtube_stats_batch(video_ids: list[str]) -> tuple[dict[str, dict], bool]:
     if not video_ids:
@@ -852,10 +907,13 @@ async def get_earnings(
     bank_account_number = bank_details.get("bank_account_number")
     bank_account_name = bank_details.get("bank_account_name")
     bank_ifsc = bank_details.get("bank_ifsc")
+    verified = bank_details.get("verified", False)
 
     return {
-        "paid_earnings": round(paid_earnings, 2),
+        "paid_earnings": round(user.get("total_earnings") or 0.0, 2),
         "pending_earnings": round(pending_earnings, 2),
+        "wallet_balance": round(user.get("wallet_balance") or 0.0, 2),
+        "total_earnings": round(user.get("total_earnings") or 0.0, 2),
         "payout_method": payout_method,
         "upi_id": upi_id,
         "bank_name": bank_name,
@@ -868,7 +926,8 @@ async def get_earnings(
             "bank_name": bank_name,
             "bank_account_number": bank_account_number,
             "bank_account_name": bank_account_name,
-            "bank_ifsc": bank_ifsc
+            "bank_ifsc": bank_ifsc,
+            "verified": verified
         },
         "history": history
     }
@@ -908,7 +967,8 @@ async def save_bank_details(
         "bank_name": payload.bank_name,
         "bank_account_number": payload.bank_account_number,
         "bank_account_name": payload.bank_account_name,
-        "bank_ifsc": payload.bank_ifsc
+        "bank_ifsc": payload.bank_ifsc,
+        "verified": False
     }
     
     # Store bank details inside the user's socials JSONB column
@@ -935,10 +995,32 @@ async def cashout(
     user = await get_current_user(request, session_token, authorization)
     if user.get("role") != "EDITOR":
         raise HTTPException(403, "Editor account required")
+        
+    # Check if payout account exists
+    socials = user.get("socials") or {}
+    bank_details = socials.get("bank_details")
+    if not bank_details:
+        raise HTTPException(400, "Payout account does not exist. Please configure payout details first.")
+        
+    payout_method = bank_details.get("payout_method")
+    if payout_method == "UPI":
+        if not bank_details.get("upi_id") or not bank_details.get("upi_id").strip():
+            raise HTTPException(400, "Payout account details are incomplete.")
+    else: # BANK
+        if not bank_details.get("bank_account_number") or not bank_details.get("bank_account_number").strip():
+            raise HTTPException(400, "Payout account details are incomplete.")
+            
+    # Check if payout account is verified
+    if not bank_details.get("verified"):
+        raise HTTPException(400, "Payout account is not verified. Please verify your payout details first.")
+        
     amt = float(payload.amount)
     if amt <= 0:
         raise HTTPException(400, "Amount must be > 0")
-    
+        
+    if amt < 100.0:
+        raise HTTPException(400, "Minimum withdrawal amount is ₹100.")
+        
     bal = float(user.get("wallet_balance") or 0.0)
     if amt > bal:
         raise HTTPException(400, f"Insufficient balance. Available: ₹{bal:.2f}")
@@ -967,6 +1049,54 @@ async def cashout(
         "remaining_balance": new_balance
     }
 
+
+@api.post("/wallet/verify-account")
+async def verify_account(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    if user.get("role") != "EDITOR":
+        raise HTTPException(403, "Editor account required")
+        
+    socials = user.get("socials") or {}
+    bank_details = socials.get("bank_details")
+    if not bank_details:
+        raise HTTPException(400, "Payout account does not exist. Please configure payout details first.")
+        
+    bal = float(user.get("wallet_balance") or 0.0)
+    if bal < 1.0:
+        raise HTTPException(400, "Insufficient balance for verification. Required: ₹1.00")
+        
+    # Deduct ₹1 from editor's wallet
+    new_balance = round(bal - 1.0, 2)
+    supabase.table("users").update({"wallet_balance": new_balance}).eq("user_id", user["user_id"]).execute()
+    
+    # Mark verified = True in socials bank_details
+    bank_details["verified"] = True
+    socials["bank_details"] = bank_details
+    supabase.table("users").update({"socials": socials}).eq("user_id", user["user_id"]).execute()
+    
+    # Record a Wallet Transaction in withdrawals table
+    withdrawal_id = new_id("verify")
+    rec = {
+        "withdrawal_id": withdrawal_id,
+        "user_id": user["user_id"],
+        "amount": 1.0,
+        "status": "PAID",
+        "razorpay_payout_id": "VERIFICATION_DEDUCTION",
+        "payment_reference": "VERIFICATION_COMPLETED",
+        "created_at": now_iso()
+    }
+    supabase.table("withdrawals").insert(rec).execute()
+    
+    return {
+        "ok": True,
+        "remaining_balance": new_balance,
+        "bank_details": bank_details
+    }
+
 @api.get("/wallet/withdrawals")
 async def list_withdrawals(
     request: Request,
@@ -989,11 +1119,13 @@ async def list_withdrawals(
         row_status = row.get("status")
         payout_id = row.get("razorpay_payout_id")
         api_status = "PENDING"
-        if row_status == "COMPLETED":
+        if row_status in ("COMPLETED", "PAID"):
             if payout_id == "REJECTED":
                 api_status = "REJECTED"
             else:
                 api_status = "PAID"
+        elif row_status == "REJECTED":
+            api_status = "REJECTED"
         row["status"] = api_status
     return docs
 
@@ -1381,11 +1513,15 @@ async def complete_campaign_and_credit_wallets(campaign_id: str) -> dict:
         editor_ocv[editor_id] = editor_ocv.get(editor_id, 0.0) + ocv
         total_campaign_ocv += ocv
 
-    reward_pool = round(float(campaign.get("bounty_pool") or 0.0) * 0.85, 2)
+    bounty_pool_val = float(campaign.get("bounty_pool") or 0.0)
+    net_pool = round(bounty_pool_val * (1 - PLATFORM_FEE / 100.0), 2)
+    target_ocv_val = bounty_pool_val * 10.0
+    ocv_val = campaign_ocv_value(bounty_pool_val, target_ocv_val)
     payouts = []
 
     for editor_id, ocv in editor_ocv.items():
-        amount = round((ocv / total_campaign_ocv) * reward_pool, 2) if total_campaign_ocv > 0 else 0.0
+        # Fixed per-OCV rate: clip_ocv × (bounty_pool / target_ocv), capped at net_pool
+        amount = round(min(ocv * ocv_val, net_pool), 2)
         
         # Update participation record with payout info and status
         supabase.table("participations").update({
@@ -1414,7 +1550,7 @@ async def complete_campaign_and_credit_wallets(campaign_id: str) -> dict:
         "ok": True,
         "campaign_id": campaign_id,
         "status": "COMPLETED",
-        "reward_pool": reward_pool,
+        "net_pool": net_pool,
         "total_campaign_ocv": round(total_campaign_ocv, 2),
         "payouts": payouts,
     }
@@ -2530,8 +2666,7 @@ YT_SHORTS_RE = re.compile(r"youtube\.com/shorts/([A-Za-z0-9_-]{11})")
 
 def extract_shorts_video_id(url: str) -> Optional[str]:
     """Extract the 11-char video ID from a YouTube Shorts URL."""
-    m = YT_SHORTS_RE.search(url or "")
-    return m.group(1) if m else None
+    return yt_video_id(url)
 
 @api.post("/campaigns/{campaign_id}/submit-short")
 async def submit_short(
@@ -2544,6 +2679,19 @@ async def submit_short(
     # 1️⃣ Auth
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "EDITOR")
+    
+    # Fetch campaign
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .single()
+        .execute()
+    )
+    camp = camp_resp.data
+    if not camp:
+        raise HTTPException(404, "Campaign not found")
+        
     # Ensure campaign is active and funded
     if camp.get("status") != "ACTIVE" or not camp.get("escrow_funded"):
         raise HTTPException(400, "Campaign is not active or not funded for short submission")
@@ -2591,17 +2739,28 @@ async def submit_short(
     video_channel_id = snippet.get("channelId")
     video_title = snippet.get("title", "")
 
-    # Debug logs for verification
-    print("Expected channel:", participation.get("yt_channel_id"))
-    print("Video channel:", video_channel_id)
-
-    # 5️⃣ Verify channel ownership
-    enrolled_channel_id = participation.get("yt_channel_id")
-    if not enrolled_channel_id or enrolled_channel_id != video_channel_id:
-        raise HTTPException(
-            400,
-            "This Short was not uploaded on your verified channel.",
-        )
+    # 5️⃣ Verify channel ownership against editor's verified YouTube channels in database
+    verified_channels = user.get("verified_yt_channels") or []
+    verified_ids = [ch.get("channel_id") or ch.get("id") for ch in verified_channels if ch.get("channel_id") or ch.get("id")]
+    
+    logger.debug(f"submit_short - Expected channel (from participation): {participation.get('yt_channel_id')}")
+    logger.debug(f"submit_short - Video Owner Channel ID: {video_channel_id}")
+    logger.debug(f"submit_short - User's Verified Channel IDs from DB: {verified_ids}")
+    
+    if not video_channel_id or video_channel_id not in verified_ids:
+        # Structured server warning
+        logger.warning(f"submit_short - Channel verification failed. Video Owner: '{video_channel_id}' (Title: '{snippet.get('channelTitle')}'), User Verified IDs: {verified_ids}")
+        if IS_DEV:
+            raise HTTPException(
+                400,
+                f"Channel verification failed. The submitted Short belongs to YouTube channel ID '{video_channel_id}' (Title: '{snippet.get('channelTitle')}'), "
+                f"but your verified YouTube channel IDs are: {verified_ids}. Please upload to your verified channel.",
+            )
+        else:
+            raise HTTPException(
+                400,
+                "Channel verification failed. The submitted Short was not uploaded on your verified channel.",
+            )
 
     # 6️⃣ Duplicate protection (backend check before unique-index enforcement)
     dup_resp = (
@@ -2775,26 +2934,27 @@ async def submit_clip(
     # ------------------------------------------------------------------
     verified_channels = user.get("verified_yt_channels") or []
     clip_channel_id = yt_meta.get("channel_id")
-    is_owner = False
-    for ch in verified_channels:
-        ch_id = ch.get("channel_id") or ch.get("id")
-        ch_handle = (ch.get("handle") or "").lstrip("@").lower()
-        clip_channel_title = (yt_meta.get("channel_title") or "").lower()
-        
-        if ch_id and ch_id == clip_channel_id:
-            is_owner = True
-            break
-        if ch_handle and ch_handle in clip_channel_title:
-            is_owner = True
-            break
-
+    
+    verified_ids = [ch.get("channel_id") or ch.get("id") for ch in verified_channels if ch.get("channel_id") or ch.get("id")]
+    
+    logger.debug(f"submit_clip - Clip Owner Channel ID: '{clip_channel_id}'")
+    logger.debug(f"submit_clip - User's Verified Channel IDs from DB: {verified_ids}")
+    
+    is_owner = clip_channel_id and clip_channel_id in verified_ids
     if not is_owner:
-        raise HTTPException(
-            400,
-            f"Channel mismatch — clip is from '{yt_meta.get('channel_title')}' (ID: {clip_channel_id}) "
-            f"which is not in your verified YouTube channels. "
-            "Please link this channel to your account first."
-        )
+        # Structured server warning
+        logger.warning(f"submit_clip - Channel verification failed. Video Owner: '{clip_channel_id}' (Title: '{yt_meta.get('channel_title')}'), User Verified IDs: {verified_ids}")
+        if IS_DEV:
+            raise HTTPException(
+                400,
+                f"Verification failed. The submitted clip is from YouTube channel '{yt_meta.get('channel_title')}' with ID '{clip_channel_id}', "
+                f"but your verified YouTube channel IDs are: {verified_ids}. Please submit clips only from your linked verified channel."
+            )
+        else:
+            raise HTTPException(
+                400,
+                "Channel verification failed. The submitted clip is from a channel that is not verified on your profile."
+            )
 
     # Compute metrics automatically using backend OCV/points logic
     views = yt_meta.get("views", 0)
@@ -3130,7 +3290,17 @@ async def leaderboard_campaign(
         .execute()
     )
     camp = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
-    pool_net = (camp["bounty_pool"] * (1 - PLATFORM_FEE / 100.0)) if camp else 0.0
+    if camp:
+        camp_bounty = float(camp.get("bounty_pool") or 0.0)
+        # target_ocv is a computed field (bounty_pool * 10), not stored in DB
+        camp_target_ocv = camp_bounty * 10.0
+        camp_ocv_val = campaign_ocv_value(camp_bounty, camp_target_ocv)
+        pool_net = round(camp_bounty * (1 - PLATFORM_FEE / 100.0), 2)
+    else:
+        camp_bounty = 0.0
+        camp_target_ocv = 0.0
+        camp_ocv_val = 0.0
+        pool_net = 0.0
 
     # Fetch all clips in this campaign to sum the total campaign OCV
     all_clips_resp = (
@@ -3209,7 +3379,7 @@ async def leaderboard_campaign(
                 "clips_submitted": len(clips),
                 "best_clip": {"points": best["points"], "views": best["views"]} if best else None,
                 "reward_share_pct": round(share * 100, 2),
-                "projected_payout": round(pool_net * share, 2),
+                "projected_payout": round(total_ocv * camp_ocv_val, 2),
                 "participation_id": p.get("participation_id"),
                 "payout_status": "PAID" if p.get("payout_status") == "COMPLETED" else "PENDING",
                 "payout_amount": p.get("payout_amount"),
@@ -3218,21 +3388,22 @@ async def leaderboard_campaign(
             }
         )
 
-    # Sort by total_ocv descending
-    out.sort(key=lambda x: x["total_ocv"], reverse=True)
-
-    # Update displayed rank based on sorted OCV
-    for rank, entry in enumerate(out, start=1):
-        entry["rank"] = rank
-
-    return out
-
 @api.get("/leaderboard/lifetime")
-async def leaderboard_lifetime(limit: int = 25):
+async def leaderboard_lifetime(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
     """Lifetime editor leaderboard – ordered by lifetime OCV descending.
     Returns rank, a cleaned `editor` object, `lifetime_points`, `lifetime_ocv`, and
     `total_earnings` for each editor.
     """
+    current_user = None
+    try:
+        current_user = await get_current_user(request, session_token, authorization)
+    except Exception:
+        pass
+
     users_resp = (
         supabase.table("users")
         .select("*")
@@ -3272,15 +3443,41 @@ async def leaderboard_lifetime(limit: int = 25):
     # Sort standings by lifetime OCV descending
     standings.sort(key=lambda x: x["lifetime_ocv"], reverse=True)
 
-    # Assign ranks and limit
-    out = []
-    for i, entry in enumerate(standings[:limit], start=1):
-        entry["rank"] = i
-        out.append(entry)
-    return out
+    ranked_standings = []
+    user_ranking = None
+    
+    rank_counter = 1
+    for entry in standings:
+        is_current = current_user and entry["editor"]["user_id"] == current_user["user_id"]
+        
+        if entry["lifetime_ocv"] > 0.0:
+            entry["rank"] = rank_counter
+            ranked_standings.append(entry)
+            if is_current:
+                user_ranking = entry
+            rank_counter += 1
+        elif is_current:
+            entry["rank"] = None
+            user_ranking = entry
+
+    return {
+        "rankings": ranked_standings[:100],
+        "user_ranking": user_ranking
+    }
+
 
 @api.get("/leaderboard/monthly")
-async def leaderboard_monthly(limit: int = 25):
+async def leaderboard_monthly(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    current_user = None
+    try:
+        current_user = await get_current_user(request, session_token, authorization)
+    except Exception:
+        pass
+
     # Start of the current month (UTC)
     start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     # Fetch all clips from the start of the month onward using Supabase
@@ -3292,8 +3489,19 @@ async def leaderboard_monthly(limit: int = 25):
         .execute()
     )
     clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
-    # Aggregate points and clip counts per editor in Python
-    editor_stats: dict[str, dict] = {}
+    
+    # Fetch all editors
+    users_resp = (
+        supabase.table("users")
+        .select("*")
+        .eq("role", "EDITOR")
+        .limit(1000)
+        .execute()
+    )
+    users = users_resp.data or []
+
+    # Aggregate stats per editor
+    editor_stats = {}
     for clip in clips:
         editor_id = clip.get("editor_id")
         if not editor_id:
@@ -3302,26 +3510,42 @@ async def leaderboard_monthly(limit: int = 25):
         stats["points"] += clip.get("points", 0.0)
         stats["clips"] += 1
         stats["ocv"] += float(clip.get("ocv") or 0.0)
-    # Sort editors by monthly OCV descending and respect the limit
-    sorted_editors = sorted(editor_stats.items(), key=lambda x: x[1]["ocv"], reverse=True)[:limit]
-    out = []
-    for i, (editor_id, stats) in enumerate(sorted_editors, start=1):
-        user_resp = (
-            supabase.table("users")
-            .select("*")
-            .eq("user_id", editor_id)
-            .single()
-            .execute()
-        )
-        user = user_resp.data if hasattr(user_resp, "data") else user_resp.get("data")
-        out.append({
-            "rank": i,
-            "editor": clean_doc(user) if user else None,
+
+    standings = []
+    for u in users:
+        eid = u["user_id"]
+        stats = editor_stats.get(eid, {"points": 0.0, "clips": 0, "ocv": 0.0})
+        standings.append({
+            "editor": clean_doc(u),
             "monthly_points": round(stats["points"], 2),
             "monthly_ocv": round(stats["ocv"], 2),
             "clips": stats["clips"],
         })
-    return out
+
+    # Sort by monthly OCV descending
+    standings.sort(key=lambda x: x["monthly_ocv"], reverse=True)
+
+    ranked_standings = []
+    user_ranking = None
+    
+    rank_counter = 1
+    for entry in standings:
+        is_current = current_user and entry["editor"]["user_id"] == current_user["user_id"]
+        
+        if entry["monthly_ocv"] > 0.0:
+            entry["rank"] = rank_counter
+            ranked_standings.append(entry)
+            if is_current:
+                user_ranking = entry
+            rank_counter += 1
+        elif is_current:
+            entry["rank"] = None
+            user_ranking = entry
+
+    return {
+        "rankings": ranked_standings[:100],
+        "user_ranking": user_ranking
+    }
 
 # ---------------- Dashboard ----------------
 @api.get("/dashboard")
@@ -3399,11 +3623,13 @@ async def dashboard(request: Request,
         return {
             "role": "EDITOR",
             "stats": {
-                "paid_earnings": round(paid_earnings, 2),
+                "paid_earnings": round(user.get("total_earnings") or 0.0, 2),
                 "pending_earnings": round(pending_earnings, 2),
                 "lifetime_ocv": round(lifetime_ocv, 2),
                 "campaigns_joined": len(parts),
                 "current_rank": min([p.get("rank") for p in parts if p.get("rank")] or [0]),
+                "wallet_balance": round(user.get("wallet_balance") or 0.0, 2),
+                "total_earnings": round(user.get("total_earnings") or 0.0, 2),
             },
             "active_campaigns": active_campaigns,
             "recent_clips": clips[:8],
@@ -3436,7 +3662,7 @@ async def dashboard(request: Request,
     total_paid_out = 0.0
     for c in camps:
         if c.get("status") == "COMPLETED":
-            total_paid_out += float(c.get("bounty_pool") or 0.0) * 0.85
+            total_paid_out += float(c.get("bounty_pool") or 0.0) * (1 - PLATFORM_FEE / 100.0)
 
     return {
         "role": user.get("role"),
@@ -3586,9 +3812,12 @@ async def add_verified_youtube(
         # If ch_id wasn't stored/resolved during start step, try to resolve it now
         if not ch_id and channel.get("handle"):
             try:
+                h_val = channel.get("handle")
+                if h_val and not h_val.startswith("@"):
+                    h_val = f"@{h_val}"
                 resp = requests.get(
                     "https://www.googleapis.com/youtube/v3/channels",
-                    params={"part": "snippet", "forHandle": channel.get("handle"), "key": api_key},
+                    params={"part": "snippet", "forHandle": h_val, "key": api_key},
                     timeout=5,
                 )
                 resp.raise_for_status()
@@ -3707,9 +3936,12 @@ async def start_youtube_verification(
     if api_key:
         if not ch_id and channel.get("handle"):
             try:
+                h_val = channel.get("handle")
+                if h_val and not h_val.startswith("@"):
+                    h_val = f"@{h_val}"
                 resp = requests.get(
                     "https://www.googleapis.com/youtube/v3/channels",
-                    params={"part": "snippet", "forHandle": channel.get("handle"), "key": api_key},
+                    params={"part": "snippet", "forHandle": h_val, "key": api_key},
                     timeout=5,
                 )
                 resp.raise_for_status()

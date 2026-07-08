@@ -142,17 +142,17 @@ def test_e2e_flow():
         assert resp.status_code == 200
         p1 = supabase.table("participations").select("payout_amount,payout_status").eq("participation_id", part1).single().execute().data
         p2 = supabase.table("participations").select("payout_amount,payout_status").eq("participation_id", part2).single().execute().data
-        assert float(p1["payout_amount"]) == 4250.0
-        assert float(p2["payout_amount"]) == 4250.0
+        assert float(p1["payout_amount"]) == 117.0
+        assert float(p2["payout_amount"]) == 117.0
         assert p1["payout_status"] == "PENDING"
         assert p2["payout_status"] == "PENDING"
         # Wallets should already be credited
         ed1 = supabase.table("users").select("wallet_balance,total_earnings").eq("user_id", EDITOR_1_ID).single().execute().data
         ed2 = supabase.table("users").select("wallet_balance,total_earnings").eq("user_id", EDITOR_2_ID).single().execute().data
-        assert float(ed1["wallet_balance"]) == 4250.0
-        assert float(ed1["total_earnings"]) == 4250.0
-        assert float(ed2["wallet_balance"]) == 4250.0
-        assert float(ed2["total_earnings"]) == 4250.0
+        assert float(ed1["wallet_balance"]) == 117.0
+        assert float(ed1["total_earnings"]) == 117.0
+        assert float(ed2["wallet_balance"]) == 117.0
+        assert float(ed2["total_earnings"]) == 117.0
 
      # 8. Campaign should already be completed after settlement
         camp = (
@@ -165,10 +165,24 @@ def test_e2e_flow():
         )
         assert camp["status"] == "COMPLETED"
 
+        # 8.5. Setup and verify payout details for Editor 1
+        bank_details_1 = {
+            "payout_method": "UPI",
+            "upi_id": "editor1@okhdfc",
+            "bank_name": "",
+            "bank_account_number": "",
+            "bank_account_name": "",
+            "bank_ifsc": ""
+        }
+        res_bank1 = client.post("/api/profile/bank-details", json=bank_details_1, cookies={"session_token": TOKEN_EDITOR_1})
+        assert res_bank1.status_code == 200
+        res_verify1 = client.post("/api/wallet/verify-account", cookies={"session_token": TOKEN_EDITOR_1})
+        assert res_verify1.status_code == 200
+
         # 9. Editor 1 requests withdrawal
         resp = client.post(
             "/api/wallet/cashout",
-            json={"amount": 1000.0},
+            json={"amount": 100.0},
             cookies={"session_token": TOKEN_EDITOR_1},
         )
         assert resp.status_code == 200
@@ -179,8 +193,8 @@ def test_e2e_flow():
         assert resp.status_code == 200
         # wallet decreased, total_withdrawn increased
         ed1_post = get_user_data(EDITOR_1_ID)
-        assert float(ed1_post.data["wallet_balance"]) == 3250.0
-        assert float(ed1_post.data["total_withdrawn"]) == 1000.0
+        assert float(ed1_post.data["wallet_balance"]) == 16.0
+        assert float(ed1_post.data["total_withdrawn"]) == 101.0
         # withdrawal row updated
         wd_row = supabase.table("withdrawals").select("status,payment_reference").eq("withdrawal_id", request_id).single().execute().data
         assert wd_row["status"] == "PAID"
@@ -192,8 +206,22 @@ def test_e2e_flow():
         resp = client.post(f"/api/admin/withdrawal-requests/{request_id}/status", json={"status": "PAID", "payment_reference": "UTR_WD1"}, cookies={"session_token": TOKEN_ADMIN})
         assert resp.status_code == 400
 
+        # 10.5. Setup and verify payout details for Editor 2
+        bank_details_2 = {
+            "payout_method": "UPI",
+            "upi_id": "editor2@okhdfc",
+            "bank_name": "",
+            "bank_account_number": "",
+            "bank_account_name": "",
+            "bank_ifsc": ""
+        }
+        res_bank2 = client.post("/api/profile/bank-details", json=bank_details_2, cookies={"session_token": TOKEN_EDITOR_2})
+        assert res_bank2.status_code == 200
+        res_verify2 = client.post("/api/wallet/verify-account", cookies={"session_token": TOKEN_EDITOR_2})
+        assert res_verify2.status_code == 200
+
         # 11. Editor 2 requests withdrawal and gets rejected
-        resp = client.post("/api/wallet/cashout", json={"amount": 2000.0}, cookies={"session_token": TOKEN_EDITOR_2})
+        resp = client.post("/api/wallet/cashout", json={"amount": 110.0}, cookies={"session_token": TOKEN_EDITOR_2})
         
         assert resp.status_code == 200
         wd2 = resp.json()["withdrawal"]
@@ -201,10 +229,9 @@ def test_e2e_flow():
         # admin rejects
         resp = client.post(f"/api/admin/withdrawal-requests/{request_id2}/status", json={"status": "REJECTED"}, cookies={"session_token": TOKEN_ADMIN})
         assert resp.status_code == 200
-        # wallet unchanged, total_withdrawn unchanged, participation payment_reference not set
         ed2_post = get_user_data(EDITOR_2_ID)
-        assert float(ed2_post.data["wallet_balance"]) == 4250.0
-        assert float(ed2_post.data["total_withdrawn"]) == 0.0
+        assert float(ed2_post.data["wallet_balance"]) == 116.0
+        assert float(ed2_post.data["total_withdrawn"]) == 1.0
         part2_row = supabase.table("participations").select("payment_reference").eq("participation_id", part2).single().execute().data
         assert part2_row["payment_reference"] is None
     finally:
