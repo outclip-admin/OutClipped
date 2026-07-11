@@ -77,6 +77,23 @@ def test_withdrawal_flow():
         assert res_min.status_code == 400
         assert "Minimum withdrawal amount is ₹100" in res_min.json()["detail"]
 
+        # 2.5. Test fee calculation endpoint
+        res_fees_upi = client.get("/api/wallet/calculate-fees?amount=1000.0&method=UPI", headers=headers, cookies=cookies)
+        assert res_fees_upi.status_code == 200
+        fees_upi = res_fees_upi.json()
+        assert fees_upi["withdrawal_amount"] == 1000.0
+        assert fees_upi["transfer_charge"] == 1.00
+        assert fees_upi["gst"] == 0.18
+        assert fees_upi["net_amount"] == 998.82
+
+        res_fees_bank = client.get("/api/wallet/calculate-fees?amount=1000.0&method=BANK", headers=headers, cookies=cookies)
+        assert res_fees_bank.status_code == 200
+        fees_bank = res_fees_bank.json()
+        assert fees_bank["withdrawal_amount"] == 1000.0
+        assert fees_bank["transfer_charge"] == 4.00
+        assert fees_bank["gst"] == 0.72
+        assert fees_bank["net_amount"] == 995.28
+
         # 3. Valid cashout (₹1,000)
         res1 = client.post("/api/wallet/cashout", json={"amount": 1000.0}, headers=headers, cookies=cookies)
         assert res1.status_code == 200
@@ -84,7 +101,13 @@ def test_withdrawal_flow():
         assert data1["ok"] is True
         assert data1["remaining_balance"] == 3999.0
         assert data1["withdrawal"]["amount"] == 1000.0
-        assert data1["withdrawal"]["status"] == "PENDING"
+        assert data1["withdrawal"]["status"] == "Requested"
+        assert data1["withdrawal"]["transfer_charge"] == 1.00
+        assert data1["withdrawal"]["gst"] == 0.18
+        assert data1["withdrawal"]["net_amount"] == 998.82
+        assert data1["withdrawal"]["payout_method"] == "UPI"
+        # Verify payout ID is clean (doesn't contain colon or status)
+        assert ":" not in data1["withdrawal"]["razorpay_payout_id"]
 
         # 4. Invalid cashout: amount <= 0
         res2 = client.post("/api/wallet/cashout", json={"amount": 0.0}, headers=headers, cookies=cookies)
@@ -103,11 +126,11 @@ def test_withdrawal_flow():
         assert len(wds) == 2
         # Verify the verification transaction exists
         verify_wd = next(w for w in wds if w["amount"] == 1.0)
-        assert verify_wd["status"] == "PAID"
+        assert verify_wd["status"] == "Paid"
         
         # Verify the cashout withdrawal exists
         cash_wd = next(w for w in wds if w["amount"] == 1000.0)
-        assert cash_wd["status"] == "PENDING"
+        assert cash_wd["status"] == "Requested"
 
     finally:
         teardown_db()

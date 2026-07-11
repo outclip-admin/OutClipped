@@ -54,10 +54,11 @@ def clean_database():
         supabase.table("clips").delete().in_("campaign_id", camp_ids).execute()
         supabase.table("participations").delete().in_("campaign_id", camp_ids).execute()
         supabase.table("campaigns").delete().in_("campaign_id", camp_ids).execute()
-    # Delete clips & participations by editor_id just in case they were registered elsewhere
+    # Delete clips, participations & transactions by editor_id just in case they were registered elsewhere
     supabase.table("clips").delete().in_("editor_id", [EDITOR_1_ID, EDITOR_2_ID]).execute()
     supabase.table("participations").delete().in_("editor_id", [EDITOR_1_ID, EDITOR_2_ID]).execute()
     supabase.table("withdrawals").delete().in_("user_id", [EDITOR_1_ID, EDITOR_2_ID]).execute()
+    supabase.table("transactions").delete().in_("user_id", [CREATOR_ID, EDITOR_1_ID, EDITOR_2_ID, ADMIN_ID]).execute()
     supabase.table("users").delete().in_("user_id", [CREATOR_ID, EDITOR_1_ID, EDITOR_2_ID, ADMIN_ID]).execute()
 
 def setup_users():
@@ -108,9 +109,9 @@ def test_e2e_flow():
         # 3. Admin approve funding
         resp = client.post(f"/api/admin/campaigns/{campaign_id}/funding-decision", json={"decision": "APPROVE"}, cookies={"session_token": TOKEN_ADMIN})
         assert resp.status_code == 200
-        # Verify creator wallet balance decreased
+        # Verify creator wallet balance decreased by bounty + platform fee (11,500 total)
         creator_post = supabase.table("users").select("wallet_balance").eq("user_id", CREATOR_ID).single().execute().data
-        assert float(creator_post["wallet_balance"]) == 10000.0
+        assert float(creator_post["wallet_balance"]) == 8500.0
         
         # Verify duplicate approval attempts are rejected
         resp_dup = client.post(f"/api/admin/campaigns/{campaign_id}/funding-decision", json={"decision": "APPROVE"}, cookies={"session_token": TOKEN_ADMIN})
@@ -137,6 +138,18 @@ def test_e2e_flow():
         resp = client.post("/api/clips", json={"campaign_id": campaign_id, "platform": "YOUTUBE_SHORTS", "clip_url": "https://youtube.com/shorts/vid22222222"}, cookies={"session_token": TOKEN_EDITOR_2})
         assert resp.status_code == 200
 
+        # Transition to PENDING_REVIEW first
+        resp = client.post(f"/api/admin/campaigns/{campaign_id}/status", json={"status": "PENDING_REVIEW"}, cookies={"session_token": TOKEN_ADMIN})
+        assert resp.status_code == 200
+
+        # Review Editor 1 as APPROVED
+        resp = client.post(f"/api/admin/settlements/{campaign_id}/review", json={"editor_id": EDITOR_1_ID, "status": "APPROVED"}, cookies={"session_token": TOKEN_ADMIN})
+        assert resp.status_code == 200
+
+        # Review Editor 2 as APPROVED
+        resp = client.post(f"/api/admin/settlements/{campaign_id}/review", json={"editor_id": EDITOR_2_ID, "status": "APPROVED"}, cookies={"session_token": TOKEN_ADMIN})
+        assert resp.status_code == 200
+
         # 7. Settlement (credits wallets)
         resp = client.post(f"/api/admin/campaigns/{campaign_id}/start-settlement", cookies={"session_token": TOKEN_ADMIN})
         assert resp.status_code == 200
@@ -144,8 +157,8 @@ def test_e2e_flow():
         p2 = supabase.table("participations").select("payout_amount,payout_status").eq("participation_id", part2).single().execute().data
         assert float(p1["payout_amount"]) == 117.0
         assert float(p2["payout_amount"]) == 117.0
-        assert p1["payout_status"] == "PENDING"
-        assert p2["payout_status"] == "PENDING"
+        assert p1["payout_status"] == "COMPLETED"
+        assert p2["payout_status"] == "COMPLETED"
         # Wallets should already be credited
         ed1 = supabase.table("users").select("wallet_balance,total_earnings").eq("user_id", EDITOR_1_ID).single().execute().data
         ed2 = supabase.table("users").select("wallet_balance,total_earnings").eq("user_id", EDITOR_2_ID).single().execute().data

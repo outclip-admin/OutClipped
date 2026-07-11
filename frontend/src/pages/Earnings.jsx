@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
-import { getEarnings, saveBankDetails, getWithdrawals, cashout, verifyAccount } from "@/lib/api";
+import { getEarnings, saveBankDetails, getWithdrawals, cashout, verifyAccount, calculateFees } from "@/lib/api";
 import { Wallet as WalletIcon, ArrowUpRight, Receipt, CheckCircle2, AlertCircle, Check, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
@@ -22,6 +22,46 @@ export default function Earnings() {
   const [isEditingBank, setIsEditingBank] = useState(false);
   const [showWithdrawDrawer, setShowWithdrawDrawer] = useState(false);
   const [confirmUpiId, setConfirmUpiId] = useState("");
+  const [selectedMethod, setSelectedMethod] = useState("UPI");
+  const [upiFees, setUpiFees] = useState(null);
+  const [bankFees, setBankFees] = useState(null);
+  const [selectedFees, setSelectedFees] = useState(null);
+  const [loadingFees, setLoadingFees] = useState(false);
+
+  useEffect(() => {
+    if (data?.payout_method) {
+      setSelectedMethod(data.payout_method);
+    }
+  }, [data]);
+
+  useEffect(() => {
+    const amt = parseFloat(withdrawAmt);
+    if (!amt || amt <= 0) {
+      setUpiFees(null);
+      setBankFees(null);
+      setSelectedFees(null);
+      return;
+    }
+
+    const delayDebounce = setTimeout(async () => {
+      setLoadingFees(true);
+      try {
+        const [upi, bank] = await Promise.all([
+          calculateFees(amt, "UPI"),
+          calculateFees(amt, "BANK")
+        ]);
+        setUpiFees(upi);
+        setBankFees(bank);
+        setSelectedFees(selectedMethod === "UPI" ? upi : bank);
+      } catch (err) {
+        console.error("Failed to calculate fees:", err);
+      } finally {
+        setLoadingFees(false);
+      }
+    }, 300);
+
+    return () => clearTimeout(delayDebounce);
+  }, [withdrawAmt, selectedMethod]);
 
   const [bankForm, setBankForm] = useState({
     payout_method: "UPI",
@@ -316,19 +356,20 @@ export default function Earnings() {
   );
 
   const isVerified = data?.bank_details?.verified === true;
+  const methodMismatch = data && selectedMethod !== data.payout_method;
 
   const ledger = [];
   if (withdrawals) {
     withdrawals.forEach(w => {
       const isVerification = w.amount === 1;
       ledger.push({
-        id: w.withdrawal_id,
+        id: w.withdrawal_id || w.request_id,
         type: isVerification ? "VERIFICATION" : "WITHDRAWAL",
         amount: w.amount,
         status: w.status,
-        timestamp: w.created_at,
-        details: isVerification ? "Account Verification Check" : "Withdrawal Transfer",
-        reference: w.payment_reference,
+        timestamp: w.created_at || w.date,
+        details: isVerification ? "Account Verification Check" : `Withdrawal Transfer (${w.method || "UPI"})`,
+        reference: w.reference_number || w.payment_reference || "—",
       });
     });
   }
@@ -341,11 +382,13 @@ export default function Earnings() {
         status: tx.payout_status === "PAID" ? "PAID" : "PENDING",
         timestamp: tx.paid_at || tx.created_at || new Date().toISOString(),
         details: `Settlement: ${tx.campaign_title}`,
-        reference: tx.payment_reference,
+        reference: tx.payment_reference || "—",
       });
     });
   }
   ledger.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+
+  const withdrawAmountVal = parseFloat(withdrawAmt) || 0;
 
   return (
     <div data-testid="earnings-page" className="p-6 max-w-7xl mx-auto space-y-8">
@@ -397,16 +440,16 @@ export default function Earnings() {
 
         {/* STATS STACK (1col on md) */}
         <div className="flex flex-col gap-6 justify-between">
-          <div className="oc-card flex-1 flex flex-col justify-center py-6" style={{ background: "#BF00FF", color: "#fff", borderColor: "#000" }} data-testid="stat-pending-earnings">
-            <AlertCircle size={18} />
-            <p className="font-mono text-[10px] tracking-[0.25em] mt-3 opacity-80">PENDING SETTLEMENT</p>
-            <p className="font-display text-3xl font-black mt-1.5">₹ {fmt(data.pending_earnings)}</p>
+          <div className="oc-card flex-1 flex flex-col justify-center py-6" style={{ background: "#BF00FF", color: "#fff", borderColor: "#000" }} data-testid="stat-campaigns-joined">
+            <CheckCircle2 size={18} />
+            <p className="font-mono text-[10px] tracking-[0.25em] mt-3 opacity-80">WITHDRAWABLE BALANCE</p>
+            <p className="font-display text-3xl font-black mt-1.5">₹ {fmt(data.withdrawable_balance || data.wallet_balance)}</p>
           </div>
 
-          <div className="oc-card flex-1 flex flex-col justify-center py-6" style={{ background: "#fff", color: "#000", borderColor: "#000" }} data-testid="stat-campaigns-joined">
-            <CheckCircle2 size={18} />
-            <p className="font-mono text-[10px] tracking-[0.25em] mt-3 opacity-80">TOTAL EARNINGS</p>
-            <p className="font-display text-3xl font-black mt-1.5">₹ {fmt(data.total_earnings)}</p>
+          <div className="oc-card flex-1 flex flex-col justify-center py-6" style={{ background: "#fff", color: "#000", borderColor: "#000" }} data-testid="stat-pending-earnings">
+            <AlertCircle size={18} />
+            <p className="font-mono text-[10px] tracking-[0.25em] mt-3 opacity-80">PENDING SETTLEMENT</p>
+            <p className="font-display text-3xl font-black mt-1.5">₹ {fmt(data.pending_settlement || data.pending_earnings)}</p>
           </div>
         </div>
 
@@ -430,9 +473,10 @@ export default function Earnings() {
                   const isWithdrawal = item.type === "WITHDRAWAL";
                   const isSettlement = item.type === "SETTLEMENT";
 
-                  const isPending = item.status === "PENDING";
-                  const isPaid = item.status === "PAID";
-                  const isRejected = item.status === "REJECTED";
+                  const isPaid = item.status === "Paid" || item.status === "PAID";
+                  const isFailed = item.status === "Failed" || item.status === "REJECTED";
+                  const isProcessing = item.status === "Processing";
+                  const isRequested = item.status === "Requested" || item.status === "PENDING";
 
                   return (
                     <li
@@ -493,10 +537,12 @@ export default function Earnings() {
                           {isSettlement ? "+" : "-"} ₹{fmt(item.amount)}
                         </p>
                         <span
-                          className="oc-chip mt-1.5 inline-block font-mono text-[9px] uppercase font-bold"
+                          className="oc-chip mt-1.5 inline-block font-mono text-[9px] uppercase font-bold text-center"
                           style={{
-                            background: isPaid ? "#2CFF05" : isRejected ? "#FF0000" : "#BF00FF",
+                            background: isPaid ? "#2CFF05" : isFailed ? "#FF0000" : isProcessing ? "#3B82F6" : "#BF00FF",
                             color: isPaid ? "#000" : "#fff",
+                            minWidth: "60px",
+                            padding: "2px 6px"
                           }}
                         >
                           {item.status}
@@ -772,7 +818,63 @@ export default function Earnings() {
               <X size={16} />
             </button>
 
-            {withdrawalSubmitted ? (
+            {!hasPayoutDetails ? (
+              <div className="space-y-4 py-4 text-center">
+                <AlertCircle className="mx-auto text-red-500" size={48} />
+                <h3 className="font-display text-xl font-black text-black">Payout Details Required</h3>
+                <p className="text-sm text-gray-500">Please configure your payout details first before requesting a withdrawal.</p>
+                <button
+                  onClick={() => {
+                    setShowWithdrawDrawer(false);
+                    setIsEditingBank(true);
+                  }}
+                  className="oc-btn oc-btn-primary w-full text-xs"
+                >
+                  Configure Payout Details
+                </button>
+              </div>
+            ) : !isVerified ? (
+              <div className="space-y-4 py-4 text-center">
+                <AlertCircle className="mx-auto text-[#BF00FF]" size={48} />
+                <h3 className="font-display text-xl font-black text-black">Verification Required</h3>
+                <p className="text-sm text-gray-500">
+                  Your payout details must be verified before making a withdrawal. A test transfer of ₹1 will be deducted from your wallet to verify the account.
+                </p>
+                {withdrawError && (
+                  <p className="text-[#FF0000] text-xs font-mono font-bold mt-1" data-testid="withdraw-error">
+                    ⚠️ {withdrawError}
+                  </p>
+                )}
+                <button
+                  onClick={async () => {
+                    setWithdrawBusy(true);
+                    setWithdrawError(null);
+                    try {
+                      const res = await verifyAccount();
+                      if (res.ok) {
+                        toast({
+                          title: "Verification Successful",
+                          description: "₹1 deducted. Payout account verified.",
+                        });
+                        await load();
+                      } else {
+                        setWithdrawError(res.message || "Failed to verify account.");
+                      }
+                    } catch (err) {
+                      console.error(err);
+                      setWithdrawError(err.response?.data?.detail || "Failed to verify payout account.");
+                    } finally {
+                      setWithdrawBusy(false);
+                    }
+                  }}
+                  disabled={withdrawBusy}
+                  className="oc-btn oc-btn-primary w-full text-xs"
+                  data-testid="verify-btn"
+                >
+                  {withdrawBusy ? "Verifying..." : "Verify & Proceed (Deduct ₹1)"}
+                </button>
+              </div>
+            ) : withdrawalSubmitted ? (
               <div className="space-y-4 py-4 text-center" data-testid="withdrawal-success-ui">
                 <div className="mx-auto w-12 h-12 rounded-full bg-[#2CFF05] flex items-center justify-center border-2 border-black">
                   <Check className="text-black" size={24} />
@@ -781,11 +883,11 @@ export default function Earnings() {
                 <div className="border-2 border-black rounded-lg p-3 bg-gray-50 space-y-1 text-sm text-left">
                   <div className="flex justify-between">
                     <span className="text-gray-600">Amount:</span>
-                    <span className="font-bold text-black">₹{fmt(withdrawalSubmitted.amount)}</span>
+                    <span className="font-bold text-black font-mono">₹{fmt(withdrawalSubmitted.amount)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-600">Status:</span>
-                    <span className="font-mono text-xs text-[#BF00FF] font-bold">Pending Approval</span>
+                    <span className="font-mono text-xs text-[#BF00FF] font-bold">Requested</span>
                   </div>
                 </div>
                 <button
@@ -829,6 +931,89 @@ export default function Earnings() {
                   <span className="text-[10px] text-gray-400 mt-1 block">Minimum withdrawal: ₹100</span>
                 </label>
 
+                {withdrawAmountVal > 0 && (
+                  <div className="space-y-2">
+                    <span className="font-mono text-[9px] tracking-[0.2em] text-[#2D2D2D] block uppercase">WITHDRAWAL METHOD</span>
+                    <div className="grid grid-cols-2 gap-4">
+                      <label 
+                        className={`border-2 border-black rounded-xl p-3 flex flex-col cursor-pointer transition-all ${
+                          selectedMethod === "UPI" ? "bg-[#2CFF05]/10 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]" : "bg-white hover:bg-gray-50"
+                        }`}
+                        data-testid="withdraw-method-option-upi"
+                      >
+                        <div className="flex items-center gap-2 font-bold text-black text-xs">
+                          <input 
+                            type="radio" 
+                            name="selected_withdrawal_method" 
+                            value="UPI"
+                            checked={selectedMethod === "UPI"}
+                            onChange={(e) => setSelectedMethod(e.target.value)}
+                            className="w-4 h-4 accent-black"
+                          />
+                          <span>UPI</span>
+                        </div>
+                        <span className="text-[10px] text-gray-500 mt-1 font-mono">
+                          {upiFees ? `Est. Charge: ₹${(upiFees.transfer_charge + upiFees.gst).toFixed(2)}` : "Est. Charge: —"}
+                        </span>
+                      </label>
+
+                      <label 
+                        className={`border-2 border-black rounded-xl p-3 flex flex-col cursor-pointer transition-all ${
+                          selectedMethod === "BANK" ? "bg-[#2CFF05]/10 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]" : "bg-white hover:bg-gray-50"
+                        }`}
+                        data-testid="withdraw-method-option-bank"
+                      >
+                        <div className="flex items-center gap-2 font-bold text-black text-xs">
+                          <input 
+                            type="radio" 
+                            name="selected_withdrawal_method" 
+                            value="BANK"
+                            checked={selectedMethod === "BANK"}
+                            onChange={(e) => setSelectedMethod(e.target.value)}
+                            className="w-4 h-4 accent-black"
+                          />
+                          <span>Bank Account (IMPS)</span>
+                        </div>
+                        <span className="text-[10px] text-gray-500 mt-1 font-mono">
+                          {bankFees ? `Est. Charge: ₹${(bankFees.transfer_charge + bankFees.gst).toFixed(2)}` : "Est. Charge: —"}
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                {withdrawAmountVal > 0 && selectedFees && (
+                  <div className="border-2 border-black rounded-xl p-4 bg-gray-50 space-y-2 text-sm text-black">
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-600 font-medium">Withdrawal Amount</span>
+                      <span className="font-bold font-mono">₹{fmt(selectedFees.withdrawal_amount)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-gray-500">Razorpay Transfer Charges</span>
+                      <span className="font-mono text-gray-700">₹{selectedFees.transfer_charge.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="text-gray-500">GST on Transfer Charges</span>
+                      <span className="font-mono text-gray-700">₹{selectedFees.gst.toFixed(2)}</span>
+                    </div>
+                    <hr className="border-black/10 my-1" />
+                    <div className="flex justify-between items-center font-bold text-base">
+                      <span className="text-black">Amount You'll Receive</span>
+                      <span className="font-black font-mono text-[#BF00FF]">₹{selectedFees.net_amount.toFixed(2)}</span>
+                    </div>
+                    
+                    <div className="text-[10px] text-gray-500 leading-normal pt-1 border-t border-black/5 mt-2">
+                      OutClipped does not charge any withdrawal fee. The above deduction is the payment processing charge collected by Razorpay for transferring funds to your account.
+                    </div>
+                  </div>
+                )}
+
+                {methodMismatch && (
+                  <p className="text-[#FF0000] text-xs font-mono font-bold mt-1" data-testid="withdraw-method-mismatch-error">
+                    ⚠️ The selected method ({selectedMethod === "UPI" ? "UPI" : "Bank Transfer"}) does not match your configured payout details. Please configure it first.
+                  </p>
+                )}
+
                 {withdrawError && (
                   <p className="text-[#FF0000] text-xs font-mono font-bold mt-1" data-testid="withdraw-error">
                     ⚠️ {withdrawError}
@@ -837,7 +1022,7 @@ export default function Earnings() {
 
                 <button
                   type="submit"
-                  disabled={withdrawBusy}
+                  disabled={withdrawBusy || methodMismatch || withdrawAmountVal < 100}
                   className="oc-btn oc-btn-primary w-full mt-2"
                   data-testid="request-withdrawal-btn"
                 >

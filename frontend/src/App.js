@@ -9,11 +9,13 @@ import CampaignsRouter from "@/pages/CampaignsRouter";
 import CampaignDetail from "@/pages/CampaignDetail";
 import CampaignSubmissions from "@/pages/CampaignSubmissions";
 import CreateCampaign from "@/pages/CreateCampaign";
+import CampaignFunding from "@/pages/CampaignFunding";
 import Leaderboard from "@/pages/Leaderboard";
 import Resources from "@/pages/Resources";
 import Profile, { PublicProfile } from "@/pages/Profile";
 import ContactUs from "@/pages/ContactUs";
 import AdminDashboard from "@/pages/AdminDashboard";
+import CampaignSettlementDashboard from "@/pages/CampaignSettlementDashboard";
 import Talent from "@/pages/Talent";
 import Earnings from "@/pages/Earnings";
 import CreatorApply from "@/pages/CreatorApply";
@@ -49,6 +51,7 @@ function Router() {
       {/* Protected App Routes */}
       <Route path="/app/dashboard"     element={<Protected state={{ fromDashboard: true }}><AppLayout><DashboardRouter /></AppLayout></Protected>} />
       <Route path="/app/campaigns/new" element={<Protected role="CREATOR"><AppLayout><CreateCampaign /></AppLayout></Protected>} />
+      <Route path="/app/campaigns/:id/funding" element={<Protected role="CREATOR"><AppLayout><CampaignFunding /></AppLayout></Protected>} />
       <Route path="/app/resources"     element={<Protected><AppLayout><Resources /></AppLayout></Protected>} />
       <Route path="/app/talent"        element={<Protected role="CREATOR"><AppLayout><Talent /></AppLayout></Protected>} />
       <Route path="/app/earnings"      element={<Protected role="EDITOR"><AppLayout><Earnings /></AppLayout></Protected>} />
@@ -57,6 +60,7 @@ function Router() {
       <Route path="/app/social-verification" element={<Protected><AppLayout><SocialVerification /></AppLayout></Protected>} />
       <Route path="/admin" element={<Navigate to="/app/admin" replace />} />
       <Route path="/app/admin" element={<Protected role="ADMIN"><AppLayout><AdminDashboard /></AppLayout></Protected>} />
+      <Route path="/app/admin/settlements" element={<Protected role="ADMIN"><AppLayout><CampaignSettlementDashboard /></AppLayout></Protected>} />
       
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

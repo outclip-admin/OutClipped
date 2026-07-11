@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import {
   getCampaign,
   joinCampaign,
@@ -15,7 +15,9 @@ import {
   lbCampaign,
   ytFetch,
   uploadFile,
-  getVerificationStatus
+  getVerificationStatus,
+  createPaymentOrder,
+  verifyPaymentSignature
 } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { ArrowLeft, Upload, Play, Trophy, Youtube, Check, AlertCircle } from "lucide-react";
@@ -26,6 +28,7 @@ const statusColor = (status) => ({
   DRAFT: { bg: "#2D2D2D", fg: "#fff" },
   AWAITING_FUNDING: { bg: "#BF00FF", fg: "#fff" },
   ACTIVE: { bg: "#2CFF05", fg: "#000" },
+  PENDING_REVIEW: { bg: "#E5A93C", fg: "#000" },
   SETTLING: { bg: "#FF9900", fg: "#000" },
   COMPLETED: { bg: "#000", fg: "#2CFF05" },
   CANCELLED: { bg: "#FF0000", fg: "#fff" },
@@ -34,6 +37,7 @@ const statusColor = (status) => ({
 export default function CampaignDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuth();
   const [c, setC] = useState(null);
   const [clips, setClips] = useState([]);
@@ -43,6 +47,7 @@ export default function CampaignDetail() {
   const [showJoin, setShowJoin] = useState(false);
   const [showVerifyPrompt, setShowVerifyPrompt] = useState(false);
   const [showShortModal, setShowShortModal] = useState(false);
+  const [showCheckout, setShowCheckout] = useState(false);
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -90,6 +95,13 @@ export default function CampaignDetail() {
       if (timer5000.current) clearTimeout(timer5000.current);
     };
   }, [id]);
+
+  useEffect(() => {
+    if (c && location.state?.triggerCheckout) {
+      setShowCheckout(true);
+      navigate(location.pathname, { replace: true, state: {} });
+    }
+  }, [c, location.state]);
 
   if (loading) {
     if (showTimeout) {
@@ -250,6 +262,47 @@ export default function CampaignDetail() {
               <p className="text-sm text-[#2D2D2D] mt-1">Admin manually verifies bank transfers before activation.</p>
             </div>
           )}
+          {isCreator && c.status === "DRAFT" && (
+            <div className="mt-4 p-4 border-2 border-black rounded-lg bg-[#FAF0FF]" data-testid="draft-notice">
+              <p className="font-display font-black">Campaign is in DRAFT status.</p>
+              <p className="text-sm text-[#2D2D2D] mt-1">It must be funded before activation to make it visible to editors.</p>
+              <button 
+                onClick={() => navigate(`/app/campaigns/${id}/funding`)} 
+                className="oc-btn oc-btn-primary mt-3 text-xs py-1.5"
+                data-testid="proceed-to-funding-banner-btn"
+              >
+                Proceed to Funding
+              </button>
+            </div>
+          )}
+          {c.status === "PENDING_REVIEW" && (
+            <div className="mt-4 p-4 border-2 border-black rounded-lg bg-[#FAF0FF]" data-testid="review-pending-notice">
+              {isCreator ? (
+                <div className="space-y-1">
+                  <p className="font-display font-black text-black text-base">Campaign is under review.</p>
+                  <p className="text-sm text-[#2D2D2D]">
+                    Our team is verifying campaign results before settlement.
+                  </p>
+                  <p className="text-xs font-mono font-bold mt-2 text-[#BF00FF]">
+                    Typical review time: 24–48 hours.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <p className="font-display font-black text-black text-base">Settlement Pending</p>
+                  <p className="text-sm text-[#2D2D2D]">
+                    Your earnings are currently being verified.
+                  </p>
+                  <p className="text-sm text-[#2D2D2D]">
+                    Wallet credit will happen once the review is completed.
+                  </p>
+                  <p className="text-xs font-mono font-bold mt-2 text-[#BF00FF]">
+                    Typical review time: 24–48 hours.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
           {c.creator && <p className="text-[#2D2D2D] mt-3">by {c.creator.name}</p>}
           <div className="mt-6 grid grid-cols-2 md:grid-cols-4 gap-4">
             <div><p className="font-mono text-[10px] text-[#2D2D2D]">BOUNTY POOL</p><p className="font-display font-black text-2xl">₹{fmt(c.bounty_pool)}</p></div>
@@ -340,8 +393,8 @@ export default function CampaignDetail() {
             </button>
           )}
           {isCreator && c.status === "DRAFT" && (
-            <button onClick={handlePublish} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="publish-btn">
-              {busy ? "Publishing…" : "Publish & Submit UTR"}
+            <button onClick={() => navigate(`/app/campaigns/${id}/funding`)} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="publish-btn">
+              Proceed to Funding
             </button>
           )}
           {isAdmin && c.status === "AWAITING_FUNDING" && (
@@ -349,9 +402,9 @@ export default function CampaignDetail() {
               {busy ? "Activating..." : "Verify Funding & Activate"}
             </button>
           )}
-          {isAdmin && c.status === "ACTIVE" && (
+          {isAdmin && c.status === "PENDING_REVIEW" && (
             <button onClick={handleStartSettlement} disabled={busy} className="oc-btn oc-btn-secondary w-full" data-testid="start-settlement-btn">
-              {busy ? "Settling..." : "Start Settlement"}
+              {busy ? "Settling..." : "Approve & Settle"}
             </button>
           )}
           {isCreator && c.status === "DRAFT" && (
@@ -400,6 +453,7 @@ export default function CampaignDetail() {
       )}
       {tab === "BRIEF" && <BriefView brief={c.brief || {}} clipGuidelines={c.clip_guidelines} />}
       {tab === "ASSETS" && <AssetsView assets={c.assets || {}} sourceUrls={c.source_video_urls || []} />}
+
 
 
       {showSubmit && <SubmitClipModal campaign={c} onClose={() => setShowSubmit(false)} onDone={async () => { setShowSubmit(false); await refresh(); }} />}
@@ -916,3 +970,5 @@ const SubmitShortModal = ({ campaignId, onClose, onDone }) => {
     </div>
   );
 };
+
+

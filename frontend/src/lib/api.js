@@ -81,6 +81,7 @@ export const getVerificationStatus = () => api.get("/social/verification-status"
 export const cashout = (data) => api.post("/wallet/cashout", data).then(r => r.data);
 export const getWithdrawals = () => api.get("/wallet/withdrawals").then(r => r.data);
 export const verifyAccount = () => api.post("/wallet/verify-account").then(r => r.data);
+export const calculateFees = (amount, method) => api.get("/wallet/calculate-fees", { params: { amount, method } }).then(r => r.data);
 export const adminGetOverview = () => api.get("/admin/overview").then(r => r.data);
 export const adminGetCreators = () => api.get("/admin/creators").then(r => r.data);
 export const adminGetEditors = () => api.get("/admin/editors").then(r => r.data);
@@ -88,5 +89,13 @@ export const adminSuspendUser = (userId) => api.post(`/admin/users/${userId}/sus
 export const adminListWithdrawalRequests = (status) => api.get("/admin/withdrawal-requests", { params: { status } }).then(r => r.data);
 export const adminSetWithdrawalStatus = (requestId, status) => api.post(`/admin/withdrawal-requests/${requestId}/status`, { status }).then(r => r.data);
 export const adminListAllCampaigns = (status) => api.get("/admin/campaigns", { params: { status } }).then(r => r.data);
+export const createPaymentOrder = (campaignId) => api.post("/payments/create-order", { campaign_id: campaignId }).then(r => r.data);
+export const verifyPaymentSignature = (data) => api.post("/payments/verify", data).then(r => r.data);
+export const createCampaignPaymentOrder = (campaignId) => api.post(`/campaigns/${campaignId}/create-payment-order`).then(r => r.data);
+export const verifyCampaignPayment = (campaignId, data) => api.post(`/campaigns/${campaignId}/verify-payment`, data).then(r => r.data);
+export const adminListSettlements = () => api.get("/admin/settlements").then(r => r.data);
+export const adminGetSettlementWorkspace = (campaignId) => api.get(`/admin/settlements/${campaignId}/workspace`).then(r => r.data);
+export const adminReviewEditor = (campaignId, editorId, status, rejectionReason) => api.post(`/admin/settlements/${campaignId}/review`, { editor_id: editorId, status, rejection_reason: rejectionReason }).then(r => r.data);
+export const adminFinalizeSettlement = (campaignId) => api.post(`/admin/settlements/${campaignId}/finalize`).then(r => r.data);
 
 

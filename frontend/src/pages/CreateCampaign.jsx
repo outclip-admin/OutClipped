@@ -66,20 +66,20 @@ export default function CreateCampaign() {
         source_video_urls: drive_links,
       };
       const c = await createCampaign(payload);
-      if (publish) {
-        await publishCampaign(c.campaign_id);
-        alert("Your campaign has been submitted for review and is awaiting activation.");
-      }
       await refresh();
-      navigate(`/app/campaigns/${c.campaign_id}`);
+      if (publish) {
+        navigate(`/app/campaigns/${c.campaign_id}/funding`);
+      } else {
+        navigate(`/app/campaigns/${c.campaign_id}`);
+      }
     } catch (e) {
       alert(e.response?.data?.detail || "Failed");
     } finally { setBusy(false); }
   };
 
-  const PLATFORM_FEE_RATE = 0.15; // keep in sync with backend PLATFORM_FEE env (default 15%)
+  const PLATFORM_FEE_RATE = 0.15; // 15% platform fee added on top
   const fee = (form.bounty_pool || 0) * PLATFORM_FEE_RATE;
-  const net = (form.bounty_pool || 0) - fee;
+  const totalPayable = (form.bounty_pool || 0) + fee;
   // Per-campaign OCV value: bounty_pool / target_ocv (target_ocv = bounty_pool * 10)
   const ocvRate = (form.bounty_pool || 0) > 0 ? 1 / 10 : null; // ₹ per OCV for this campaign
   const canPublish = true;
@@ -203,19 +203,19 @@ export default function CreateCampaign() {
 
             {/* Fund split */}
             <div className="grid md:grid-cols-3 gap-3" data-testid="fund-split">
-              <Pill label="CAMPAIGN BUDGET" value={`₹${fmt(form.bounty_pool)}`} bg="#000" fg="#fff" />
-              <Pill label="PLATFORM FEE (15%)" value={`₹${fmt(fee)}`} bg="#2D2D2D" fg="#fff" />
-              <Pill label="NET EDITOR POOL (85%)" value={`₹${fmt(net)}`} bg="#2CFF05" fg="#000" />
+              <Pill label="CAMPAIGN AMOUNT" value={`₹${fmt(form.bounty_pool)}`} bg="#000" fg="#fff" />
+              <Pill label="PLATFORM SERVICE FEE (15%)" value={`₹${fmt(fee)}`} bg="#2D2D2D" fg="#fff" />
+              <Pill label="TOTAL PAYABLE" value={`₹${fmt(totalPayable)}`} bg="#2CFF05" fg="#000" />
             </div>
 
             <div className="p-4 border-2 border-black rounded-lg bg-[#F8F8F8] space-y-4">
               <div>
-                <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D] uppercase font-bold">Manual Campaign Approval</p>
+                <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D] uppercase font-bold">Campaign Checkout & Payment</p>
                 <p className="text-sm text-[#2D2D2D] mt-2">
-                  Upon publishing, your campaign will be submitted to the Outclipped administrators for manual review and activation. 
+                  Upon proceeding, you will check out and pay the total campaign fee.
                 </p>
                 <p className="text-sm text-[#2D2D2D] mt-1 font-bold">
-                  No payment details, proof of transfer, or UTR transaction reference codes are required at this stage.
+                  India payments use Razorpay for instant activation. International campaigns are handled manually.
                 </p>
               </div>
               {form.bounty_pool < 1000 && (
@@ -235,7 +235,7 @@ export default function CreateCampaign() {
           <>
             <button onClick={() => submit(false)} disabled={busy || !form.title || form.bounty_pool < 1000} className="oc-btn oc-btn-ghost" data-testid="save-draft">Save as draft</button>
             <button onClick={() => submit(true)} disabled={busy || !form.title || form.bounty_pool < 1000} className="oc-btn oc-btn-primary" data-testid="publish-now">
-              {busy ? "Publishing…" : "Publish for Review"}
+              {busy ? "Proceeding…" : "Pay & Publish"}
             </button>
           </>
         )}
