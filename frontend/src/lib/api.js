@@ -97,5 +97,10 @@ export const adminListSettlements = () => api.get("/admin/settlements").then(r =
 export const adminGetSettlementWorkspace = (campaignId) => api.get(`/admin/settlements/${campaignId}/workspace`).then(r => r.data);
 export const adminReviewEditor = (campaignId, editorId, status, rejectionReason) => api.post(`/admin/settlements/${campaignId}/review`, { editor_id: editorId, status, rejection_reason: rejectionReason }).then(r => r.data);
 export const adminFinalizeSettlement = (campaignId) => api.post(`/admin/settlements/${campaignId}/finalize`).then(r => r.data);
+export const adminListSettlementReports = () => api.get("/admin/settlement-reports").then(r => r.data);
+export const adminListWithdrawals = () => api.get("/admin/withdrawals").then(r => r.data);
 
-
+// Notifications
+export const getNotifications = () => api.get("/notifications").then(r => r.data);
+export const markNotificationRead = (id) => api.post(`/notifications/${id}/read`).then(r => r.data);
+export const markAllNotificationsRead = () => api.post("/notifications/read-all").then(r => r.data);

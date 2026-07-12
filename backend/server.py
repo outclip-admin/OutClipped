@@ -435,6 +435,69 @@ def fetch_youtube_stats_batch(video_ids: list[str]) -> tuple[dict[str, dict], bo
         logger.warning(f"YouTube batch fetch failed: {e}")
         return {}, False
 
+# ---------------- Notifications ----------------
+_MISSING_TABLE_MSG = "NOTIFICATIONS TABLE MISSING: Please run backend/create_notifications_table.sql migration. Notification was NOT stored."
+
+def add_notification(user_id: str, n_type: str, title: str, description: str = "", related_entity: dict = None):
+    """Insert a notification into the notifications table. Logs a loud error if the table is missing (no JSONB fallback)."""
+    nid = new_id("notif")
+    rec = {
+        "notification_id": nid,
+        "user_id": user_id,
+        "type": n_type,
+        "title": title,
+        "description": description,
+        "related_entity": related_entity or {},
+        "is_read": False,
+        "created_at": now_iso(),
+    }
+    try:
+        supabase.table("notifications").insert(rec).execute()
+    except Exception as e:
+        err_str = str(e)
+        if "PGRST204" in err_str or "PGRST205" in err_str or "relation" in err_str or "does not exist" in err_str or "42P01" in err_str or "schema cache" in err_str:
+            logger.error(_MISSING_TABLE_MSG)
+            return None
+        else:
+            logger.warning(f"Notification insert failed: {e}")
+    return nid
+
+def get_notifications(user_id: str) -> list:
+    """Fetch notifications for a user from the notifications table. Raises error if migration missing."""
+    try:
+        resp = supabase.table("notifications").select("*").eq("user_id", user_id).order("created_at", desc=True).limit(100).execute()
+        return resp.data or []
+    except Exception as e:
+        err_str = str(e)
+        if "PGRST204" in err_str or "PGRST205" in err_str or "relation" in err_str or "does not exist" in err_str or "42P01" in err_str or "schema cache" in err_str:
+            raise HTTPException(500, "Notifications table missing. Please run the migration to create the notifications table.")
+        logger.warning(f"Notification fetch failed: {e}")
+        raise
+
+def mark_notification_read(user_id: str, notification_id: str) -> bool:
+    """Mark a single notification as read. Raises error if notifications table missing."""
+    try:
+        supabase.table("notifications").update({"is_read": True}).eq("notification_id", notification_id).eq("user_id", user_id).execute()
+        return True
+    except Exception as e:
+        err_str = str(e)
+        if "PGRST204" in err_str or "PGRST205" in err_str or "relation" in err_str or "does not exist" in err_str or "42P01" in err_str or "schema cache" in err_str:
+            raise HTTPException(500, "Notifications table missing. Please run the migration to create the notifications table.")
+        logger.warning(f"mark_notification_read failed: {e}")
+        raise
+
+def mark_all_notifications_read(user_id: str) -> bool:
+    """Mark all notifications as read for a user. Raises error if notifications table missing."""
+    try:
+        supabase.table("notifications").update({"is_read": True}).eq("user_id", user_id).eq("is_read", False).execute()
+        return True
+    except Exception as e:
+        err_str = str(e)
+        if "PGRST204" in err_str or "PGRST205" in err_str or "relation" in err_str or "does not exist" in err_str or "42P01" in err_str or "schema cache" in err_str:
+            raise HTTPException(500, "Notifications table missing. Please run the migration to create the notifications table.")
+        logger.warning(f"mark_all_notifications_read failed: {e}")
+        raise
+
 # ---------------- Auth ----------------
 async def get_current_user(request: Request,
                            session_token: Optional[str] = Cookie(None),
@@ -518,6 +581,7 @@ class StartYouTubeVerificationIn(BaseModel):
     youtube_channel: str
 class CashoutIn(BaseModel):
     amount: float
+    simulate_failure: Optional[bool] = None
 
 class CampaignStatusIn(BaseModel):
     status: str
@@ -1049,6 +1113,96 @@ def calculate_razorpay_payout_charge(amount: float, mode: str) -> float:
     return round(calc["transfer_charge"] + calc["gst"], 2)
 
 
+def create_razorpay_payout(user: dict, bank_details: dict, amount: float, payout_method: str, withdrawal_id: str) -> dict:
+    key_id = os.environ.get("RAZORPAY_KEY_ID")
+    key_secret = os.environ.get("RAZORPAY_KEY_SECRET")
+    rz_acc = os.environ.get("RAZORPAYX_ACCOUNT_NUMBER")
+    
+    is_mock = not key_id or not key_secret or key_id == "placeholder_key" or key_secret == "placeholder_secret"
+    if is_mock:
+        return {
+            "payout_id": f"pout_mock_{uuid.uuid4().hex[:12]}",
+            "status": "processed" if amount == 1.0 else "processing",
+            "utr": "UTR_MOCK_VERIFY" if amount == 1.0 else None
+        }
+        
+    # 1. Contact Creation/Lookup
+    socials = user.get("socials") or {}
+    contact_id = bank_details.get("razorpay_contact_id")
+    if not contact_id:
+        c_resp = requests.post(
+            "https://api.razorpay.com/v1/contacts",
+            auth=(key_id, key_secret),
+            json={
+                "name": user.get("name") or user.get("username") or "Editor Payout",
+                "email": user.get("email"),
+                "type": "employee",
+                "reference_id": user["user_id"]
+            },
+            timeout=15
+        )
+        c_resp.raise_for_status()
+        contact_id = c_resp.json()["id"]
+        bank_details["razorpay_contact_id"] = contact_id
+        socials["bank_details"] = bank_details
+        supabase.table("users").update({"socials": socials}).eq("user_id", user["user_id"]).execute()
+        
+    # 2. Fund Account Lookup/Creation
+    fund_account_id = bank_details.get("razorpay_fund_account_id")
+    if not fund_account_id:
+        if payout_method == "UPI":
+            fa_payload = {
+                "contact_id": contact_id,
+                "account_type": "vpa",
+                "vpa": {"address": bank_details["upi_id"]}
+            }
+        else:
+            fa_payload = {
+                "contact_id": contact_id,
+                "account_type": "bank_account",
+                "bank_account": {
+                    "name": bank_details.get("bank_account_name") or user.get("name") or "Account Holder",
+                    "ifsc": bank_details["bank_ifsc"],
+                    "account_number": bank_details["bank_account_number"]
+                }
+            }
+        fa_resp = requests.post(
+            "https://api.razorpay.com/v1/fund_accounts",
+            auth=(key_id, key_secret),
+            json=fa_payload,
+            timeout=15
+        )
+        fa_resp.raise_for_status()
+        fund_account_id = fa_resp.json()["id"]
+        bank_details["razorpay_fund_account_id"] = fund_account_id
+        socials["bank_details"] = bank_details
+        supabase.table("users").update({"socials": socials}).eq("user_id", user["user_id"]).execute()
+        
+    # 3. Create Payout
+    p_resp = requests.post(
+        "https://api.razorpay.com/v1/payouts",
+        auth=(key_id, key_secret),
+        json={
+            "account_number": rz_acc or "placeholder_account",
+            "fund_account_id": fund_account_id,
+            "amount": int(round(amount * 100)),
+            "currency": "INR",
+            "mode": "UPI" if payout_method == "UPI" else "IMPS",
+            "purpose": "payout",
+            "queue_if_low_balance": True,
+            "reference_id": withdrawal_id
+        },
+        timeout=15
+    )
+    p_resp.raise_for_status()
+    p_data = p_resp.json()
+    return {
+        "payout_id": p_data["id"],
+        "status": p_data.get("status"),
+        "utr": p_data.get("utr")
+    }
+
+
 @api.post("/wallet/cashout")
 async def cashout(
     payload: CashoutIn,
@@ -1059,6 +1213,29 @@ async def cashout(
     user = await get_current_user(request, session_token, authorization)
     if user.get("role") != "EDITOR":
         raise HTTPException(403, "Editor account required")
+        
+    amt = float(payload.amount)
+    if amt <= 0:
+        raise HTTPException(400, "Amount must be > 0")
+        
+    if amt < 100.0:
+        raise HTTPException(400, "Minimum withdrawal amount is ₹100.")
+        
+    bal = float(user.get("wallet_balance") or 0.0)
+    if amt > bal:
+        raise HTTPException(400, f"Insufficient balance. Available: ₹{bal:.2f}")
+
+    # 1. Check active concurrent withdrawals (Requested/Processing state)
+    active_resp = (
+        supabase.table("withdrawals")
+        .select("status")
+        .eq("user_id", user["user_id"])
+        .neq("amount", 1.0)
+        .in_("status", ["Requested", "Processing", "PENDING", "PROCESSING"])
+        .execute()
+    )
+    if active_resp.data:
+        raise HTTPException(400, "A withdrawal request is already processing. Please wait until it completes.")
         
     socials = user.get("socials") or {}
     bank_details = socials.get("bank_details")
@@ -1076,18 +1253,7 @@ async def cashout(
     if not bank_details.get("verified"):
         raise HTTPException(400, "Payout account is not verified. Please verify your payout details first.")
         
-    amt = float(payload.amount)
-    if amt <= 0:
-        raise HTTPException(400, "Amount must be > 0")
-        
-    if amt < 100.0:
-        raise HTTPException(400, "Minimum withdrawal amount is ₹100.")
-        
-    bal = float(user.get("wallet_balance") or 0.0)
-    if amt > bal:
-        raise HTTPException(400, f"Insufficient balance. Available: ₹{bal:.2f}")
-        
-    # Calculate payout charges using the reusable fee calculator layer
+    # Calculate payout charges
     from backend.fee_calculator import calculate_payout_fees
     calc = calculate_payout_fees(amt, payout_method)
     charge = calc["transfer_charge"]
@@ -1095,115 +1261,106 @@ async def cashout(
     net_amt = calc["net_amount"]
     
     if net_amt <= 0:
-        raise HTTPException(400, f"Withdrawal amount ₹{amt} is too low to cover Razorpay charges of ₹{charge} + GST of ₹{gst}.")
+        raise HTTPException(400, f"Withdrawal amount ₹{amt} is too low to cover Razorpay charges.")
         
-    key_id = os.environ.get("RAZORPAY_KEY_ID")
-    key_secret = os.environ.get("RAZORPAY_KEY_SECRET")
-    rz_acc = os.environ.get("RAZORPAYX_ACCOUNT_NUMBER")
-    
-    is_mock = not key_id or not key_secret or key_id == "placeholder_key" or key_secret == "placeholder_secret"
-    
-    withdrawal_id = new_id("wd")
-    db_status = "Requested"
-    payout_id = f"pout_mock_{uuid.uuid4().hex[:12]}"
-    payment_ref = None
-    
-    if not is_mock:
-        try:
-            # 1. Contact Creation/Lookup
-            contact_id = bank_details.get("razorpay_contact_id")
-            if not contact_id:
-                c_resp = requests.post(
-                    "https://api.razorpay.com/v1/contacts",
-                    auth=(key_id, key_secret),
-                    json={
-                        "name": user.get("name") or user.get("username") or "Editor Payout",
-                        "email": user.get("email"),
-                        "type": "employee",
-                        "reference_id": user["user_id"]
-                    },
-                    timeout=15
-                )
-                c_resp.raise_for_status()
-                contact_id = c_resp.json()["id"]
-                bank_details["razorpay_contact_id"] = contact_id
-                socials["bank_details"] = bank_details
-                supabase.table("users").update({"socials": socials}).eq("user_id", user["user_id"]).execute()
-                
-            # 2. Fund Account Lookup/Creation
-            fund_account_id = bank_details.get("razorpay_fund_account_id")
-            if not fund_account_id:
-                if payout_method == "UPI":
-                    fa_payload = {
-                        "contact_id": contact_id,
-                        "account_type": "vpa",
-                        "vpa": {"address": bank_details["upi_id"]}
-                    }
-                else:
-                    fa_payload = {
-                        "contact_id": contact_id,
-                        "account_type": "bank_account",
-                        "bank_account": {
-                            "name": bank_details.get("bank_account_name") or user.get("name") or "Account Holder",
-                            "ifsc": bank_details["bank_ifsc"],
-                            "account_number": bank_details["bank_account_number"]
-                        }
-                    }
-                fa_resp = requests.post(
-                    "https://api.razorpay.com/v1/fund_accounts",
-                    auth=(key_id, key_secret),
-                    json=fa_payload,
-                    timeout=15
-                )
-                fa_resp.raise_for_status()
-                fund_account_id = fa_resp.json()["id"]
-                bank_details["razorpay_fund_account_id"] = fund_account_id
-                socials["bank_details"] = bank_details
-                supabase.table("users").update({"socials": socials}).eq("user_id", user["user_id"]).execute()
-                
-            # 3. Create Payout
-            p_resp = requests.post(
-                "https://api.razorpay.com/v1/payouts",
-                auth=(key_id, key_secret),
-                json={
-                    "account_number": rz_acc or "placeholder_account",
-                    "fund_account_id": fund_account_id,
-                    "amount": int(round(net_amt * 100)),
-                    "currency": "INR",
-                    "mode": "UPI" if payout_method == "UPI" else "IMPS",
-                    "purpose": "payout",
-                    "queue_if_low_balance": True,
-                    "reference_id": withdrawal_id
-                },
-                timeout=15
-            )
-            p_resp.raise_for_status()
-            p_data = p_resp.json()
-            payout_id = p_data["id"]
-            rz_status = p_data.get("status")
-            
-            if rz_status == "processed":
-                db_status = "Paid"
-                payment_ref = p_data.get("utr") or "UTR_SUCCESS"
-            elif rz_status in ("failed", "rejected"):
-                db_status = "Failed"
-            elif rz_status in ("processing", "queued"):
-                db_status = "Processing"
-            else:
-                db_status = "Requested"
-                
-        except Exception as payout_err:
-            print("RAZORPAY PAYOUT CREATION ERROR:", str(payout_err))
-            raise HTTPException(500, f"Failed to process Razorpay payout: {str(payout_err)}")
-            
-    else:
-        # Mock mode: status is Requested
-        payout_id = f"pout_mock_{uuid.uuid4().hex[:12]}"
-        db_status = "Requested"
-        
+    # 2. Deduct wallet balance first
     new_balance = round(bal - amt, 2)
     supabase.table("users").update({"wallet_balance": new_balance}).eq("user_id", user["user_id"]).execute()
     
+    withdrawal_id = new_id("wd")
+    payout_id = f"pout_mock_{uuid.uuid4().hex[:12]}"
+    db_status = "Requested"
+    payment_ref = None
+    
+    # 3. Execute Payout
+    try:
+        if payload.simulate_failure:
+            raise Exception("Mocked Razorpay payout failure")
+            
+        p_res = create_razorpay_payout(user, bank_details, amt, payout_method, withdrawal_id)
+        payout_id = p_res["payout_id"]
+        rz_status = p_res["status"]
+        payment_ref = p_res.get("utr")
+        
+        if rz_status == "processed":
+            db_status = "Paid"
+            payment_ref = payment_ref or "UTR_SUCCESS"
+        elif rz_status in ("failed", "rejected"):
+            db_status = "Failed"
+            raise Exception(f"Razorpay payout status was rejected: {rz_status}")
+        elif rz_status in ("processing", "queued"):
+            db_status = "Processing"
+        else:
+            db_status = "Requested"
+            
+    except Exception as payout_err:
+        logger.warning(f"Razorpay payout failed. Restoring wallet balance. Error: {str(payout_err)}")
+        # Restore wallet balance!
+        supabase.table("users").update({"wallet_balance": bal}).eq("user_id", user["user_id"]).execute()
+        
+        # Mark withdrawal FAILED in database
+        failed_rec = {
+            "withdrawal_id": withdrawal_id,
+            "user_id": user["user_id"],
+            "amount": round(amt, 2),
+            "status": "Failed",
+            "razorpay_payout_id": payout_id,
+            "payment_reference": f"FAILED: {str(payout_err)}",
+            "payout_method": payout_method,
+            "fee_amount": charge,
+            "gst_amount": gst,
+            "net_amount": net_amt,
+            "created_at": now_iso()
+        }
+        try:
+            supabase.table("withdrawals").insert(failed_rec).execute()
+        except Exception:
+            # Legacy insert for Failed
+            legacy_rec = {
+                "withdrawal_id": withdrawal_id,
+                "user_id": user["user_id"],
+                "amount": round(amt, 2),
+                "status": "REJECTED",
+                "razorpay_payout_id": f"Failed:{payout_method}",
+                "payment_reference": f"FAILED: {str(payout_err)}",
+                "created_at": now_iso()
+            }
+            supabase.table("withdrawals").insert(legacy_rec).execute()
+            
+        add_notification(
+            user_id=user["user_id"],
+            n_type="WITHDRAWAL_FAILED",
+            title="Withdrawal Failed",
+            description=f"Your withdrawal request of ₹{amt:.2f} failed: {str(payout_err)}",
+            related_entity={"type": "wallet"}
+        )
+        raise HTTPException(400, f"Withdrawal execution failed: {str(payout_err)}")
+
+    # 4. Create Transaction Record on success
+    tx_rec = {
+        "tx_id": new_id("tx"),
+        "user_id": user["user_id"],
+        "type": "WITHDRAWAL",
+        "amount": amt,
+        "description": f"Withdrawal request of ₹{amt} ({payout_method})",
+        "razorpay_payment_id": payout_id,
+        "created_at": now_iso()
+    }
+    try:
+        supabase.table("transactions").insert(tx_rec).execute()
+    except Exception as tx_err:
+        tx_err_str = str(tx_err)
+        if "constraint" in tx_err_str or "transactions_type_check" in tx_err_str or "23514" in tx_err_str:
+            logger.warning("WITHDRAWAL type constraint failed. Retrying transaction insert with type PAYOUT.")
+            tx_rec["type"] = "PAYOUT"
+            try:
+                supabase.table("transactions").insert(tx_rec).execute()
+            except Exception:
+                pass # Accept missing table/unmigrated schema
+        else:
+            raise tx_err
+
+    # 5. Insert Withdrawal Request Record
     rec = {
         "withdrawal_id": withdrawal_id,
         "user_id": user["user_id"],
@@ -1217,18 +1374,15 @@ async def cashout(
         "net_amount": net_amt,
         "created_at": now_iso()
     }
-    
     try:
         supabase.table("withdrawals").insert(rec).execute()
     except Exception as e:
         if "PGRST204" in str(e) or "payout_method" in str(e) or "fee_amount" in str(e) or "23514" in str(e) or "constraint" in str(e):
-            # Fallback for unmigrated database
             legacy_status = "PENDING"
             if db_status == "Paid":
                 legacy_status = "PAID"
             elif db_status == "Failed":
                 legacy_status = "REJECTED"
-                
             legacy_rec = {
                 "withdrawal_id": withdrawal_id,
                 "user_id": user["user_id"],
@@ -1244,6 +1398,13 @@ async def cashout(
             raise
 
     res_rec = map_withdrawal_db_row(dict(rec))
+    add_notification(
+        user_id=user["user_id"],
+        n_type="WITHDRAWAL_REQUESTED",
+        title="Withdrawal Requested",
+        description=f"Your withdrawal request of ₹{amt:.2f} has been submitted (status: {db_status}).",
+        related_entity={"type": "wallet"}
+    )
     return {
         "ok": True,
         "withdrawal": res_rec,
@@ -1278,32 +1439,133 @@ async def verify_account(
     if not bank_details:
         raise HTTPException(400, "Payout account does not exist. Please configure payout details first.")
         
+    payout_method = bank_details.get("payout_method") or "UPI"
+    
     bal = float(user.get("wallet_balance") or 0.0)
     if bal < 1.0:
         raise HTTPException(400, "Insufficient balance for verification. Required: ₹1.00")
         
-    # Deduct ₹1 from editor's wallet
+    # 1. Deduct ₹1 first
     new_balance = round(bal - 1.0, 2)
     supabase.table("users").update({"wallet_balance": new_balance}).eq("user_id", user["user_id"]).execute()
     
-    # Mark verified = True in socials bank_details
+    withdrawal_id = new_id("verify")
+    payout_id = "VERIFICATION_DEDUCTION"
+    payment_ref = "VERIFICATION_COMPLETED"
+    db_status = "Paid"
+    
+    # 2. Call Razorpay
+    try:
+        p_res = create_razorpay_payout(user, bank_details, 1.0, payout_method, withdrawal_id)
+        payout_id = p_res["payout_id"]
+        rz_status = p_res["status"]
+        payment_ref = p_res.get("utr") or "VERIFICATION_COMPLETED"
+        
+        if rz_status in ("failed", "rejected"):
+            raise Exception(f"Verification payout rejected: {rz_status}")
+        elif rz_status in ("processing", "queued"):
+            db_status = "Processing"
+        else:
+            db_status = "Paid"
+            
+    except Exception as payout_err:
+        logger.warning(f"Verification transfer failed. Restoring wallet balance. Error: {str(payout_err)}")
+        # Restore balance!
+        supabase.table("users").update({"wallet_balance": bal}).eq("user_id", user["user_id"]).execute()
+        
+        # Mark verification as Failed
+        failed_rec = {
+            "withdrawal_id": withdrawal_id,
+            "user_id": user["user_id"],
+            "amount": 1.0,
+            "status": "Failed",
+            "razorpay_payout_id": payout_id,
+            "payment_reference": f"FAILED: {str(payout_err)}",
+            "payout_method": payout_method,
+            "fee_amount": 0.0,
+            "gst_amount": 0.0,
+            "net_amount": 1.0,
+            "created_at": now_iso()
+        }
+        try:
+            supabase.table("withdrawals").insert(failed_rec).execute()
+        except Exception:
+            # Legacy fallback
+            legacy_rec = {
+                "withdrawal_id": withdrawal_id,
+                "user_id": user["user_id"],
+                "amount": 1.0,
+                "status": "REJECTED",
+                "razorpay_payout_id": f"Failed:{payout_method}",
+                "payment_reference": f"FAILED: {str(payout_err)}",
+                "created_at": now_iso()
+            }
+            supabase.table("withdrawals").insert(legacy_rec).execute()
+            
+        raise HTTPException(400, f"Account verification payout failed: {str(payout_err)}")
+        
+    # 3. Mark verified = True in socials bank_details on success
     bank_details["verified"] = True
     socials["bank_details"] = bank_details
     supabase.table("users").update({"socials": socials}).eq("user_id", user["user_id"]).execute()
     
-    # Record a Wallet Transaction in withdrawals table
-    withdrawal_id = new_id("verify")
+    # 4. Create Transaction Record
+    tx_rec = {
+        "tx_id": new_id("tx"),
+        "user_id": user["user_id"],
+        "type": "VERIFICATION",
+        "amount": 1.0,
+        "description": "Account verification transfer",
+        "razorpay_payment_id": payout_id,
+        "created_at": now_iso()
+    }
+    try:
+        supabase.table("transactions").insert(tx_rec).execute()
+    except Exception as tx_err:
+        tx_err_str = str(tx_err)
+        if "constraint" in tx_err_str or "transactions_type_check" in tx_err_str or "23514" in tx_err_str:
+            logger.warning("VERIFICATION type constraint failed. Retrying transaction insert with type PAYOUT.")
+            tx_rec["type"] = "PAYOUT"
+            try:
+                supabase.table("transactions").insert(tx_rec).execute()
+            except Exception:
+                pass # Accept missing table/unmigrated schema
+        else:
+            raise tx_err
+            
+    # 5. Insert Withdrawal/Verification Record
     rec = {
         "withdrawal_id": withdrawal_id,
         "user_id": user["user_id"],
         "amount": 1.0,
-        "status": "PAID",
-        "razorpay_payout_id": "VERIFICATION_DEDUCTION",
-        "payment_reference": "VERIFICATION_COMPLETED",
+        "status": db_status,
+        "razorpay_payout_id": payout_id,
+        "payment_reference": payment_ref,
+        "payout_method": payout_method,
+        "fee_amount": 0.0,
+        "gst_amount": 0.0,
+        "net_amount": 1.0,
         "created_at": now_iso()
     }
-    supabase.table("withdrawals").insert(rec).execute()
-    
+    try:
+        supabase.table("withdrawals").insert(rec).execute()
+    except Exception as e:
+        if "PGRST204" in str(e) or "payout_method" in str(e) or "fee_amount" in str(e) or "23514" in str(e) or "constraint" in str(e):
+            legacy_status = "PAID" if db_status == "Paid" else "PENDING"
+            legacy_rec = {
+                "withdrawal_id": withdrawal_id,
+                "user_id": user["user_id"],
+                "amount": 1.0,
+                "status": legacy_status,
+                "razorpay_payout_id": f"{db_status}:{payout_method}" if payout_id.startswith("pout_mock") else payout_id,
+                "payment_reference": payment_ref,
+                "created_at": now_iso()
+            }
+            supabase.table("withdrawals").insert(legacy_rec).execute()
+            rec = legacy_rec
+        else:
+            raise
+            
     return {
         "ok": True,
         "remaining_balance": new_balance,
@@ -1326,10 +1588,71 @@ async def list_withdrawals(
         .execute()
     )
     docs = resp.data or []
+    
+    # Query REFUND transactions from transactions table
+    try:
+        tx_resp = (
+            supabase.table("transactions")
+            .select("*")
+            .eq("user_id", user["user_id"])
+            .eq("type", "REFUND")
+            .execute()
+        )
+        tx_list = tx_resp.data or []
+        for tx in tx_list:
+            docs.append({
+                "withdrawal_id": tx["tx_id"],
+                "user_id": tx["user_id"],
+                "amount": float(tx["amount"]),
+                "status": "Paid",
+                "razorpay_payout_id": tx.get("razorpay_payment_id") or "REFUND_TX",
+                "payment_reference": "REFUND_COMPLETED",
+                "payout_method": "WALLET",
+                "fee_amount": 0.0,
+                "gst_amount": 0.0,
+                "net_amount": float(tx["amount"]),
+                "created_at": tx["created_at"]
+            })
+    except Exception as tx_err:
+        logger.warning(f"Could not load refund transactions: {str(tx_err)}")
+        
+    # Sort merged docs by created_at descending
+    docs.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     return [map_withdrawal_db_row(dict(row)) for row in docs]
 
 
+# ---------------- Notification API Endpoints ----------------
+@api.get("/notifications")
+async def list_notifications(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    notifs = get_notifications(user["user_id"])
+    unread_count = sum(1 for n in notifs if not n.get("is_read"))
+    return {"notifications": notifs, "unread_count": unread_count}
 
+@api.post("/notifications/{notification_id}/read")
+async def read_notification(
+    notification_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    ok = mark_notification_read(user["user_id"], notification_id)
+    return {"ok": ok}
+
+@api.post("/notifications/read-all")
+async def read_all_notifications(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    ok = mark_all_notifications_read(user["user_id"])
+    return {"ok": ok}
 
 
 @api.post("/creator/apply")
@@ -1683,6 +2006,13 @@ async def publish_campaign(
         "published_at": now_iso()
     }
     supabase.table("campaigns").update(upd).eq("campaign_id", campaign_id).execute()
+    add_notification(
+        user_id=campaign.get("creator_id"),
+        n_type="CAMPAIGN_PUBLISHED",
+        title="Campaign Published",
+        description=f"Your campaign '{campaign.get('title')}' has been published and is awaiting funding approval.",
+        related_entity={"type": "campaign", "id": campaign_id}
+    )
     return {"ok": True, "campaign_id": campaign_id, "status": "PENDING_PAYMENT", "escrow_order_id": payload["payment_reference"]}
 
 @api.post("/campaigns/{campaign_id}/cancel")
@@ -1807,6 +2137,13 @@ async def complete_campaign_and_credit_wallets(campaign_id: str) -> dict:
         new_balance = round(float(user.get("wallet_balance") or 0) + amount, 2)
         new_total = round(float(user.get("total_earnings") or 0) + amount, 2)
         supabase.table("users").update({"wallet_balance": new_balance, "total_earnings": new_total}).eq("user_id", editor_id).execute()
+        add_notification(
+            user_id=editor_id,
+            n_type="WALLET_CREDITED",
+            title="Wallet Credited",
+            description=f"Your wallet has been credited with ₹{amount:.2f} for campaign '{campaign.get('title')}'!",
+            related_entity={"type": "wallet"}
+        )
         
         payouts.append({
             "editor_id": editor_id,
@@ -1819,6 +2156,13 @@ async def complete_campaign_and_credit_wallets(campaign_id: str) -> dict:
     supabase.table("campaigns").update({
         "status": "COMPLETED",
     }).eq("campaign_id", campaign_id).execute()
+    add_notification(
+        user_id=campaign.get("creator_id"),
+        n_type="SETTLEMENT_COMPLETED",
+        title="Settlement Completed",
+        description=f"Settlement for campaign '{campaign.get('title')}' is now complete.",
+        related_entity={"type": "campaign", "id": campaign_id}
+    )
 
     return {
         "ok": True,
@@ -2113,6 +2457,23 @@ async def admin_set_withdrawal_status(
     )
     editor_after = editor_after_resp.data or {}
     print("[DEBUG] User after withdrawal update:", editor_after)
+
+    if status == "PAID":
+        add_notification(
+            user_id=withdrawal["user_id"],
+            n_type="WITHDRAWAL_SUCCESSFUL",
+            title="Withdrawal Successful",
+            description=f"Your withdrawal of ₹{amount:.2f} has been processed and paid successfully.",
+            related_entity={"type": "wallet"}
+        )
+    else:
+        add_notification(
+            user_id=withdrawal["user_id"],
+            n_type="WITHDRAWAL_FAILED",
+            title="Withdrawal Rejected",
+            description=f"Your withdrawal request of ₹{amount:.2f} has been rejected by the admin. Funds have been restored to your wallet.",
+            related_entity={"type": "wallet"}
+        )
 
     return {"ok": True, "request_id": request_id, "status": status}
 
@@ -2496,6 +2857,21 @@ async def admin_funding_decision(
     else:
         upd = {"status": "DRAFT"}
     supabase.table("campaigns").update(upd).eq("campaign_id", campaign_id).execute()
+    if payload.decision == "APPROVE":
+        add_notification(
+            user_id=campaign.get("creator_id"),
+            n_type="CAMPAIGN_PAYMENT",
+            title="Campaign Payment Successful",
+            description=f"Your payment of ₹{total_payable:.2f} for campaign '{campaign.get('title')}' has been verified.",
+            related_entity={"type": "campaign", "id": campaign_id}
+        )
+        add_notification(
+            user_id=campaign.get("creator_id"),
+            n_type="CAMPAIGN_STARTED",
+            title="Campaign Started",
+            description=f"Your campaign '{campaign.get('title')}' is now ACTIVE and open for submissions.",
+            related_entity={"type": "campaign", "id": campaign_id}
+        )
     return {"ok": True, "campaign_id": campaign_id, "decision": payload.decision}
 
 
@@ -3162,7 +3538,7 @@ async def recompute_campaign(campaign_id: str):
         .execute()
 
     # Check if ACTIVE campaign reached 100% Target OCV (target = bounty_pool * 10)
-    camp_resp = supabase.table("campaigns").select("status, bounty_pool").eq("campaign_id", campaign_id).single().execute()
+    camp_resp = supabase.table("campaigns").select("status, bounty_pool, creator_id, title").eq("campaign_id", campaign_id).single().execute()
     camp_data = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
     if camp_data and camp_data.get("status") == "ACTIVE":
         bounty = float(camp_data.get("bounty_pool") or 0.0)
@@ -3172,6 +3548,20 @@ async def recompute_campaign(campaign_id: str):
                 supabase.table("campaigns").update({
                     "status": "PENDING_REVIEW"
                 }).eq("campaign_id", campaign_id).execute()
+                add_notification(
+                    user_id=camp_data.get("creator_id"),
+                    n_type="CAMPAIGN_REACHED_TARGET",
+                    title="Campaign Reached 100% OCV",
+                    description=f"Your campaign '{camp_data.get('title')}' has accumulated 100% of the target OCV!",
+                    related_entity={"type": "campaign", "id": campaign_id}
+                )
+                add_notification(
+                    user_id=camp_data.get("creator_id"),
+                    n_type="CAMPAIGN_UNDER_REVIEW",
+                    title="Campaign Under Review",
+                    description=f"Your campaign '{camp_data.get('title')}' is now under review for settlement.",
+                    related_entity={"type": "campaign", "id": campaign_id}
+                )
             except Exception as e:
                 if "23514" in str(e) or "constraint" in str(e):
                     # Fallback for unmigrated database
@@ -3179,6 +3569,20 @@ async def recompute_campaign(campaign_id: str):
                         "status": "DRAFT",
                         "escrow_order_id": "PENDING_REVIEW"
                     }).eq("campaign_id", campaign_id).execute()
+                    add_notification(
+                        user_id=camp_data.get("creator_id"),
+                        n_type="CAMPAIGN_REACHED_TARGET",
+                        title="Campaign Reached 100% OCV",
+                        description=f"Your campaign '{camp_data.get('title')}' has accumulated 100% of the target OCV!",
+                        related_entity={"type": "campaign", "id": campaign_id}
+                    )
+                    add_notification(
+                        user_id=camp_data.get("creator_id"),
+                        n_type="CAMPAIGN_UNDER_REVIEW",
+                        title="Campaign Under Review",
+                        description=f"Your campaign '{camp_data.get('title')}' is now under review for settlement.",
+                        related_entity={"type": "campaign", "id": campaign_id}
+                    )
                 else:
                     raise
 
@@ -4126,129 +4530,149 @@ async def add_verified_youtube(
 ):
     """Verify a YouTube channel and add it to the editor's verified channels list."""
     user = await get_current_user(request, session_token, authorization)
-    channel = fetch_youtube_channel(payload.youtube_channel)
-
-    if not channel:
-        raise HTTPException(
-            400,
-            "Could not resolve YouTube channel."
-        )
-
-    db_code = user.get("yt_verification_code")
-
-    if not db_code:
-        raise HTTPException(
-            400,
-            "Generate a verification code first."
-        )
-
-    if ":" in db_code:
-        verification_code, ch_id = db_code.split(":", 1)
-    else:
-        verification_code = db_code
-        ch_id = None
-
-    # Fetch channel description via YouTube Data API (if API key is set)
-    description = ""
-    api_key = os.getenv("YOUTUBE_API_KEY")
-    if api_key:
-        # If ch_id wasn't stored/resolved during start step, try to resolve it now
-        if not ch_id and channel.get("handle"):
-            try:
-                h_val = channel.get("handle")
-                if h_val and not h_val.startswith("@"):
-                    h_val = f"@{h_val}"
-                resp = requests.get(
-                    "https://www.googleapis.com/youtube/v3/channels",
-                    params={"part": "snippet", "forHandle": h_val, "key": api_key},
-                    timeout=5,
-                )
-                resp.raise_for_status()
-                channel_data = resp.json()
-                items = channel_data.get("items", [])
-                if items:
-                    ch_id = items[0].get("id")
-                    channel["channel_id"] = ch_id
-                    description = items[0]["snippet"].get("description", "")
-                    snippet = items[0]["snippet"]
-                    if snippet.get("title"):
-                        channel["title"] = snippet["title"]
-                    if snippet.get("thumbnails", {}).get("default", {}).get("url"):
-                        channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
-            except Exception as e:
-                logger.warning(f"Failed to resolve channel via forHandle: {e}")
-        elif ch_id:
-            try:
-                resp = requests.get(
-                    "https://www.googleapis.com/youtube/v3/channels",
-                    params={"part": "snippet", "id": ch_id, "key": api_key},
-                    timeout=5,
-                )
-                resp.raise_for_status()
-                channel_data = resp.json()
-                items = channel_data.get("items", [])
-                if items:
-                    description = items[0]["snippet"].get("description", "")
-                    snippet = items[0]["snippet"]
-                    if snippet.get("title"):
-                        channel["title"] = snippet["title"]
-                    if snippet.get("thumbnails", {}).get("default", {}).get("url"):
-                        channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
-                    channel["channel_id"] = ch_id
-            except Exception as e:
-                logger.debug(f"YT verification debug: entered_handle={channel.get('handle')}, resolved_channel_id={ch_id}, verification_code={verification_code}, description_len={len(description)}, description_repr={repr(description)}, code_in_description={verification_code in description}") 
-                logger.warning(f"Failed to fetch channel description: {e}")
-    else:
-        if not ch_id:
-            ch_id = channel.get("channel_id")
-
-    # Log debug information
-    logger.debug(
-        f"YT verification debug: entered_handle={channel.get('handle')}, resolved_channel_id={ch_id}, verification_code={verification_code}, description_repr={repr(description)}, code_in_description={verification_code in description}"
-    )
-    if verification_code not in description:
-        raise HTTPException(400, "Verification code not found in channel description.")
-
-    # Check duplicate across all users
+    user_id = user["user_id"]
     try:
-        users_resp = supabase.table("users").select("user_id, verified_yt_channels").execute()
-        all_users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", []) or []
-        ch_handle = (channel.get("handle") or "").lower()
-        for u in all_users:
-            u_channels = u.get("verified_yt_channels") or []
-            for uc in u_channels:
-                if (ch_id and uc.get("channel_id") == ch_id) or \
-                   (ch_handle and (uc.get("handle") or "").lower() == ch_handle):
-                    raise HTTPException(400, "This channel is already verified.")
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning(f"Error checking duplicate channel verification: {e}")
+        channel = fetch_youtube_channel(payload.youtube_channel)
 
-    channels = list(user.get("verified_yt_channels") or [])
-    
-    # Deduplicate within user's own list just in case
-    existing_ids = {c.get("channel_id") for c in channels if c.get("channel_id")}
-    existing_handles = {(c.get("handle") or "").lower() for c in channels}
-    if ch_id and ch_id in existing_ids:
-        raise HTTPException(400, "This channel is already verified.")
-    if channel.get("handle") and channel["handle"].lower() in existing_handles:
-        raise HTTPException(400, "This channel is already verified.")
+        if not channel:
+            raise HTTPException(
+                400,
+                "Could not resolve YouTube channel."
+            )
 
-    channel["channel_id"] = ch_id
-    channel["verified_at"] = now_iso()
-    channel["id"] = new_id("ytch")
-    channels.append(channel)
+        db_code = user.get("yt_verification_code")
 
-    supabase.table("users").update({
-        "verified_yt_channels": channels,
-        "yt_verification_code": None
-    }).eq(
-        "user_id",
-        user["user_id"]
-    ).execute()
+        if not db_code:
+            raise HTTPException(
+                400,
+                "Generate a verification code first."
+            )
 
-    return {"ok": True, "channel": channel}
+        if ":" in db_code:
+            verification_code, ch_id = db_code.split(":", 1)
+        else:
+            verification_code = db_code
+            ch_id = None
+
+        # Fetch channel description via YouTube Data API (if API key is set)
+        description = ""
+        api_key = os.getenv("YOUTUBE_API_KEY")
+        if api_key:
+            # If ch_id wasn't stored/resolved during start step, try to resolve it now
+            if not ch_id and channel.get("handle"):
+                try:
+                    h_val = channel.get("handle")
+                    if h_val and not h_val.startswith("@"):
+                        h_val = f"@{h_val}"
+                    resp = requests.get(
+                        "https://www.googleapis.com/youtube/v3/channels",
+                        params={"part": "snippet", "forHandle": h_val, "key": api_key},
+                        timeout=5,
+                    )
+                    resp.raise_for_status()
+                    channel_data = resp.json()
+                    items = channel_data.get("items", [])
+                    if items:
+                        ch_id = items[0].get("id")
+                        channel["channel_id"] = ch_id
+                        description = items[0]["snippet"].get("description", "")
+                        snippet = items[0]["snippet"]
+                        if snippet.get("title"):
+                            channel["title"] = snippet["title"]
+                        if snippet.get("thumbnails", {}).get("default", {}).get("url"):
+                            channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
+                except Exception as e:
+                    logger.warning(f"Failed to resolve channel via forHandle: {e}")
+            elif ch_id:
+                try:
+                    resp = requests.get(
+                        "https://www.googleapis.com/youtube/v3/channels",
+                        params={"part": "snippet", "id": ch_id, "key": api_key},
+                        timeout=5,
+                    )
+                    resp.raise_for_status()
+                    channel_data = resp.json()
+                    items = channel_data.get("items", [])
+                    if items:
+                        description = items[0]["snippet"].get("description", "")
+                        snippet = items[0]["snippet"]
+                        if snippet.get("title"):
+                            channel["title"] = snippet["title"]
+                        if snippet.get("thumbnails", {}).get("default", {}).get("url"):
+                            channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
+                        channel["channel_id"] = ch_id
+                except Exception as e:
+                    logger.debug(f"YT verification debug: entered_handle={channel.get('handle')}, resolved_channel_id={ch_id}, verification_code={verification_code}, description_len={len(description)}, description_repr={repr(description)}, code_in_description={verification_code in description}") 
+                    logger.warning(f"Failed to fetch channel description: {e}")
+        else:
+            if not ch_id:
+                ch_id = channel.get("channel_id")
+
+        # Log debug information
+        logger.debug(
+            f"YT verification debug: entered_handle={channel.get('handle')}, resolved_channel_id={ch_id}, verification_code={verification_code}, description_repr={repr(description)}, code_in_description={verification_code in description}"
+        )
+        if verification_code not in description:
+            raise HTTPException(400, "Verification code not found in channel description.")
+
+        # Check duplicate across all users
+        try:
+            users_resp = supabase.table("users").select("user_id, verified_yt_channels").execute()
+            all_users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", []) or []
+            ch_handle = (channel.get("handle") or "").lower()
+            for u in all_users:
+                u_channels = u.get("verified_yt_channels") or []
+                for uc in u_channels:
+                    if (ch_id and uc.get("channel_id") == ch_id) or \
+                       (ch_handle and (uc.get("handle") or "").lower() == ch_handle):
+                        raise HTTPException(400, "This channel is already verified.")
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"Error checking duplicate channel verification: {e}")
+
+        channels = list(user.get("verified_yt_channels") or [])
+        
+        # Deduplicate within user's own list just in case
+        existing_ids = {c.get("channel_id") for c in channels if c.get("channel_id")}
+        existing_handles = {(c.get("handle") or "").lower() for c in channels}
+        if ch_id and ch_id in existing_ids:
+            raise HTTPException(400, "This channel is already verified.")
+        if channel.get("handle") and channel["handle"].lower() in existing_handles:
+            raise HTTPException(400, "This channel is already verified.")
+
+        channel["channel_id"] = ch_id
+        channel["verified_at"] = now_iso()
+        channel["id"] = new_id("ytch")
+        channels.append(channel)
+
+        supabase.table("users").update({
+            "verified_yt_channels": channels,
+            "yt_verification_code": None
+        }).eq(
+            "user_id",
+            user_id
+        ).execute()
+
+        add_notification(
+            user_id=user_id,
+            n_type="SOCIAL_VERIFIED",
+            title="Social Account Verified",
+            description=f"Your YouTube channel '{channel.get('title', payload.youtube_channel)}' was verified successfully!",
+            related_entity={"type": "social"}
+        )
+
+        return {"ok": True, "channel": channel}
+    except Exception as exc:
+        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+        add_notification(
+            user_id=user_id,
+            n_type="SOCIAL_VERIFICATION_FAILED",
+            title="Social Verification Failed",
+            description=f"Verification failed: {detail}",
+            related_entity={"type": "social"}
+        )
+        raise exc
 
 @api.post("/social/start-youtube-verification")
 async def start_youtube_verification(
@@ -4830,6 +5254,20 @@ async def verify_campaign_payment(
         if payload.razorpay_payment_id:
             PROCESSED_PAYMENTS.add(payload.razorpay_payment_id)
         
+    add_notification(
+        user_id=campaign.get("creator_id"),
+        n_type="CAMPAIGN_PAYMENT",
+        title="Campaign Payment Successful",
+        description=f"Your payment for campaign '{campaign.get('title')}' has been verified.",
+        related_entity={"type": "campaign", "id": campaign_id}
+    )
+    add_notification(
+        user_id=campaign.get("creator_id"),
+        n_type="CAMPAIGN_STARTED",
+        title="Campaign Started",
+        description=f"Your campaign '{campaign.get('title')}' is now ACTIVE and open for submissions.",
+        related_entity={"type": "campaign", "id": campaign_id}
+    )
     return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE"}
 
 @api.post("/payments/webhook")
@@ -4903,6 +5341,36 @@ class SettlementReviewIn(BaseModel):
     editor_id: str
     status: str
     rejection_reason: Optional[str] = None
+
+@api.get("/admin/withdrawals")
+async def admin_list_withdrawals(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    # Query all withdrawals from database, order by created_at desc
+    resp = (
+        supabase.table("withdrawals")
+        .select("*, user:users(username, email)")
+        .order("created_at", desc=True)
+        .limit(1000)
+        .execute()
+    )
+    docs = resp.data or []
+    
+    out = []
+    for row in docs:
+        clean = map_withdrawal_db_row(dict(row))
+        u_info = row.get("user") or {}
+        clean["username"] = u_info.get("username") or "Unknown"
+        clean["email"] = u_info.get("email") or ""
+        out.append(clean)
+        
+    return out
+
 
 @api.get("/admin/settlements")
 async def admin_list_pending_reviews(
@@ -5153,6 +5621,11 @@ async def admin_finalize_settlement(
     if not campaign:
         raise HTTPException(404, "Campaign not found")
     campaign = map_db_campaign(campaign)
+    
+    # Idempotency check: Cannot settle twice
+    if campaign.get("status") == "COMPLETED" or campaign.get("escrow_order_id") == "COMPLETED":
+        raise HTTPException(400, "Campaign settlement has already been completed.")
+        
     if campaign.get("status") != "PENDING_REVIEW":
         raise HTTPException(400, "Campaign must be in PENDING_REVIEW status to finalize settlement")
         
@@ -5175,9 +5648,8 @@ async def admin_finalize_settlement(
     target_ocv = bounty * 10.0
     ocv_val = campaign_ocv_value(bounty, target_ocv)
     
-    transfers = []
-    approved_ids = []
-    rejected_ids = []
+    approved_list = []
+    rejected_list = []
     total_paid = 0.0
     
     for p in participations:
@@ -5187,110 +5659,231 @@ async def admin_finalize_settlement(
         if review_st == "APPROVED":
             ed_ocv = editor_ocv.get(ed_id, 0.0)
             amount = round(min(ed_ocv * ocv_val, bounty), 2)
-            transfers.append({
+            approved_list.append({
                 "editor_id": ed_id,
                 "participation_id": p["participation_id"],
-                "amount": amount,
-                "ocv": ed_ocv
+                "amount": amount
             })
-            approved_ids.append(ed_id)
             total_paid += amount
         elif review_st == "REJECTED":
-            rejected_ids.append(ed_id)
+            rejected_list.append(ed_id)
             
+    settlement_id = new_id("set")
+    
+    # Try atomic database-level Supabase RPC first
     try:
-        settlement_id = new_id("set")
-        payouts_log = []
+        rpc_payload = {
+            "p_campaign_id": campaign_id,
+            "p_admin_id": user["user_id"],
+            "p_settlement_id": settlement_id,
+            "p_approved_editors": approved_list,
+            "p_rejected_editors": rejected_list
+        }
+        res = supabase.rpc("finalize_settlement_v2", rpc_payload).execute()
+        if hasattr(res, "error") and res.error:
+            raise Exception(str(res.error))
+            
+        logger.info(f"Settlement RPC finalized successfully: {res.data}")
+        add_notification(
+            user_id=campaign.get("creator_id"),
+            n_type="SETTLEMENT_COMPLETED",
+            title="Settlement Completed",
+            description=f"Settlement for campaign '{campaign.get('title')}' is now complete.",
+            related_entity={"type": "campaign", "id": campaign_id}
+        )
+        for item in approved_list:
+            add_notification(
+                user_id=item["editor_id"],
+                n_type="WALLET_CREDITED",
+                title="Wallet Credited",
+                description=f"Your wallet has been credited with ₹{item['amount']:.2f} for campaign '{campaign.get('title')}'!",
+                related_entity={"type": "wallet"}
+            )
+        return {
+            "ok": True,
+            "settlement_id": settlement_id,
+            "total_paid": total_paid,
+            "approved_editors_count": len(approved_list),
+            "rejected_editors_count": len(rejected_list)
+        }
         
-        for tr in transfers:
-            u_res = supabase.table("users").select("wallet_balance,total_earnings").eq("user_id", tr["editor_id"]).single().execute()
-            usr = u_res.data
-            if not usr:
-                raise RuntimeError(f"User {tr['editor_id']} not found")
-                
-            new_bal = round(float(usr.get("wallet_balance") or 0.0) + tr["amount"], 2)
-            new_tot = round(float(usr.get("total_earnings") or 0.0) + tr["amount"], 2)
-            supabase.table("users").update({
-                "wallet_balance": new_bal,
-                "total_earnings": new_tot
-            }).eq("user_id", tr["editor_id"]).execute()
+    except Exception as rpc_err:
+        logger.warning(f"RPC settlement failed or missing: {rpc_err}. Falling back to Python transaction logic.")
+        
+        # Fallback Python-level settlement logic (if RPC is not registered)
+        # Fetch current wallet balances to prepare for rollback
+        approved_editor_ids = [item["editor_id"] for item in approved_list]
+        original_balances = {}
+        for ed_id in approved_editor_ids:
+            u_res = supabase.table("users").select("wallet_balance, total_earnings").eq("user_id", ed_id).single().execute()
+            original_balances[ed_id] = u_res.data
             
-            supabase.table("transactions").insert({
-                "tx_id": new_id("tx"),
-                "user_id": tr["editor_id"],
-                "type": "PAYOUT",
-                "amount": tr["amount"],
-                "campaign_id": campaign_id,
-                "description": f"Campaign payout for '{campaign['title']}'",
-                "created_at": now_iso()
-            }).execute()
-            
-            supabase.table("participations").update({
-                "payout_status": "COMPLETED",
-                "payment_reference": "TRANSFERRED",
-                "payout_amount": tr["amount"],
-                "paid_at": now_iso()
-            }).eq("participation_id", tr["participation_id"]).execute()
-            
-            payouts_log.append({
-                "editor_id": tr["editor_id"],
-                "amount": tr["amount"],
-                "ocv": tr["ocv"]
-            })
-            
-        for rej_id in rejected_ids:
-            supabase.table("participations").update({
-                "payout_status": "COMPLETED",
-                "payment_reference": "REJECTED",
-                "payout_amount": 0.00
-            }).eq("campaign_id", campaign_id).eq("editor_id", rej_id).execute()
-            
+        success_payouts = []
         try:
-            supabase.table("settlement_logs").insert({
+            # 1. Update users wallet & total_earnings
+            for item in approved_list:
+                ed_id = item["editor_id"]
+                amt = item["amount"]
+                orig = original_balances[ed_id]
+                new_bal = round(float(orig.get("wallet_balance") or 0.0) + amt, 2)
+                new_earn = round(float(orig.get("total_earnings") or 0.0) + amt, 2)
+                
+                # Update
+                supabase.table("users").update({"wallet_balance": new_bal, "total_earnings": new_earn}).eq("user_id", ed_id).execute()
+                success_payouts.append(ed_id)
+                
+                # 2. Insert transaction
+                tx = {
+                    "tx_id": new_id("tx"),
+                    "user_id": ed_id,
+                    "type": "SETTLEMENT",
+                    "amount": amt,
+                    "campaign_id": campaign_id,
+                    "description": f"Settlement reward for campaign {campaign_id}. Settlement ID: {settlement_id}",
+                    "razorpay_payment_id": settlement_id,
+                    "created_at": now_iso()
+                }
+                try:
+                    supabase.table("transactions").insert(tx).execute()
+                except Exception as tx_err:
+                    tx_err_str = str(tx_err)
+                    if "constraint" in tx_err_str or "transactions_type_check" in tx_err_str or "23514" in tx_err_str:
+                        logger.warning(f"SETTLEMENT type check constraint failed. Retrying transaction insert with type PAYOUT.")
+                        tx["type"] = "PAYOUT"
+                        supabase.table("transactions").insert(tx).execute()
+                    else:
+                        raise tx_err
+                
+                # 3. Mark payout status
+                supabase.table("participations").update({
+                    "payout_status": "COMPLETED",
+                    "payment_reference": "APPROVED",
+                    "payout_amount": amt,
+                    "paid_at": now_iso()
+                }).eq("participation_id", item["participation_id"]).execute()
+                
+            # 4. Process rejected editors
+            for ed_id in rejected_list:
+                supabase.table("participations").update({
+                    "payout_status": "COMPLETED",
+                    "payment_reference": "REJECTED",
+                    "payout_amount": 0.00
+                }).eq("campaign_id", campaign_id).eq("editor_id", ed_id).execute()
+                
+            # 5. Set campaign status to COMPLETED
+            try:
+                supabase.table("campaigns").update({"status": "COMPLETED", "escrow_order_id": "COMPLETED"}).eq("campaign_id", campaign_id).execute()
+            except Exception:
+                # Legacy compatibility mapping
+                supabase.table("campaigns").update({"status": "DRAFT", "escrow_order_id": "COMPLETED"}).eq("campaign_id", campaign_id).execute()
+                
+            # 6. Insert settlement report
+            settlement_rec = {
                 "settlement_id": settlement_id,
                 "campaign_id": campaign_id,
-                "total_ocv": sum(editor_ocv.values()),
-                "bounty_pool": bounty,
-                "net_pool": bounty,
-                "platform_fee": float(campaign.get("platform_fee_amount") or 0.0),
-                "payouts": payouts_log,
+                "admin_id": user["user_id"],
+                "approved_editors": len(approved_list),
+                "rejected_editors": len(rejected_list),
+                "total_paid": total_paid,
                 "created_at": now_iso(),
-                "settled_by": user["user_id"]
-            }).execute()
-        except Exception as log_err:
-            logger.warning(f"Could not insert into settlement_logs: {log_err}. Saving to campaign brief instead.")
-            current_brief = campaign.get("brief") or {}
-            if not isinstance(current_brief, dict):
-                current_brief = {}
-            current_brief["settlement"] = {
-                "settlement_id": settlement_id,
-                "total_ocv": sum(editor_ocv.values()),
-                "bounty_pool": bounty,
-                "net_pool": bounty,
-                "platform_fee": float(campaign.get("platform_fee_amount") or 0.0),
-                "payouts": payouts_log,
-                "created_at": now_iso(),
-                "settled_by": user["user_id"]
+                "metadata": {
+                    "approved_editors_list": approved_list,
+                    "rejected_editors_list": rejected_list
+                }
             }
-            supabase.table("campaigns").update({
-                "brief": current_brief
-            }).eq("campaign_id", campaign_id).execute()
-        
-        supabase.table("campaigns").update({
-            "status": "COMPLETED"
-        }).eq("campaign_id", campaign_id).execute()
-        
-    except Exception as e:
-        logger.error(f"Settlement failed midway: {e}")
-        raise HTTPException(500, f"Settlement failed: {str(e)}")
-        
+            try:
+                supabase.table("settlements").insert(settlement_rec).execute()
+            except Exception as se:
+                logger.warning(f"Could not insert settlement report (table 'settlements' might not exist): {se}")
+                
+        except Exception as err:
+            logger.error(f"Settlement failed. Rolling back changes: {err}")
+            # Rollback: restore original user balances
+            for ed_id in success_payouts:
+                orig = original_balances[ed_id]
+                supabase.table("users").update({
+                    "wallet_balance": orig["wallet_balance"],
+                    "total_earnings": orig["total_earnings"]
+                }).eq("user_id", ed_id).execute()
+                
+            # Rollback: delete transactions
+            supabase.table("transactions").delete().eq("razorpay_payment_id", settlement_id).execute()
+            
+            # Rollback: reset participations payout_status
+            for item in approved_list:
+                supabase.table("participations").update({
+                    "payout_status": "PENDING",
+                    "payment_reference": "APPROVED"
+                }).eq("campaign_id", campaign_id).eq("editor_id", item["editor_id"]).execute()
+            for ed_id in rejected_list:
+                supabase.table("participations").update({
+                    "payout_status": "PENDING",
+                    "payment_reference": "REJECTED"
+                }).eq("campaign_id", campaign_id).eq("editor_id", ed_id).execute()
+                
+            raise HTTPException(400, f"Settlement failed and was rolled back: {err}")
+            
+    add_notification(
+        user_id=campaign.get("creator_id"),
+        n_type="SETTLEMENT_COMPLETED",
+        title="Settlement Completed",
+        description=f"Settlement for campaign '{campaign.get('title')}' is now complete.",
+        related_entity={"type": "campaign", "id": campaign_id}
+    )
+    for item in approved_list:
+        add_notification(
+            user_id=item["editor_id"],
+            n_type="WALLET_CREDITED",
+            title="Wallet Credited",
+            description=f"Your wallet has been credited with ₹{item['amount']:.2f} for campaign '{campaign.get('title')}'!",
+            related_entity={"type": "wallet"}
+        )
     return {
         "ok": True,
         "settlement_id": settlement_id,
         "total_paid": total_paid,
-        "approved_editors_count": len(approved_ids),
-        "rejected_editors_count": len(rejected_ids)
+        "approved_editors_count": len(approved_list),
+        "rejected_editors_count": len(rejected_list)
     }
+
+@api.get("/admin/settlement-reports")
+async def list_settlement_reports(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    try:
+        res = supabase.table("settlements").select("*").order("created_at", desc=True).execute()
+        reports = res.data or []
+    except Exception as e:
+        logger.warning(f"settlements table read failed (table may not exist yet): {e}")
+        reports = []
+        
+    enriched = []
+    for r in reports:
+        camp_res = supabase.table("campaigns").select("title, creator_id, bounty_pool").eq("campaign_id", r["campaign_id"]).single().execute()
+        camp = camp_res.data
+        if not camp:
+            continue
+            
+        creator_res = supabase.table("users").select("name, username").eq("user_id", camp["creator_id"]).execute()
+        creator = creator_res.data[0] if creator_res.data else {}
+        
+        r["campaign_title"] = camp["title"]
+        r["campaign_budget"] = camp["bounty_pool"]
+        r["creator_name"] = creator.get("name") or creator.get("username") or "Unknown"
+        
+        # Admin info
+        admin_res = supabase.table("users").select("name, username").eq("user_id", r["admin_id"]).execute()
+        admin = admin_res.data[0] if admin_res.data else {}
+        r["admin_name"] = admin.get("name") or admin.get("username") or "Admin"
+        
+        enriched.append(r)
+        
+    return enriched
 
 # ---------------- Mount ----------------
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { getEarnings, saveBankDetails, getWithdrawals, cashout, verifyAccount, calculateFees } from "@/lib/api";
 import { Wallet as WalletIcon, ArrowUpRight, Receipt, CheckCircle2, AlertCircle, Check, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/contexts/AuthContext";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtDate = (iso) => {
@@ -13,15 +14,19 @@ const fmtDate = (iso) => {
 
 export default function Earnings() {
   const { toast } = useToast();
+  const { user } = useAuth();
   const [data, setData] = useState(null);
   const [withdrawals, setWithdrawals] = useState([]);
   const [withdrawAmt, setWithdrawAmt] = useState("");
   const [withdrawError, setWithdrawError] = useState(null);
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [withdrawalSubmitted, setWithdrawalSubmitted] = useState(null);
+  const [selectedReceipt, setSelectedReceipt] = useState(null);
   const [isEditingBank, setIsEditingBank] = useState(false);
   const [showWithdrawDrawer, setShowWithdrawDrawer] = useState(false);
   const [confirmUpiId, setConfirmUpiId] = useState("");
+  const [confirmBankAccountNumber, setConfirmBankAccountNumber] = useState("");
+  const [showWithdrawConfirm, setShowWithdrawConfirm] = useState(false);
   const [selectedMethod, setSelectedMethod] = useState("UPI");
   const [upiFees, setUpiFees] = useState(null);
   const [bankFees, setBankFees] = useState(null);
@@ -116,6 +121,7 @@ export default function Earnings() {
           bank_ifsc: res.bank_ifsc || "",
         });
         setConfirmUpiId(res.upi_id || "");
+        setConfirmBankAccountNumber(res.bank_account_number || "");
       }
     } catch (e) {
       console.error(e);
@@ -167,6 +173,14 @@ export default function Earnings() {
         setMessage({ err: true, text: "Account number cannot be blank." });
         return;
       }
+      if (!confirmBankAccountNumber || !confirmBankAccountNumber.trim()) {
+        setMessage({ err: true, text: "Please confirm your account number." });
+        return;
+      }
+      if (bankForm.bank_account_number.trim() !== confirmBankAccountNumber.trim()) {
+        setMessage({ err: true, text: "Account numbers do not match." });
+        return;
+      }
       if (!bankForm.bank_ifsc || !bankForm.bank_ifsc.trim()) {
         setMessage({ err: true, text: "IFSC cannot be blank." });
         return;
@@ -189,7 +203,7 @@ export default function Earnings() {
     }
   };
 
-  const handleWithdraw = async (e) => {
+  const handleWithdraw = (e) => {
     e.preventDefault();
     setWithdrawError(null);
 
@@ -215,11 +229,17 @@ export default function Earnings() {
       return;
     }
 
+    setShowWithdrawConfirm(true);
+  };
+
+  const executeWithdrawal = async () => {
+    const amt = parseFloat(withdrawAmt);
     setWithdrawBusy(true);
+    setShowWithdrawConfirm(false);
     try {
       const res = await cashout({ amount: amt });
       if (res.ok) {
-        setWithdrawalSubmitted({ amount: amt });
+        setWithdrawalSubmitted(res.withdrawal);
         setWithdrawAmt("");
         toast({
           title: "Withdrawal Request Submitted",
@@ -370,6 +390,7 @@ export default function Earnings() {
         timestamp: w.created_at || w.date,
         details: isVerification ? "Account Verification Check" : `Withdrawal Transfer (${w.method || "UPI"})`,
         reference: w.reference_number || w.payment_reference || "—",
+        raw: w
       });
     });
   }
@@ -388,6 +409,10 @@ export default function Earnings() {
   }
   ledger.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
 
+  const hasActiveWithdrawal = withdrawals && withdrawals.some(w => 
+    w.amount > 1.0 && (w.status === "Requested" || w.status === "Processing" || w.status === "PENDING" || w.status === "PROCESSING")
+  );
+
   const withdrawAmountVal = parseFloat(withdrawAmt) || 0;
 
   return (
@@ -402,55 +427,45 @@ export default function Earnings() {
       {/* TOP GRID: WALLET HERO & STATS */}
       <div className="grid md:grid-cols-3 gap-6">
         
-        {/* WALLET HERO (2cols on md) */}
-        <div className="relative overflow-hidden bg-gradient-to-br from-[#0F0F10] to-[#1D1D20] border-2 border-black rounded-3xl p-8 text-white flex flex-col justify-between h-64 md:col-span-2 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all hover:translate-y-[-2px] hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]">
-          <div className="flex justify-between items-start">
-            <div className="space-y-1">
-              <span className="font-mono text-[9px] uppercase tracking-[0.25em] text-gray-400">OUTCLIPPED PLATINUM CARD</span>
-              <div className="w-10 h-8 bg-gradient-to-r from-amber-400 to-amber-200 rounded-md border border-black/20 relative overflow-hidden flex items-center justify-center opacity-80">
-                <div className="grid grid-cols-3 gap-1 w-full h-full p-1">
-                  {[...Array(9)].map((_, i) => (
-                    <div key={i} className="border-r border-b border-black/10" />
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div className="text-right">
-              <span className="font-display font-black text-xl text-[#2CFF05]">OUT<span className="text-white">CLIPPED</span></span>
-            </div>
+        {/* Available Balance */}
+        <div className="oc-card bg-gradient-to-br from-[#0F0F10] to-[#1D1D20] border-2 border-black rounded-3xl p-6 text-white flex flex-col justify-between h-48 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all hover:translate-y-[-2px]">
+          <div>
+            <p className="font-mono text-[9px] tracking-[0.2em] text-gray-400 uppercase">AVAILABLE BALANCE</p>
+            <h2 className="font-display text-3xl md:text-4xl font-black mt-2 text-[#2CFF05]" data-testid="available-balance">
+              ₹ {fmt(data.wallet_balance)}
+            </h2>
           </div>
-
-          <div className="mt-4 flex justify-between items-end flex-wrap gap-4">
-            <div data-testid="stat-paid-earnings">
-              <p className="font-mono text-[9px] tracking-[0.2em] text-gray-400 uppercase">WALLET BALANCE</p>
-              <h2 className="font-display text-4xl md:text-5xl font-black mt-1 text-[#2CFF05]">
-                ₹ {fmt(data.wallet_balance)}
-              </h2>
+          {hasActiveWithdrawal ? (
+            <div className="text-[10px] md:text-xs text-red-400 font-bold font-mono bg-white/5 border border-white/10 p-2.5 rounded-xl flex items-center gap-1.5" data-testid="withdraw-in-progress-msg">
+              <span>⚠️ You already have a withdrawal in progress.</span>
             </div>
-            
+          ) : (
             <button 
               onClick={() => setShowWithdrawDrawer(true)} 
-              className="oc-btn bg-[#2CFF05] text-black border-2 border-black hover:bg-white transition-all text-sm font-black px-6 py-3 rounded-xl flex items-center gap-2 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-y-0.5"
+              className="oc-btn bg-[#2CFF05] text-black border-2 border-black hover:bg-white transition-all text-xs font-black px-4 py-2 rounded-xl flex items-center justify-center gap-2 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]"
               data-testid="withdraw-hero-btn"
             >
-              Withdraw Funds <ArrowUpRight size={16} />
+              Withdraw Funds <ArrowUpRight size={14} />
             </button>
-          </div>
+          )}
         </div>
 
-        {/* STATS STACK (1col on md) */}
-        <div className="flex flex-col gap-6 justify-between">
-          <div className="oc-card flex-1 flex flex-col justify-center py-6" style={{ background: "#BF00FF", color: "#fff", borderColor: "#000" }} data-testid="stat-campaigns-joined">
-            <CheckCircle2 size={18} />
-            <p className="font-mono text-[10px] tracking-[0.25em] mt-3 opacity-80">WITHDRAWABLE BALANCE</p>
-            <p className="font-display text-3xl font-black mt-1.5">₹ {fmt(data.withdrawable_balance || data.wallet_balance)}</p>
-          </div>
+        {/* Pending Balance */}
+        <div className="oc-card bg-white border-2 border-black rounded-3xl p-6 text-black flex flex-col justify-center h-48 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]" data-testid="stat-pending-earnings">
+          <AlertCircle size={24} className="text-[#BF00FF]" />
+          <p className="font-mono text-[10px] tracking-[0.25em] mt-3 uppercase text-zinc-500 font-bold">PENDING BALANCE</p>
+          <p className="font-display text-3xl font-black mt-1" data-testid="pending-balance">
+            ₹ {fmt(data.pending_settlement || data.pending_earnings)}
+          </p>
+        </div>
 
-          <div className="oc-card flex-1 flex flex-col justify-center py-6" style={{ background: "#fff", color: "#000", borderColor: "#000" }} data-testid="stat-pending-earnings">
-            <AlertCircle size={18} />
-            <p className="font-mono text-[10px] tracking-[0.25em] mt-3 opacity-80">PENDING SETTLEMENT</p>
-            <p className="font-display text-3xl font-black mt-1.5">₹ {fmt(data.pending_settlement || data.pending_earnings)}</p>
-          </div>
+        {/* Total Lifetime Earnings */}
+        <div className="oc-card bg-white border-2 border-black rounded-3xl p-6 text-black flex flex-col justify-center h-48 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]" data-testid="stat-lifetime-earnings">
+          <WalletIcon size={24} className="text-[#2CFF05]" />
+          <p className="font-mono text-[10px] tracking-[0.25em] mt-3 uppercase text-zinc-500 font-bold">TOTAL LIFETIME EARNINGS</p>
+          <p className="font-display text-3xl font-black mt-1" data-testid="lifetime-earnings">
+            ₹ {fmt(data.total_earnings)}
+          </p>
         </div>
 
       </div>
@@ -529,6 +544,15 @@ export default function Earnings() {
                               <div className="text-xs font-mono text-gray-400 mt-1">UTR: <span className="text-[#BF00FF] font-bold">{item.reference}</span></div>
                             )}
                           </div>
+                        )}
+                        {item.type !== "SETTLEMENT" && item.raw && (
+                          <button
+                            onClick={() => setSelectedReceipt(item.raw)}
+                            className="text-[10px] font-bold text-[#BF00FF] hover:underline mt-2 flex items-center gap-1 font-mono uppercase"
+                            data-testid={`view-receipt-btn-${item.id}`}
+                          >
+                            View Receipt <ArrowUpRight size={11} />
+                          </button>
                         )}
                       </div>
 
@@ -759,6 +783,18 @@ export default function Earnings() {
                     </label>
 
                     <label className="block">
+                      <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">CONFIRM ACCOUNT NUMBER</span>
+                      <input
+                        type="text"
+                        value={confirmBankAccountNumber}
+                        onChange={(e) => setConfirmBankAccountNumber(e.target.value)}
+                        placeholder="Confirm account number"
+                        className="w-full mt-1 p-3 border-2 border-black rounded-lg font-bold font-mono"
+                        data-testid="confirm-bank-account-number-input"
+                      />
+                    </label>
+
+                    <label className="block">
                       <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">IFSC CODE</span>
                       <input
                         type="text"
@@ -875,27 +911,69 @@ export default function Earnings() {
                 </button>
               </div>
             ) : withdrawalSubmitted ? (
-              <div className="space-y-4 py-4 text-center" data-testid="withdrawal-success-ui">
-                <div className="mx-auto w-12 h-12 rounded-full bg-[#2CFF05] flex items-center justify-center border-2 border-black">
-                  <Check className="text-black" size={24} />
+              <div className="space-y-4 py-4" data-testid="withdrawal-success-ui">
+                <div className="text-center">
+                  <div className="mx-auto w-12 h-12 rounded-full bg-[#2CFF05] flex items-center justify-center border-2 border-black mb-2">
+                    <Check className="text-black" size={24} />
+                  </div>
+                  <h3 className="font-display text-xl font-black text-black">Withdrawal Request Submitted</h3>
                 </div>
-                <h3 className="font-display text-xl font-black text-black">Withdrawal Request Submitted</h3>
-                <div className="border-2 border-black rounded-lg p-3 bg-gray-50 space-y-1 text-sm text-left">
-                  <div className="flex justify-between">
-                    <span className="text-gray-600">Amount:</span>
-                    <span className="font-bold text-black font-mono">₹{fmt(withdrawalSubmitted.amount)}</span>
+
+                <div className="border-4 border-black rounded-2xl p-4 bg-gray-50 space-y-2 text-xs font-mono text-black relative">
+                  <div className="flex justify-between border-b-2 border-dashed border-black/10 pb-2">
+                    <span className="font-bold text-gray-500">WITHDRAWAL RECEIPT</span>
+                    <span className="font-bold text-black font-sans uppercase">OutClipped</span>
+                  </div>
+                  <div className="flex justify-between font-mono">
+                    <span className="text-gray-500">Request ID:</span>
+                    <span className="font-bold text-black break-all">{withdrawalSubmitted.request_id || withdrawalSubmitted.withdrawal_id}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-gray-600">Status:</span>
-                    <span className="font-mono text-xs text-[#BF00FF] font-bold">Requested</span>
+                    <span className="text-gray-500">User:</span>
+                    <span className="font-bold text-black">{user?.username || user?.email || "Editor"}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Amount:</span>
+                    <span className="font-bold text-black">₹{fmt(withdrawalSubmitted.amount)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Charges:</span>
+                    <span className="font-bold text-black">₹{(withdrawalSubmitted.transfer_charge || 0).toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">GST:</span>
+                    <span className="font-bold text-black">₹{(withdrawalSubmitted.gst || 0).toFixed(2)}</span>
+                  </div>
+                  <hr className="border-black/10 border-dashed" />
+                  <div className="flex justify-between text-sm font-black font-sans">
+                    <span className="text-black">Net Amount:</span>
+                    <span className="text-[#BF00FF]">₹{(withdrawalSubmitted.net_amount || withdrawalSubmitted.amount).toFixed(2)}</span>
+                  </div>
+                  <hr className="border-black/10 border-dashed" />
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Method:</span>
+                    <span className="font-bold text-black">{withdrawalSubmitted.method || withdrawalSubmitted.payout_method || "UPI"}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Date:</span>
+                    <span className="font-bold text-black">{fmtDate(withdrawalSubmitted.date || withdrawalSubmitted.created_at)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Status:</span>
+                    <span className="font-bold text-black uppercase">{withdrawalSubmitted.status}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Reference ID:</span>
+                    <span className="font-bold text-black">{withdrawalSubmitted.reference_number || withdrawalSubmitted.payment_reference || "—"}</span>
                   </div>
                 </div>
+
                 <button
                   onClick={() => {
                     setWithdrawalSubmitted(null);
                     setShowWithdrawDrawer(false);
                   }}
-                  className="oc-btn oc-btn-primary w-full text-xs"
+                  className="oc-btn oc-btn-primary w-full text-xs mt-2"
                 >
                   Done
                 </button>
@@ -928,7 +1006,13 @@ export default function Earnings() {
                       data-testid="withdraw-amount-input"
                     />
                   </div>
-                  <span className="text-[10px] text-gray-400 mt-1 block">Minimum withdrawal: ₹100</span>
+                  {withdrawAmt && parseFloat(withdrawAmt) < 100 ? (
+                    <span className="text-[10px] text-red-500 font-bold mt-1 block" data-testid="min-withdraw-validation">
+                      ⚠️ Minimum withdrawal amount is ₹100
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-gray-400 mt-1 block">Minimum withdrawal: ₹100</span>
+                  )}
                 </label>
 
                 {withdrawAmountVal > 0 && (
@@ -1030,6 +1114,130 @@ export default function Earnings() {
                 </button>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {showWithdrawConfirm && selectedFees && (
+        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 animate-fade-in" data-testid="confirm-withdrawal-modal">
+          <div className="bg-white text-black w-full max-w-md rounded-3xl border-4 border-black overflow-hidden p-6 relative shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
+            <h2 className="font-display text-2xl font-black mb-1">Confirm Withdrawal</h2>
+            <p className="text-sm font-semibold text-zinc-700 mb-4">Please review your payout details and charges:</p>
+            
+            <div className="border-2 border-black rounded-xl p-4 bg-gray-50 space-y-2 text-sm text-black mb-6 font-mono">
+              <div className="flex justify-between items-center">
+                <span className="text-gray-600 font-medium">Withdrawal Amount</span>
+                <span className="font-bold">₹{fmt(selectedFees.withdrawal_amount)}</span>
+              </div>
+              <div className="flex justify-between items-center text-xs">
+                <span className="text-gray-500">Razorpay Transfer Charges</span>
+                <span className="text-gray-700">₹{selectedFees.transfer_charge.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between items-center text-xs">
+                <span className="text-gray-500">GST on Charges</span>
+                <span className="text-gray-700">₹{selectedFees.gst.toFixed(2)}</span>
+              </div>
+              <hr className="border-black/10 my-1" />
+              <div className="flex justify-between items-center font-bold text-base">
+                <span className="text-black">Amount You'll Receive</span>
+                <span className="text-[#BF00FF]">₹{selectedFees.net_amount.toFixed(2)}</span>
+              </div>
+              
+              <div className="text-[10px] text-gray-500 leading-normal pt-2 border-t border-black/5 mt-2 font-sans font-semibold">
+                OutClipped does not charge any withdrawal fee. The deduction shown above is charged by Razorpay for transferring your funds.
+              </div>
+            </div>
+
+            <div className="flex gap-3 justify-end">
+              <button 
+                onClick={() => setShowWithdrawConfirm(false)} 
+                className="oc-btn oc-btn-ghost flex-1 text-black font-bold border-2 border-black"
+                data-testid="cancel-withdrawal-btn"
+              >
+                Cancel
+              </button>
+              <button 
+                onClick={executeWithdrawal}
+                disabled={withdrawBusy}
+                className="oc-btn oc-btn-primary flex-1 font-bold text-black border-2 border-black bg-[#2CFF05] hover:bg-[#20bd03]"
+                data-testid="confirm-withdrawal-btn"
+              >
+                {withdrawBusy ? "Processing..." : "Confirm"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {selectedReceipt && (
+        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 animate-fade-in" data-testid="withdrawal-receipt-modal">
+          <div className="bg-white text-black w-full max-w-md rounded-3xl border-4 border-black overflow-hidden p-6 relative shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
+            <button 
+              onClick={() => setSelectedReceipt(null)}
+              className="absolute right-4 top-4 w-8 h-8 rounded-full border-2 border-black flex items-center justify-center hover:bg-[#F3F4F6] text-black"
+              data-testid="close-receipt-modal-btn"
+            >
+              <X size={16} />
+            </button>
+            
+            <h2 className="font-display text-2xl font-black mb-1">Withdrawal Receipt</h2>
+            <p className="text-xs text-gray-500 mb-4">Permanent record of this transaction.</p>
+            
+            <div className="border-4 border-black rounded-2xl p-4 bg-gray-50 space-y-2 text-xs font-mono text-black relative mb-6">
+              <div className="flex justify-between border-b-2 border-dashed border-black/10 pb-2">
+                <span className="font-bold text-gray-500">TRANSACTION RECORD</span>
+                <span className="font-bold text-black font-sans uppercase">OutClipped</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Request ID:</span>
+                <span className="font-bold text-black break-all">{selectedReceipt.request_id || selectedReceipt.withdrawal_id}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">User:</span>
+                <span className="font-bold text-black">{user?.username || user?.email || "Editor"}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Amount:</span>
+                <span className="font-bold text-black">₹{fmt(selectedReceipt.amount || selectedReceipt.withdrawal_amount)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Charges:</span>
+                <span className="font-bold text-black">₹{(selectedReceipt.transfer_charge || selectedReceipt.fee_amount || 0).toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">GST:</span>
+                <span className="font-bold text-black">₹{(selectedReceipt.gst || selectedReceipt.gst_amount || 0).toFixed(2)}</span>
+              </div>
+              <hr className="border-black/10 border-dashed" />
+              <div className="flex justify-between text-sm font-black font-sans">
+                <span className="text-black">Net Amount:</span>
+                <span className="text-[#BF00FF]">₹{(selectedReceipt.net_amount || selectedReceipt.amount || 0).toFixed(2)}</span>
+              </div>
+              <hr className="border-black/10 border-dashed" />
+              <div className="flex justify-between">
+                <span className="text-gray-500">Method:</span>
+                <span className="font-bold text-black">{selectedReceipt.method || selectedReceipt.payout_method || "UPI"}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Date:</span>
+                <span className="font-bold text-black">{fmtDate(selectedReceipt.date || selectedReceipt.created_at)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Status:</span>
+                <span className="font-bold text-black uppercase">{selectedReceipt.status}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Reference ID:</span>
+                <span className="font-bold text-black">{selectedReceipt.reference_number || selectedReceipt.payment_reference || "—"}</span>
+              </div>
+            </div>
+
+            <button
+              onClick={() => setSelectedReceipt(null)}
+              className="oc-btn oc-btn-primary w-full"
+              data-testid="receipt-modal-done-btn"
+            >
+              Close
+            </button>
           </div>
         </div>
       )}

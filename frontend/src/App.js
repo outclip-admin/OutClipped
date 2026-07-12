@@ -16,6 +16,7 @@ import Profile, { PublicProfile } from "@/pages/Profile";
 import ContactUs from "@/pages/ContactUs";
 import AdminDashboard from "@/pages/AdminDashboard";
 import CampaignSettlementDashboard from "@/pages/CampaignSettlementDashboard";
+import AdminWithdrawals from "@/pages/AdminWithdrawals";
 import Talent from "@/pages/Talent";
 import Earnings from "@/pages/Earnings";
 import CreatorApply from "@/pages/CreatorApply";
@@ -61,6 +62,7 @@ function Router() {
       <Route path="/admin" element={<Navigate to="/app/admin" replace />} />
       <Route path="/app/admin" element={<Protected role="ADMIN"><AppLayout><AdminDashboard /></AppLayout></Protected>} />
       <Route path="/app/admin/settlements" element={<Protected role="ADMIN"><AppLayout><CampaignSettlementDashboard /></AppLayout></Protected>} />
+      <Route path="/app/admin/withdrawals" element={<Protected role="ADMIN"><AppLayout><AdminWithdrawals /></AppLayout></Protected>} />
       
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

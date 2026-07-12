@@ -568,6 +568,14 @@ def check_rejection_reason_column_exists():
         return False
 
 
+def check_settlements_table_exists():
+    try:
+        supabase.table("settlements").select("settlement_id").limit(1).execute()
+        return True
+    except Exception:
+        return False
+
+
 def test_sprint3_settlement_workspace():
     clean_database()
     try:
@@ -760,6 +768,106 @@ def test_sprint3_refinements():
         resp_approve = client.post(f"/api/admin/settlements/{campaign_id}/review", json=approve_payload, cookies={"session_token": TOKEN_ADMIN})
         assert resp_approve.status_code == 400
         assert "Campaign review is locked" in resp_approve.json()["detail"]
+        
+    finally:
+        clean_database()
+
+
+def test_sprint4_settlement():
+    clean_database()
+    try:
+        setup_users()
+        
+        # 1. Create a campaign and set active
+        payload = {
+            "title": "Sprint 4 Finalize Test Campaign",
+            "content_type": "GAMING",
+            "description": "Verify finalize transfers, idempotency, and rollback rules",
+            "bounty_pool": 1000.0,
+            "max_clips_per_editor": 3,
+            "start_date": "2026-06-22T00:00:00Z",
+            "end_date": "2026-06-30T00:00:00Z",
+        }
+        resp = client.post("/api/campaigns", json=payload, cookies={"session_token": TOKEN_CREATOR})
+        assert resp.status_code == 200
+        campaign_id = resp.json()["campaign_id"]
+        
+        verify_payload = {
+            "campaign_id": campaign_id,
+            "razorpay_order_id": "order_mock_s4",
+            "razorpay_payment_id": "pay_mock_s4",
+            "razorpay_signature": "mock_signature"
+        }
+        client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
+        client.post(f"/api/campaigns/{campaign_id}/join", json={"youtube_channel": "@pay_editor"}, cookies={"session_token": TOKEN_EDITOR})
+        
+        # Submit approved clip to hit target OCV
+        clip = {
+            "clip_id": "clip_s4_1",
+            "campaign_id": campaign_id,
+            "editor_id": EDITOR_ID,
+            "clip_url": "https://youtube.com/shorts/clip_s4",
+            "platform": "YOUTUBE_SHORTS",
+            "views": 100000,
+            "likes": 5000,
+            "comments": 200,
+            "ocv": 10000.0,
+            "points": 10000.0,
+            "status": "APPROVED",
+            "submitted_at": now_iso(),
+        }
+        supabase.table("clips").insert(clip).execute()
+        
+        # Transition to PENDING_REVIEW
+        from backend.server import recompute_campaign
+        import anyio
+        anyio.run(recompute_campaign, campaign_id)
+        
+        # Approve the editor review
+        approve_payload = {
+            "editor_id": EDITOR_ID,
+            "status": "APPROVED"
+        }
+        client.post(f"/api/admin/settlements/{campaign_id}/review", json=approve_payload, cookies={"session_token": TOKEN_ADMIN})
+        
+        # 2. Finalize Settlement -> Should succeed
+        resp_finalize = client.post(f"/api/admin/settlements/{campaign_id}/finalize", cookies={"session_token": TOKEN_ADMIN})
+        assert resp_finalize.status_code == 200
+        res_data = resp_finalize.json()
+        assert res_data["ok"] is True
+        assert res_data["total_paid"] == 1000.0
+        
+        # 3. Verify editor received correct wallet credit
+        user_editor = supabase.table("users").select("wallet_balance, total_earnings").eq("user_id", EDITOR_ID).single().execute().data
+        assert user_editor["wallet_balance"] == 1000.0
+        assert user_editor["total_earnings"] == 1000.0
+        
+        # 4. Verify wallet transaction record created
+        txs = supabase.table("transactions").select("*").eq("campaign_id", campaign_id).execute().data
+        assert len(txs) == 1
+        assert txs[0]["type"] in ("SETTLEMENT", "PAYOUT")
+        assert txs[0]["amount"] == 1000.0
+        assert txs[0]["razorpay_payment_id"] == res_data["settlement_id"]
+        
+        # 5. Verify campaign status is COMPLETED
+        camp = supabase.table("campaigns").select("*").eq("campaign_id", campaign_id).single().execute().data
+        from backend.server import map_db_campaign
+        camp = map_db_campaign(camp)
+        assert camp["status"] == "COMPLETED"
+        
+        # 6. Idempotency test: Finalize again should return HTTP 400
+        resp_finalize_again = client.post(f"/api/admin/settlements/{campaign_id}/finalize", cookies={"session_token": TOKEN_ADMIN})
+        assert resp_finalize_again.status_code == 400
+        assert "already been completed" in resp_finalize_again.json()["detail"]
+        
+        # 7. Verify GET /api/admin/settlement-reports
+        resp_reports = client.get("/api/admin/settlement-reports", cookies={"session_token": TOKEN_ADMIN})
+        assert resp_reports.status_code == 200
+        reports_list = resp_reports.json()
+        if check_settlements_table_exists():
+            assert any(r["settlement_id"] == res_data["settlement_id"] for r in reports_list)
+        else:
+            assert reports_list == []
         
     finally:
         clean_database()

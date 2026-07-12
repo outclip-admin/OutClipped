@@ -2,7 +2,9 @@ import React, { useEffect, useState } from "react";
 import {
   adminListSettlements,
   adminGetSettlementWorkspace,
-  adminReviewEditor
+  adminReviewEditor,
+  adminFinalizeSettlement,
+  adminListSettlementReports
 } from "@/lib/api";
 import {
   ArrowLeft,
@@ -72,13 +74,25 @@ export default function CampaignSettlementDashboard() {
   const [selectedReason, setSelectedReason] = useState("");
   const [customReason, setCustomReason] = useState("");
 
+  // Sprint 4 states
+  const [activeTab, setActiveTab] = useState("PENDING"); // PENDING | REPORTS
+  const [reports, setReports] = useState([]);
+  const [finalizing, setFinalizing] = useState(false);
+  const [finalizeSuccess, setFinalizeSuccess] = useState(false);
+  const [finalizeResult, setFinalizeResult] = useState(null);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+
   useEffect(() => {
     if (!selectedCampId) {
-      loadCampaigns();
+      if (activeTab === "PENDING") {
+        loadCampaigns();
+      } else {
+        loadReports();
+      }
     } else {
       loadWorkspace(selectedCampId);
     }
-  }, [selectedCampId]);
+  }, [selectedCampId, activeTab]);
 
   const loadCampaigns = async () => {
     setLoading(true);
@@ -89,6 +103,20 @@ export default function CampaignSettlementDashboard() {
     } catch (err) {
       console.error(err);
       setError("Failed to load campaign settlements.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadReports = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await adminListSettlementReports();
+      setReports(data);
+    } catch (err) {
+      console.error(err);
+      setError("Failed to load settlement reports.");
     } finally {
       setLoading(false);
     }
@@ -106,6 +134,24 @@ export default function CampaignSettlementDashboard() {
       setError("Failed to load settlement workspace.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleFinalize = async () => {
+    if (busy || finalizing) return;
+    setFinalizing(true);
+    setError(null);
+    try {
+      const res = await adminFinalizeSettlement(selectedCampId);
+      setFinalizeResult(res);
+      setFinalizeSuccess(true);
+      await loadWorkspace(selectedCampId);
+    } catch (err) {
+      console.error(err);
+      const errMsg = err.response?.data?.detail || "Failed to finalize settlement.";
+      alert(errMsg);
+    } finally {
+      setFinalizing(false);
     }
   };
 
@@ -169,6 +215,16 @@ export default function CampaignSettlementDashboard() {
     );
   }
 
+  if (finalizing) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[50vh]" data-testid="finalizing-state">
+        <div className="w-10 h-10 border-4 border-black border-t-[#BF00FF] rounded-full animate-spin mb-4" />
+        <h2 className="font-display text-2xl font-black text-black">Finalizing Settlement...</h2>
+        <p className="font-mono text-sm text-[#2D2D2D] mt-2">Processing atomic transfers to editor wallets. Please wait...</p>
+      </div>
+    );
+  }
+
   if (error) {
     return (
       <div className="oc-card border-red-500 bg-red-50/10 text-red-500 p-6 rounded-xl flex items-center gap-4" data-testid="error-state">
@@ -176,7 +232,7 @@ export default function CampaignSettlementDashboard() {
         <div>
           <h3 className="font-bold">Error</h3>
           <p className="text-sm mt-1">{error}</p>
-          <button onClick={() => selectedCampId ? loadWorkspace(selectedCampId) : loadCampaigns()} className="mt-3 oc-btn oc-btn-secondary text-xs">
+          <button onClick={() => selectedCampId ? loadWorkspace(selectedCampId) : (activeTab === "PENDING" ? loadCampaigns() : loadReports())} className="mt-3 oc-btn oc-btn-secondary text-xs">
             Retry
           </button>
         </div>
@@ -192,13 +248,47 @@ export default function CampaignSettlementDashboard() {
     const approvedReward = editors.filter(e => e.review_status === "APPROVED").reduce((sum, e) => sum + (e.expected_reward || 0), 0);
     const rejectedReward = editors.filter(e => e.review_status === "REJECTED").reduce((sum, e) => sum + (e.expected_reward || 0), 0);
     const totalReward = approvedReward + rejectedReward;
+    
+    const hasPendingEditors = editors.some(e => e.review_status === "PENDING");
+    const campaignBudget = campaign.bounty_pool || 0;
+    const totalAllocated = approvedReward + rejectedReward;
+    const walletCredit = approvedReward;
+    const discrepancy = Math.abs(campaignBudget - totalAllocated);
+    const hasDiscrepancy = discrepancy > 0.05;
 
     return (
       <div data-testid="settlement-workspace" className="space-y-8">
+        {finalizeSuccess && (
+          <div className="p-6 border-4 border-black rounded-2xl bg-[#D2FFC4] flex flex-col md:flex-row items-center justify-between gap-6 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]" data-testid="finalize-success-banner">
+            <div>
+              <h2 className="font-display font-black text-black text-2xl">Settlement Completed</h2>
+              <p className="text-sm font-semibold text-zinc-700 mt-2">Wallets Credited Successfully</p>
+              <p className="text-xs text-zinc-500 mt-1 font-mono">Settlement ID: {finalizeResult?.settlement_id} | Total Paid: ₹{fmt(finalizeResult?.total_paid)}</p>
+            </div>
+            <button 
+              onClick={() => setFinalizeSuccess(false)}
+              className="oc-btn oc-btn-primary font-bold text-black border-2 border-black bg-white hover:bg-zinc-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <div className="flex items-center justify-between gap-4">
-          <button onClick={() => setSelectedCampId(null)} className="flex items-center gap-2 text-sm font-semibold hover:text-[#2CFF05] transition-colors" data-testid="back-to-list-btn">
+          <button onClick={() => { setSelectedCampId(null); setFinalizeSuccess(false); }} className="flex items-center gap-2 text-sm font-semibold hover:text-[#2CFF05] transition-colors" data-testid="back-to-list-btn">
             <ArrowLeft size={16} /> Back to settlements list
           </button>
+          
+          {!isReadOnly && (
+            <button
+              onClick={() => setShowConfirmModal(true)}
+              disabled={hasPendingEditors || hasDiscrepancy || busy}
+              className="oc-btn oc-btn-primary font-bold text-black border-2 border-black bg-[#BF00FF] hover:bg-[#a600e0] disabled:bg-zinc-300 disabled:text-zinc-500 disabled:border-zinc-400 disabled:cursor-not-allowed shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]"
+              data-testid="finalize-settlement-btn"
+            >
+              Finalize Settlement
+            </button>
+          )}
         </div>
 
         {/* LOCK BANNER */}
@@ -310,6 +400,51 @@ export default function CampaignSettlementDashboard() {
               <p className="text-xl font-black mt-1 text-[#BF00FF]" data-testid="summary-total-reward">₹{fmt(totalReward)}</p>
             </div>
           </div>
+        </div>
+
+        {/* SETTLEMENT PREVIEW CARD */}
+        <div className="oc-card bg-zinc-50 border-2 border-black p-5 rounded-xl shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]" data-testid="settlement-preview">
+          <header className="mb-4">
+            <p className="font-mono text-xs tracking-[0.3em] text-zinc-500">PRE-SETTLEMENT VALIDATION</p>
+            <h3 className="font-display text-lg font-black mt-1">Settlement Preview</h3>
+          </header>
+          
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 font-mono text-sm">
+            <div>
+              <p className="text-xs text-zinc-500 uppercase font-bold">Campaign Budget</p>
+              <p className="font-black text-black text-lg mt-1" data-testid="preview-budget">₹{fmt(campaignBudget)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-zinc-500 uppercase font-bold">Approved Reward</p>
+              <p className="font-black text-green-600 text-lg mt-1" data-testid="preview-approved">₹{fmt(approvedReward)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-zinc-500 uppercase font-bold">Rejected Reward</p>
+              <p className="font-black text-red-600 text-lg mt-1" data-testid="preview-rejected">₹{fmt(rejectedReward)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-zinc-500 uppercase font-bold">Wallet Credit</p>
+              <p className="font-black text-[#BF00FF] text-lg mt-1" data-testid="preview-wallet-credit">₹{fmt(walletCredit)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-zinc-500 uppercase font-bold">Difference</p>
+              <p className={`font-black text-lg mt-1 ${hasDiscrepancy ? "text-red-600 animate-pulse" : "text-zinc-600"}`} data-testid="preview-difference">
+                ₹{discrepancy.toFixed(2)}
+              </p>
+            </div>
+          </div>
+
+          {hasDiscrepancy && (
+            <div className="p-4 border-2 border-red-500 rounded-lg bg-red-50 text-red-700 flex items-center gap-3 mt-4" data-testid="discrepancy-error-banner">
+              <AlertTriangle size={20} className="text-red-500 flex-shrink-0" />
+              <div>
+                <p className="font-bold">Budget Allocation Discrepancy Detected</p>
+                <p className="text-xs mt-0.5">
+                  The sum of Approved Reward (₹{fmt(approvedReward)}) and Rejected Reward (₹{fmt(rejectedReward)}) does not equal the Campaign Budget (₹{fmt(campaignBudget)}). Finalization is disabled to prevent accidental overpayment or underpayment.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* EDITOR REVIEW TABLE */}
@@ -538,11 +673,168 @@ export default function CampaignSettlementDashboard() {
             </div>
           </div>
         )}
+
+        {/* FINALIZE CONFIRMATION MODAL */}
+        {showConfirmModal && (
+          <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="confirm-settlement-modal">
+            <div className="bg-white text-black w-full max-w-md rounded-2xl border-4 border-black overflow-hidden p-6 relative shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
+              <h2 className="font-display text-2xl font-black mb-1">Finalize Settlement</h2>
+              <p className="text-sm font-semibold text-zinc-700 mb-4">You are about to permanently settle this campaign.</p>
+              
+              <div className="space-y-3 text-sm text-[#2D2D2D] mb-6">
+                <p className="font-bold">This action will:</p>
+                <ul className="list-disc list-inside space-y-1 pl-1 font-semibold">
+                  <li>Credit approved editors' wallets</li>
+                  <li>Mark the campaign as COMPLETED</li>
+                  <li>Lock further review changes</li>
+                  <li>Generate the permanent settlement report</li>
+                </ul>
+                <p className="font-bold text-red-500 mt-4">This action cannot be undone.</p>
+              </div>
+              
+              <div className="flex gap-3 justify-end">
+                <button 
+                  onClick={() => setShowConfirmModal(false)} 
+                  className="oc-btn oc-btn-ghost flex-1 text-black font-bold border-2 border-black"
+                  data-testid="cancel-finalize-btn"
+                >
+                  Cancel
+                </button>
+                <button 
+                  onClick={() => {
+                    setShowConfirmModal(false);
+                    handleFinalize();
+                  }}
+                  className="oc-btn oc-btn-primary flex-1 font-bold text-black border-2 border-black bg-[#BF00FF] hover:bg-[#a600e0]"
+                  data-testid="confirm-finalize-btn"
+                >
+                  Finalize Settlement
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   // --- LIST VIEW ---
+  const renderTabs = () => {
+    return (
+      <div className="flex gap-4 border-b-2 border-black pb-2 mb-6" data-testid="dashboard-tabs">
+        <button
+          onClick={() => {
+            setActiveTab("PENDING");
+            setSelectedCampId(null);
+            setFinalizeSuccess(false);
+          }}
+          className={`pb-2 px-4 font-display font-black text-lg border-b-4 -mb-[10px] transition-all duration-300 ${
+            activeTab === "PENDING"
+              ? "border-[#2CFF05] text-black"
+              : "border-transparent text-zinc-400 hover:text-zinc-600"
+          }`}
+          data-testid="tab-pending-settlements"
+        >
+          Pending Review
+        </button>
+        <button
+          onClick={() => {
+            setActiveTab("REPORTS");
+            setSelectedCampId(null);
+            setFinalizeSuccess(false);
+          }}
+          className={`pb-2 px-4 font-display font-black text-lg border-b-4 -mb-[10px] transition-all duration-300 ${
+            activeTab === "REPORTS"
+              ? "border-[#BF00FF] text-black"
+              : "border-transparent text-zinc-400 hover:text-zinc-600"
+          }`}
+          data-testid="tab-settlement-reports"
+        >
+          Settlement Reports
+        </button>
+      </div>
+    );
+  };
+
+  const renderReportsList = () => {
+    if (reports.length === 0) {
+      return (
+        <div className="oc-card py-16 text-center text-zinc-500 rounded-xl border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]" data-testid="empty-reports-state">
+          <Award size={48} className="mx-auto mb-4 text-[#2D2D2D] opacity-40" />
+          <h3 className="font-bold text-lg text-black">No finalized settlement reports</h3>
+          <p className="text-sm mt-1 max-w-sm mx-auto text-zinc-600">
+            Reports will appear here permanently once you finalize campaign settlements.
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6" data-testid="reports-grid">
+        {reports.map((rep) => (
+          <div
+            key={rep.settlement_id}
+            onClick={() => setSelectedCampId(rep.campaign_id)}
+            className="oc-card cursor-pointer group hover:border-[#BF00FF] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all duration-300 border-2 border-black flex flex-col justify-between"
+            data-testid={`report-card-${rep.settlement_id}`}
+          >
+            <div>
+              <div className="flex justify-between items-start gap-2 mb-4">
+                <span className="inline-block px-2 py-0.5 text-[9px] font-mono font-bold bg-[#2CFF05] text-black rounded border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
+                  SETTLED
+                </span>
+                <span className="text-xs font-bold font-mono text-[#BF00FF] group-hover:translate-x-1 transition-transform">
+                  View Report &rarr;
+                </span>
+              </div>
+              
+              <h3 className="font-display font-black text-xl line-clamp-1" data-testid={`report-title-${rep.settlement_id}`}>
+                {rep.campaign_title}
+              </h3>
+              <p className="text-xs text-zinc-500 mt-1">Creator: <span className="font-bold text-zinc-700">{rep.creator_name}</span></p>
+              
+              <div className="border-t border-[#2D2D2D] my-4 pt-4 grid grid-cols-2 gap-4 text-sm font-mono">
+                <div>
+                  <p className="text-[9px] text-zinc-500 uppercase font-bold">Settlement ID</p>
+                  <p className="font-bold text-xs truncate" title={rep.settlement_id} data-testid={`report-id-${rep.settlement_id}`}>
+                    {rep.settlement_id}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[9px] text-zinc-500 uppercase font-bold">Budget</p>
+                  <p className="font-black text-sm">₹{fmt(rep.campaign_budget)}</p>
+                </div>
+                <div>
+                  <p className="text-[9px] text-zinc-500 uppercase font-bold">Total Paid</p>
+                  <p className="font-black text-sm text-[#2CFF05]">₹{fmt(rep.total_paid)}</p>
+                </div>
+                <div>
+                  <p className="text-[9px] text-zinc-500 uppercase font-bold">Date</p>
+                  <p className="font-bold text-xs">
+                    {rep.created_at ? new Date(rep.created_at).toLocaleDateString() : "—"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[9px] text-zinc-500 uppercase font-bold">Approved</p>
+                  <p className="font-black text-sm text-green-500">{rep.approved_editors} Eds</p>
+                </div>
+                <div>
+                  <p className="text-[9px] text-zinc-500 uppercase font-bold">Rejected</p>
+                  <p className="font-black text-sm text-red-500">{rep.rejected_editors} Eds</p>
+                </div>
+              </div>
+            </div>
+            
+            <div className="border-t border-black/10 pt-3 mt-2 text-[10px] font-mono text-zinc-500 flex justify-between">
+              <span>Admin: {rep.admin_name}</span>
+              <span>{rep.created_at ? new Date(rep.created_at).toLocaleTimeString() : ""}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   return (
     <div data-testid="campaign-settlements-list" className="space-y-8">
       <header>
@@ -553,81 +845,87 @@ export default function CampaignSettlementDashboard() {
         </p>
       </header>
 
-      {campaigns.length === 0 ? (
-        <div className="oc-card py-16 text-center text-zinc-500 rounded-xl border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]" data-testid="empty-state">
-          <Trophy size={48} className="mx-auto mb-4 text-[#2D2D2D] opacity-40" />
-          <h3 className="font-bold text-lg text-black">No settlements pending review</h3>
-          <p className="text-sm mt-1 max-w-sm mx-auto text-zinc-600">
-            Campaigns will appear here automatically once they reach 100% of their target OCV.
-          </p>
-        </div>
-      ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6" data-testid="campaigns-grid">
-          {campaigns.map((camp) => {
-            const hasStarted = (camp.approved_editors > 0 || camp.rejected_editors > 0);
-            
-            return (
-              <div 
-                key={camp.campaign_id} 
-                onClick={() => setSelectedCampId(camp.campaign_id)} 
-                className="oc-card cursor-pointer group hover:border-[#2CFF05] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all duration-300 border-2 border-black flex flex-col justify-between" 
-                data-testid={`campaign-card-${camp.campaign_id}`}
-              >
-                <div>
-                  <div className="flex justify-between items-start gap-2 mb-4">
-                    <span className="inline-block px-2 py-0.5 text-[9px] font-mono font-bold bg-[#E5A93C] text-black rounded border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
-                      PENDING REVIEW
-                    </span>
-                    <span className="text-xs font-bold font-mono text-[#2CFF05] group-hover:translate-x-1 transition-transform">
-                      Open Workspace &rarr;
-                    </span>
-                  </div>
-                  
-                  <h3 className="font-display font-black text-xl line-clamp-1" data-testid={`campaign-title-${camp.campaign_id}`}>{camp.title}</h3>
-                  <p className="text-xs text-zinc-500 mt-1">Creator: <span className="font-bold text-zinc-700" data-testid={`campaign-creator-${camp.campaign_id}`}>{camp.creator_name}</span></p>
-                  
-                  <div className="border-t border-[#2D2D2D] my-4 pt-4 grid grid-cols-2 gap-4 text-sm font-mono">
-                    <div>
-                      <p className="text-[9px] text-zinc-500 uppercase font-bold">Bounty Pool</p>
-                      <p className="font-black text-base" data-testid={`campaign-bounty-${camp.campaign_id}`}>₹{fmt(camp.bounty_pool)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[9px] text-zinc-500 uppercase font-bold">Target OCV</p>
-                      <p className="font-black text-base" data-testid={`campaign-target-ocv-${camp.campaign_id}`}>{fmt(camp.target_ocv)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[9px] text-zinc-500 uppercase font-bold">Generated OCV</p>
-                      <p className="font-black text-base text-[#2CFF05]" data-testid={`campaign-generated-ocv-${camp.campaign_id}`}>{fmtOcv(camp.total_ocv)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[9px] text-zinc-500 uppercase font-bold">Completion</p>
-                      <p className="font-black text-base text-[#BF00FF]" data-testid={`campaign-completion-${camp.campaign_id}`}>{camp.completion_pct}%</p>
-                    </div>
-                    <div>
-                      <p className="text-[9px] text-zinc-500 uppercase font-bold">Editors</p>
-                      <p className="font-black text-base text-zinc-700" data-testid={`campaign-editors-count-${camp.campaign_id}`}>{camp.total_editors}</p>
-                    </div>
-                  </div>
-                </div>
+      {renderTabs()}
 
-                <div className="border-t border-black/10 pt-3 mt-2 grid grid-cols-2 gap-2 text-xs font-mono">
+      {activeTab === "PENDING" ? (
+        campaigns.length === 0 ? (
+          <div className="oc-card py-16 text-center text-zinc-500 rounded-xl border-2 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]" data-testid="empty-state">
+            <Trophy size={48} className="mx-auto mb-4 text-[#2D2D2D] opacity-40" />
+            <h3 className="font-bold text-lg text-black">No settlements pending review</h3>
+            <p className="text-sm mt-1 max-w-sm mx-auto text-zinc-600">
+              Campaigns will appear here automatically once they reach 100% of their target OCV.
+            </p>
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6" data-testid="campaigns-grid">
+            {campaigns.map((camp) => {
+              const hasStarted = (camp.approved_editors > 0 || camp.rejected_editors > 0);
+              
+              return (
+                <div 
+                  key={camp.campaign_id} 
+                  onClick={() => setSelectedCampId(camp.campaign_id)} 
+                  className="oc-card cursor-pointer group hover:border-[#2CFF05] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all duration-300 border-2 border-black flex flex-col justify-between" 
+                  data-testid={`campaign-card-${camp.campaign_id}`}
+                >
                   <div>
-                    <span className="text-[8px] text-zinc-500 block uppercase">Review Status</span>
-                    <span className="font-bold text-amber-500" data-testid={`campaign-review-status-${camp.campaign_id}`}>
-                      {camp.pending_reviews === 0 ? "All Reviewed" : `Pending (${camp.pending_reviews} left)`}
-                    </span>
+                    <div className="flex justify-between items-start gap-2 mb-4">
+                      <span className="inline-block px-2 py-0.5 text-[9px] font-mono font-bold bg-[#E5A93C] text-black rounded border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
+                        PENDING REVIEW
+                      </span>
+                      <span className="text-xs font-bold font-mono text-[#2CFF05] group-hover:translate-x-1 transition-transform">
+                        Open Workspace &rarr;
+                      </span>
+                    </div>
+                    
+                    <h3 className="font-display font-black text-xl line-clamp-1" data-testid={`campaign-title-${camp.campaign_id}`}>{camp.title}</h3>
+                    <p className="text-xs text-zinc-500 mt-1">Creator: <span className="font-bold text-zinc-700" data-testid={`campaign-creator-${camp.campaign_id}`}>{camp.creator_name}</span></p>
+                    
+                    <div className="border-t border-[#2D2D2D] my-4 pt-4 grid grid-cols-2 gap-4 text-sm font-mono">
+                      <div>
+                        <p className="text-[9px] text-zinc-500 uppercase font-bold">Bounty Pool</p>
+                        <p className="font-black text-base" data-testid={`campaign-bounty-${camp.campaign_id}`}>₹{fmt(camp.bounty_pool)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] text-zinc-500 uppercase font-bold">Target OCV</p>
+                        <p className="font-black text-base" data-testid={`campaign-target-ocv-${camp.campaign_id}`}>{fmt(camp.target_ocv)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] text-zinc-500 uppercase font-bold">Generated OCV</p>
+                        <p className="font-black text-base text-[#2CFF05]" data-testid={`campaign-generated-ocv-${camp.campaign_id}`}>{fmtOcv(camp.total_ocv)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] text-zinc-500 uppercase font-bold">Completion</p>
+                        <p className="font-black text-base text-[#BF00FF]" data-testid={`campaign-completion-${camp.campaign_id}`}>{camp.completion_pct}%</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] text-zinc-500 uppercase font-bold">Editors</p>
+                        <p className="font-black text-base text-zinc-700" data-testid={`campaign-editors-count-${camp.campaign_id}`}>{camp.total_editors}</p>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-[8px] text-zinc-500 block uppercase">Review Started</span>
-                    <span className={`font-bold ${hasStarted ? "text-green-500" : "text-zinc-400"}`} data-testid={`campaign-review-started-${camp.campaign_id}`}>
-                      {hasStarted ? "Yes" : "No"}
-                    </span>
+
+                  <div className="border-t border-black/10 pt-3 mt-2 grid grid-cols-2 gap-2 text-xs font-mono">
+                    <div>
+                      <span className="text-[8px] text-zinc-500 block uppercase">Review Status</span>
+                      <span className="font-bold text-amber-500" data-testid={`campaign-review-status-${camp.campaign_id}`}>
+                        {camp.pending_reviews === 0 ? "All Reviewed" : `Pending (${camp.pending_reviews} left)`}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[8px] text-zinc-500 block uppercase">Review Started</span>
+                      <span className={`font-bold ${hasStarted ? "text-green-500" : "text-zinc-400"}`} data-testid={`campaign-review-started-${camp.campaign_id}`}>
+                        {hasStarted ? "Yes" : "No"}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )
+      ) : (
+        renderReportsList()
       )}
     </div>
   );

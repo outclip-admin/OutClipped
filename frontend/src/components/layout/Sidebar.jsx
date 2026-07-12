@@ -125,6 +125,10 @@ export const Sidebar = () => {
                     className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>
                     <Trophy size={18} strokeWidth={2.4} /><span>Campaign Settlements</span>
                   </NavLink>
+                  <NavLink to="/app/admin/withdrawals" onClick={close} data-testid="nav-admin-withdrawals"
+                    className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>
+                    <WalletIcon size={18} strokeWidth={2.4} /><span>Admin Withdrawals</span>
+                  </NavLink>
                 </>
               )}
               {user ? (
