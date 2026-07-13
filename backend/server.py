@@ -144,6 +144,29 @@ def clean_doc(d):
     d.pop('_id', None)
     return d
 
+def clean_public_user(d):
+    if not d:
+        return d
+    public_d = dict(d)
+    public_d.pop('_id', None)
+    public_d.pop('email', None)
+    public_d.pop('payout_upi', None)
+    public_d.pop('yt_verification_code', None)
+    public_d.pop('wallet_balance', None)
+    public_d.pop('total_withdrawn', None)
+    
+    # Sanitize socials to remove sensitive bank details
+    socials = public_d.get('socials')
+    if isinstance(socials, dict):
+        public_socials = dict(socials)
+        public_socials.pop('bank_details', None)
+        public_d['socials'] = public_socials
+    else:
+        public_d['socials'] = {}
+        
+    return public_d
+
+
 # ---------------- Points engine ----------------
 def retention_mult(p: float) -> float:
     if p < 20: return 0.8
@@ -508,12 +531,12 @@ async def get_current_user(request: Request,
     if not token and authorization and authorization.startswith("Bearer "):
         token = authorization.split(" ", 1)[1]
 
-    print(f"DEBUG AUTH: Received cookie token={session_token}, auth_header={authorization}, final token={token}")
+    logger.debug(f"DEBUG AUTH: Received cookie token={session_token}, auth_header={authorization}, final token={token}")
 
     if not token:
-        print("DEBUG AUTH: No token found in request")
+        logger.debug("DEBUG AUTH: No token found in request")
         raise HTTPException(401, "Not authenticated")
-    print(f"DEBUG AUTH: [token value received] = {token}")
+    logger.debug(f"DEBUG AUTH: [token value received] = {token}")
     sess_resp = (
         supabase.table("sessions")
         .select("*")
@@ -521,10 +544,10 @@ async def get_current_user(request: Request,
         .maybe_single()
         .execute()
     )
-    print(f"DEBUG AUTH: [full sess_resp.data from sessions table lookup] = {sess_resp.data if sess_resp else None}")
+    logger.debug(f"DEBUG AUTH: [full sess_resp.data from sessions table lookup] = {sess_resp.data if sess_resp else None}")
 
     if not sess_resp or not sess_resp.data:
-        print("DEBUG AUTH: Session token not found in sessions table (Failing request at sessions check)")
+        logger.debug("DEBUG AUTH: Session token not found in sessions table (Failing request at sessions check)")
         raise HTTPException(401, "Not authenticated")
 
     user_resp = (
@@ -534,10 +557,10 @@ async def get_current_user(request: Request,
         .maybe_single()
         .execute()
     )
-    print(f"DEBUG AUTH: [full user lookup result] = {user_resp.data if user_resp else None}")
+    logger.debug(f"DEBUG AUTH: [full user lookup result] = {user_resp.data if user_resp else None}")
 
     if not user_resp or not user_resp.data:
-        print("DEBUG AUTH: User record not found for user_id (Failing request at user check)")
+        logger.debug("DEBUG AUTH: User record not found for user_id (Failing request at user check)")
         raise HTTPException(401, "Not authenticated")
 
     user = user_resp.data
@@ -663,7 +686,7 @@ async def auth_session(request: Request, response: Response):
         raise HTTPException(401, "Invalid session_id")
     data = r.json()
     email = data["email"]
-    print(f"DEBUG AUTH: Logging in user email={email}")
+    logger.debug(f"DEBUG AUTH: Logging in user email={email}")
     existing_resp = supabase.table("users").select("*").eq("email", email).execute()
     existing = existing_resp.data[0] if existing_resp.data else None
     if existing:
@@ -694,7 +717,7 @@ async def auth_session(request: Request, response: Response):
         }
         supabase.table("users").insert(user).execute()
     token = data["session_token"]
-    print(f"DEBUG AUTH: Generated session token={token}")
+    logger.debug(f"DEBUG AUTH: Generated session token={token}")
     expires = datetime.now(timezone.utc) + timedelta(days=7)
     # await db.user_sessions.insert_one({
     #     "user_id": user["user_id"], "session_token": token,
@@ -706,7 +729,7 @@ async def auth_session(request: Request, response: Response):
         "expires_at": expires.isoformat(),
         "created_at": now_iso(),
     }).execute()
-    print(f"DEBUG AUTH: Insert sessions table result: {insert_res.data if insert_res else None}")
+    logger.debug(f"DEBUG AUTH: Insert sessions table result: {insert_res.data if insert_res else None}")
     response.set_cookie("session_token", token, httponly=True, secure=True,
                         samesite="none", path="/", max_age=7 * 24 * 60 * 60)
     return clean_doc(user)
@@ -898,6 +921,16 @@ async def profile_by_username(username: str):
     # Ensure the campaign history is not exposed for editors per spec
     if public_profile.get("role") != "CREATOR":
         public_profile.pop("campaign_history", None)
+    
+    # Remove sensitive bank details from public profiles
+    socials = public_profile.get("socials")
+    if isinstance(socials, dict):
+        public_socials = dict(socials)
+        public_socials.pop("bank_details", None)
+        public_profile["socials"] = public_socials
+    else:
+        public_profile["socials"] = {}
+        
     return public_profile
 
 
@@ -4119,7 +4152,7 @@ async def leaderboard_campaign(
 
         out.append(
             {
-                "editor": clean_doc(editor) if editor else None,
+                "editor": clean_public_user(editor) if editor else None,
                 "yt_channel": p.get("yt_channel"),
                 "total_points": p["total_points"],
                 "total_ocv": round(total_ocv, 2),
@@ -4134,6 +4167,7 @@ async def leaderboard_campaign(
                 "paid_at": p.get("paid_at")
             }
         )
+    return out
 
 @api.get("/leaderboard/lifetime")
 async def leaderboard_lifetime(
@@ -4181,7 +4215,7 @@ async def leaderboard_lifetime(
         eid = u["user_id"]
         ocv_val = editor_ocvs.get(eid, 0.0)
         standings.append({
-            "editor": clean_doc(u),
+            "editor": clean_public_user(u),
             "lifetime_points": u.get("lifetime_points", 0.0),
             "lifetime_ocv": round(ocv_val, 2),
             "total_earnings": u.get("total_earnings", 0.0),
@@ -4263,7 +4297,7 @@ async def leaderboard_monthly(
         eid = u["user_id"]
         stats = editor_stats.get(eid, {"points": 0.0, "clips": 0, "ocv": 0.0})
         standings.append({
-            "editor": clean_doc(u),
+            "editor": clean_public_user(u),
             "monthly_points": round(stats["points"], 2),
             "monthly_ocv": round(stats["ocv"], 2),
             "clips": stats["clips"],
@@ -4507,7 +4541,7 @@ async def get_user_profile(user_id: str):
         u["total_paid_out"] = round(total_paid, 2)
 
     # 4️⃣ Return cleaned document
-    return clean_doc(u)
+    return clean_public_user(u)
 
 # ---------------- Social Verification ----------------
 @api.get("/social/verified-channels")
