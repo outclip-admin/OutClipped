@@ -103,7 +103,7 @@ export default function CampaignFunding() {
               razorpay_signature: response.razorpay_signature
             });
             if (verifyRes.ok) {
-              alert("Payment successful! Campaign is now ACTIVE.");
+              alert("Payment successful.\n\nYour campaign is now LIVE.");
               navigate(`/app/campaigns/${campaign.campaign_id}`, { replace: true });
             } else {
               alert("Payment verification failed.");
@@ -118,34 +118,17 @@ export default function CampaignFunding() {
         },
         theme: {
           color: "#2CFF05"
+        },
+        modal: {
+          ondismiss: function () {
+            alert("Payment cancelled. The campaign remains in DRAFT.");
+            setBusy(false);
+          }
         }
       };
 
-      if (order.mock) {
-        const fakePaymentId = "pay_mock_" + Math.random().toString(36).substring(2, 10);
-        const fakeSignature = "mock_sig_" + Math.random().toString(36).substring(2, 10);
-        
-        const confirmPay = window.confirm(
-          `[SANDBOX] Proceed to simulate successful checkout of ₹${(total).toLocaleString()}?\n` +
-          `Order ID: ${order.razorpay_order_id}`
-        );
-        if (confirmPay) {
-          const verifyRes = await verifyCampaignPayment(campaign.campaign_id, {
-            razorpay_order_id: order.razorpay_order_id,
-            razorpay_payment_id: fakePaymentId,
-            razorpay_signature: fakeSignature
-          });
-          if (verifyRes.ok) {
-            alert("Payment simulated successfully! Campaign is now ACTIVE.");
-            navigate(`/app/campaigns/${campaign.campaign_id}`, { replace: true });
-          } else {
-            alert("Payment simulation failed.");
-          }
-        }
-      } else {
-        const rzp = new window.Razorpay(options);
-        rzp.open();
-      }
+      const rzp = new window.Razorpay(options);
+      rzp.open();
     } catch (e) {
       alert(e.response?.data?.detail || "Checkout initiation failed");
     } finally {
@@ -155,8 +138,8 @@ export default function CampaignFunding() {
 
   return (
     <div className="p-6 max-w-lg mx-auto space-y-6" data-testid="campaign-funding-page">
-      <button onClick={() => navigate(-1)} className="font-mono text-xs tracking-[0.2em] flex items-center gap-1 mb-2" data-testid="back-btn">
-        <ArrowLeft size={14}/> BACK
+      <button onClick={() => navigate(`/app/campaigns/new?edit=${campaign.campaign_id}`)} className="font-mono text-xs tracking-[0.2em] flex items-center gap-1 mb-2" data-testid="back-btn">
+        <ArrowLeft size={14}/> BACK TO EDIT
       </button>
 
       <div>
@@ -257,6 +240,13 @@ export default function CampaignFunding() {
               data-testid="checkout-confirm"
             >
               {busy ? "Processing..." : method === "India" ? "Proceed to Pay" : "Proceed"}
+            </button>
+            <button 
+              onClick={() => navigate(`/app/campaigns/new?edit=${campaign.campaign_id}`)}
+              className="oc-btn oc-btn-ghost w-full mt-2" 
+              data-testid="edit-campaign-btn"
+            >
+              Go Back & Edit Campaign
             </button>
           </div>
         )}

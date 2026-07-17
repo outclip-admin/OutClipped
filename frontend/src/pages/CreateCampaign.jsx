@@ -1,6 +1,6 @@
-import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { createCampaign, publishCampaign } from "@/lib/api";
+import React, { useState, useEffect } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
+import { createCampaign, publishCampaign, updateCampaign, getCampaign } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { Check, Info, FileText, FolderOpen, IndianRupee, AlertTriangle } from "lucide-react";
 
@@ -18,10 +18,14 @@ const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 
 export default function CreateCampaign() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, refresh } = useAuth();
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
   const [utr, setUtr] = useState("");
+
+  const queryParams = new URLSearchParams(location.search);
+  const editId = queryParams.get("edit");
 
   const [form, setForm] = useState({
     // step 1
@@ -40,8 +44,8 @@ export default function CreateCampaign() {
     // step 4 - funding
     bounty_pool: 10000,
     max_clips_per_editor: 10,
-    start_date: new Date().toISOString(),
-    end_date: new Date(Date.now() + 14 * 86400e3).toISOString(),
+    start_date: "",
+    end_date: "",
     editor_pool_pct: 60,
     performance_pool_pct: 30,
     bonus_pool_pct: 10,
@@ -50,6 +54,44 @@ export default function CreateCampaign() {
     clip_guidelines: "",
     source_video_urls: [],
   });
+
+  useEffect(() => {
+    if (editId) {
+      getCampaign(editId)
+        .then((res) => {
+          setForm({
+            title: res.title || "",
+            content_type: res.content_type || "GAMING",
+            description: res.description || "",
+            brief: res.brief || {
+              objective: "", target_audience: "", content_style: "",
+              topics_focus: "", topics_avoid: "",
+              hook_style: "", length_guidelines: "", caption_guidelines: "",
+              video_type: "",
+            },
+            assets: res.assets || {
+              drive_links: res.assets?.drive_links || (res.source_video_urls ? res.source_video_urls.join("\n") : ""),
+              raw_footage: "", logos: "", brand_assets: "", notes: "",
+            },
+            bounty_pool: res.bounty_pool || 10000,
+            max_clips_per_editor: res.max_clips_per_editor || 10,
+            start_date: res.start_date || "",
+            end_date: res.end_date || "",
+            editor_pool_pct: res.editor_pool_pct || 60,
+            performance_pool_pct: res.performance_pool_pct || 30,
+            bonus_pool_pct: res.bonus_pool_pct || 10,
+            min_duration_days: res.min_duration_days || MIN_DAYS,
+            early_close_penalty_pct: res.early_close_penalty_pct || EARLY_PENALTY,
+            clip_guidelines: res.clip_guidelines || "",
+            source_video_urls: res.source_video_urls || [],
+          });
+        })
+        .catch((err) => {
+          console.error(err);
+          alert("Failed to load campaign draft for editing.");
+        });
+    }
+  }, [editId]);
 
   const setF  = (k, v) => setForm(s => ({ ...s, [k]: v }));
   const setB  = (k, v) => setForm(s => ({ ...s, brief:  { ...s.brief,  [k]: v } }));
@@ -65,7 +107,12 @@ export default function CreateCampaign() {
         clip_guidelines: form.brief.caption_guidelines || form.clip_guidelines,
         source_video_urls: drive_links,
       };
-      const c = await createCampaign(payload);
+      let c;
+      if (editId) {
+        c = await updateCampaign(editId, payload);
+      } else {
+        c = await createCampaign(payload);
+      }
       await refresh();
       if (publish) {
         navigate(`/app/campaigns/${c.campaign_id}/funding`);
@@ -180,25 +227,6 @@ export default function CreateCampaign() {
               <Field label="DAILY SUBMISSION LIMIT">
                 <input type="text" value="10 Clips / Day" disabled className="oc-input bg-[#F3F3F3] text-[#888888] cursor-not-allowed" data-testid="f-maxclips" />
               </Field>
-            </div>
-            <div className="grid md:grid-cols-2 gap-3">
-              <Field label="START DATE"><input type="date" value={form.start_date.slice(0,10)} onChange={e => setF("start_date", new Date(e.target.value).toISOString())} className="oc-input" data-testid="f-start" /></Field>
-              <Field label="END DATE"><input type="date" value={form.end_date.slice(0,10)} onChange={e => setF("end_date", new Date(e.target.value).toISOString())} className="oc-input" data-testid="f-end" /></Field>
-            </div>
-
-            {/* Lock window notice */}
-            <div className="p-4 rounded-lg border-2 border-[#BF00FF] bg-[#FAF0FF]" data-testid="lock-notice">
-              <div className="flex items-start gap-3">
-                <AlertTriangle size={20} className="text-[#BF00FF] flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-display font-black text-sm">Campaign lock-in</p>
-                  <p className="text-sm text-[#2D2D2D] mt-1">
-                    You cannot close this campaign before <b>{form.min_duration_days} days</b> from publish. Closing earlier
-                    triggers a <b>{form.early_close_penalty_pct}% platform penalty</b> on the remaining bounty pool. This protects
-                    editors who've already committed their time.
-                  </p>
-                </div>
-              </div>
             </div>
 
             {/* Fund split */}

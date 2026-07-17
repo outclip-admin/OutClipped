@@ -9,11 +9,9 @@ WORKSPACE_DIR = r"c:\Users\bange\OneDrive\Desktop\coding\outclipped\emergent-2nd
 sys.path.insert(0, WORKSPACE_DIR)
 
 # Load env vars
-with open(os.path.join(WORKSPACE_DIR, "backend", ".env")) as f:
-    for line in f:
-        if "=" in line:
-            k, v = line.strip().split("=", 1)
-            os.environ[k.strip()] = v.strip()
+from dotenv import load_dotenv
+test_env = os.path.join(WORKSPACE_DIR, "backend", ".env.test")
+load_dotenv(test_env if os.path.exists(test_env) else os.path.join(WORKSPACE_DIR, "backend", ".env"))
 
 from backend.server import app, supabase
 client = TestClient(app, raise_server_exceptions=True)

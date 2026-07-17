@@ -5,12 +5,66 @@ from backend.server import app, supabase, now_iso
 
 client = TestClient(app)
 
+import hmac
+import hashlib
+
+def get_signature(order_id, payment_id):
+    secret = "rzp_test_dummysecret_1234567890"
+    msg = f"{order_id}|{payment_id}"
+    return hmac.new(
+        key=secret.encode(),
+        msg=msg.encode(),
+        digestmod=hashlib.sha256
+    ).hexdigest()
+
+def make_verify_payload(campaign_id, order_id="order_test_123", payment_id="pay_test_456"):
+    sig = get_signature(order_id, payment_id)
+    return {
+        "campaign_id": campaign_id,
+        "razorpay_order_id": order_id,
+        "razorpay_payment_id": payment_id,
+        "razorpay_signature": sig
+    }
+
 CREATOR_ID = "pay_test_creator"
 EDITOR_ID = "pay_test_editor"
 ADMIN_ID = "pay_test_admin"
 TOKEN_CREATOR = "token_pay_creator"
 TOKEN_EDITOR = "token_pay_editor"
 TOKEN_ADMIN = "token_pay_admin"
+
+from unittest.mock import patch, MagicMock
+
+@pytest.fixture(autouse=True)
+def mock_razorpay_order_request():
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "id": "order_test_razorpay_123456",
+        "entity": "order",
+        "amount": 1150000,
+        "currency": "INR",
+        "receipt": "receipt_test"
+    }
+    with patch("requests.post", return_value=mock_resp) as mock_post:
+        yield mock_post
+
+@pytest.fixture(autouse=True)
+def setup_razorpay_keys():
+    import os
+    old_id = os.environ.get("RAZORPAY_KEY_ID")
+    old_secret = os.environ.get("RAZORPAY_KEY_SECRET")
+    os.environ["RAZORPAY_KEY_ID"] = "rzp_test_dummykey"
+    os.environ["RAZORPAY_KEY_SECRET"] = "rzp_test_dummysecret_1234567890"
+    yield
+    if old_id is not None:
+        os.environ["RAZORPAY_KEY_ID"] = old_id
+    else:
+        os.environ.pop("RAZORPAY_KEY_ID", None)
+    if old_secret is not None:
+        os.environ["RAZORPAY_KEY_SECRET"] = old_secret
+    else:
+        os.environ.pop("RAZORPAY_KEY_SECRET", None)
 
 def clean_database():
     supabase.table("sessions").delete().in_("user_id", [CREATOR_ID, EDITOR_ID, ADMIN_ID]).execute()
@@ -71,12 +125,7 @@ def test_creator_payment_flow():
         assert camp_db["net_pool"] == 10000.0
         
         # 2. Try to verify payment before order creation (or direct verification payload)
-        verify_payload = {
-            "campaign_id": campaign_id,
-            "razorpay_order_id": "order_mock_test1234",
-            "razorpay_payment_id": "pay_mock_test5678",
-            "razorpay_signature": "mock_signature"
-        }
+        verify_payload = make_verify_payload(campaign_id)
         resp = client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         assert resp.status_code == 200, resp.text
         assert resp.json()["status"] == "ACTIVE"
@@ -85,11 +134,11 @@ def test_creator_payment_flow():
         camp_active = supabase.table("campaigns").select("*").eq("campaign_id", campaign_id).single().execute().data
         assert camp_active["status"] == "ACTIVE"
         assert camp_active["escrow_funded"] is True
-        assert camp_active["escrow_order_id"] == "order_mock_test1234"
+        assert camp_active["escrow_order_id"] == "order_test_123"
         
         # Check start and end dates have updated to start the timer
         assert camp_active["start_date"] is not None
-        assert camp_active["end_date"] is not None
+        assert camp_active["end_date"] is None
         
         # 3. Create payment order for a new campaign
         payload["title"] = "Payment Order Campaign"
@@ -134,7 +183,6 @@ def test_new_campaign_payment_flow():
         assert "razorpay_order_id" in order_data
         assert order_data["amount"] == 1150000 # (10000 bounty + 1500 fee) * 100 paise
         assert order_data["currency"] == "INR"
-        assert order_data["mock"] is True
         
         # 3. Try verifying with wrong signature (not mock order) -> should fail if signature doesn't match
         import os
@@ -154,11 +202,14 @@ def test_new_campaign_payment_flow():
             else:
                 os.environ.pop("RAZORPAY_KEY_SECRET", None)
         
-        # 4. Verify Payment via new endpoint (using mock prefix)
+        # 4. Verify Payment via new endpoint
+        order_id = order_data["razorpay_order_id"]
+        payment_id = "pay_test_9999"
+        sig = get_signature(order_id, payment_id)
         verify_payload = {
-            "razorpay_order_id": order_data["razorpay_order_id"],
-            "razorpay_payment_id": "pay_mock_test9999",
-            "razorpay_signature": "mock_sig_9999"
+            "razorpay_order_id": order_id,
+            "razorpay_payment_id": payment_id,
+            "razorpay_signature": sig
         }
         resp_verify = client.post(f"/api/campaigns/{campaign_id}/verify-payment", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         assert resp_verify.status_code == 200
@@ -328,12 +379,7 @@ def test_sprint2_lifecycle():
         campaign_id = resp.json()["campaign_id"]
         
         # Fund/Activate
-        verify_payload = {
-            "campaign_id": campaign_id,
-            "razorpay_order_id": "order_mock_sp2",
-            "razorpay_payment_id": "pay_mock_sp2",
-            "razorpay_signature": "mock_signature"
-        }
+        verify_payload = make_verify_payload(campaign_id, "order_mock_sp2", "pay_mock_sp2")
         resp_act = client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         assert resp_act.status_code == 200
         
@@ -430,12 +476,7 @@ def test_sprint1_refinements():
         import uuid
         unique_pay_id = f"pay_mock_ref_{uuid.uuid4().hex[:8]}"
         
-        verify_payload = {
-            "campaign_id": campaign_id,
-            "razorpay_order_id": "order_mock_ref1",
-            "razorpay_payment_id": unique_pay_id,
-            "razorpay_signature": "mock_signature"
-        }
+        verify_payload = make_verify_payload(campaign_id, "order_mock_ref1", unique_pay_id)
         resp_verify = client.post(f"/api/campaigns/{campaign_id}/verify-payment", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         assert resp_verify.status_code == 200
         
@@ -458,12 +499,7 @@ def test_sprint1_refinements():
         campaign_new_id = resp_new.json()["campaign_id"]
         
         # Trigger verify with same razorpay_payment_id -> should execute database level unique check
-        verify_payload_dup = {
-            "campaign_id": campaign_new_id,
-            "razorpay_order_id": "order_mock_ref2",
-            "razorpay_payment_id": unique_pay_id, # Duplicate payment ID!
-            "razorpay_signature": "mock_signature"
-        }
+        verify_payload_dup = make_verify_payload(campaign_new_id, "order_mock_ref2", unique_pay_id)
         resp_verify_new = client.post(f"/api/campaigns/{campaign_new_id}/verify-payment", json=verify_payload_dup, cookies={"session_token": TOKEN_CREATOR})
         assert resp_verify_new.status_code == 200
         
@@ -499,12 +535,7 @@ def test_sprint2_freeze_refinements():
         assert resp.status_code == 200
         campaign_id = resp.json()["campaign_id"]
         
-        verify_payload = {
-            "campaign_id": campaign_id,
-            "razorpay_order_id": "order_mock_freeze",
-            "razorpay_payment_id": "pay_mock_freeze",
-            "razorpay_signature": "mock_signature"
-        }
+        verify_payload = make_verify_payload(campaign_id, "order_mock_freeze", "pay_mock_freeze")
         client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         client.post(f"/api/campaigns/{campaign_id}/join", json={"youtube_channel": "@pay_editor"}, cookies={"session_token": TOKEN_EDITOR})
         
@@ -595,12 +626,7 @@ def test_sprint3_settlement_workspace():
         assert resp.status_code == 200
         campaign_id = resp.json()["campaign_id"]
         
-        verify_payload = {
-            "campaign_id": campaign_id,
-            "razorpay_order_id": "order_mock_s3",
-            "razorpay_payment_id": "pay_mock_s3",
-            "razorpay_signature": "mock_signature"
-        }
+        verify_payload = make_verify_payload(campaign_id, "order_mock_s3", "pay_mock_s3")
         client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         client.post(f"/api/campaigns/{campaign_id}/join", json={"youtube_channel": "@pay_editor"}, cookies={"session_token": TOKEN_EDITOR})
         
@@ -718,12 +744,7 @@ def test_sprint3_refinements():
         assert resp.status_code == 200
         campaign_id = resp.json()["campaign_id"]
         
-        verify_payload = {
-            "campaign_id": campaign_id,
-            "razorpay_order_id": "order_mock_ref3",
-            "razorpay_payment_id": "pay_mock_ref3",
-            "razorpay_signature": "mock_signature"
-        }
+        verify_payload = make_verify_payload(campaign_id, "order_mock_ref3", "pay_mock_ref3")
         client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         client.post(f"/api/campaigns/{campaign_id}/join", json={"youtube_channel": "@pay_editor"}, cookies={"session_token": TOKEN_EDITOR})
         
@@ -792,12 +813,7 @@ def test_sprint4_settlement():
         assert resp.status_code == 200
         campaign_id = resp.json()["campaign_id"]
         
-        verify_payload = {
-            "campaign_id": campaign_id,
-            "razorpay_order_id": "order_mock_s4",
-            "razorpay_payment_id": "pay_mock_s4",
-            "razorpay_signature": "mock_signature"
-        }
+        verify_payload = make_verify_payload(campaign_id, "order_mock_s4", "pay_mock_s4")
         client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         client.post(f"/api/campaigns/{campaign_id}/join", json={"youtube_channel": "@pay_editor"}, cookies={"session_token": TOKEN_EDITOR})
         

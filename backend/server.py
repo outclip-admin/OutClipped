@@ -17,7 +17,17 @@ from typing import List, Optional, Any
 from datetime import datetime, timezone, timedelta
 from supabase import create_client, Client
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+import sys
+# Detect testing environment
+is_testing = "pytest" in sys.modules or os.environ.get("ENV") == "test" or os.environ.get("TESTING") == "true"
+if is_testing:
+    test_env_file = ROOT_DIR / '.env.test'
+    if test_env_file.exists():
+        load_dotenv(test_env_file)
+    else:
+        load_dotenv(ROOT_DIR / '.env')
+else:
+    load_dotenv(ROOT_DIR / '.env')
 
 api = APIRouter(prefix="/api")
 # ---------------- Config ----------------
@@ -45,7 +55,7 @@ supabase: Client = create_client(
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("outclip")
-IS_DEV = os.environ.get("ENV", "development").lower() in ("dev", "development", "local")
+IS_DEV = os.environ.get("ENV", "development").lower() in ("dev", "development", "local", "test")
 
 def campaign_ocv_value(bounty_pool: float, target_ocv: float) -> float:
     """Returns the ₹ value of 1 OCV for this campaign (bounty_pool / target_ocv)."""
@@ -198,34 +208,37 @@ def calc_points(views: int, retention_pct: float, engagement_pct: float):
     pts = float(views) * rm * em * hm
     return {"points": round(pts, 2), "retention_mult": rm, "engagement_mult": em, "hit_mult": hm}
 
-# ---------------- OCV (Outclip Value) Helper Functions ----------------
+# ---------------- Configurable OCV Reward Multipliers ----------------
+# Easy to tune and modify later without changing function logic
+RETENTION_MULTIPLIERS = [
+    {"threshold": 25.0, "multiplier": 0.60},
+    {"threshold": 40.0, "multiplier": 0.80},
+    {"threshold": 55.0, "multiplier": 0.95},
+    {"threshold": 70.0, "multiplier": 1.00},
+    {"threshold": 85.0, "multiplier": 1.15},
+    {"threshold": float("inf"), "multiplier": 1.30}
+]
+
+ENGAGEMENT_MULTIPLIERS = [
+    {"threshold": 0.5, "multiplier": 0.80},
+    {"threshold": 1.0, "multiplier": 0.90},
+    {"threshold": 2.5, "multiplier": 1.00},
+    {"threshold": 4.0, "multiplier": 1.10},
+    {"threshold": 6.0, "multiplier": 1.20},
+    {"threshold": float("inf"), "multiplier": 1.30}
+]
+
 def get_retention_multiplier(retention_pct: float) -> float:
-    if retention_pct < 25.0:
-        return 0.60
-    elif retention_pct < 40.0:
-        return 0.80
-    elif retention_pct < 55.0:
-        return 0.95
-    elif retention_pct < 70.0:
-        return 1.00
-    elif retention_pct < 85.0:
-        return 1.15
-    else:
-        return 1.30
+    for entry in RETENTION_MULTIPLIERS:
+        if retention_pct < entry["threshold"]:
+            return entry["multiplier"]
+    return RETENTION_MULTIPLIERS[-1]["multiplier"]
 
 def get_engagement_multiplier(engagement_pct: float) -> float:
-    if engagement_pct < 0.5:
-        return 0.80
-    elif engagement_pct < 1.0:
-        return 0.90
-    elif engagement_pct < 2.5:
-        return 1.00
-    elif engagement_pct < 4.0:
-        return 1.10
-    elif engagement_pct < 6.0:
-        return 1.20
-    else:
-        return 1.30
+    for entry in ENGAGEMENT_MULTIPLIERS:
+        if engagement_pct < entry["threshold"]:
+            return entry["multiplier"]
+    return ENGAGEMENT_MULTIPLIERS[-1]["multiplier"]
 
 def calculate_ocv(views: int, retention_pct: float, engagement_pct: float) -> float:
     ret_mult = get_retention_multiplier(retention_pct)
@@ -641,8 +654,8 @@ class CreateCampaignIn(BaseModel):
     clip_guidelines: str = ""
     bounty_pool: float = Field(..., ge=1000.0)
     max_clips_per_editor: int = 10
-    start_date: str
-    end_date: str
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
     source_video_urls: List[str] = []
     allowed_platforms: List[str] = ["YOUTUBE_SHORTS", "TIKTOK", "INSTAGRAM_REELS"]
     # Brief
@@ -1979,8 +1992,8 @@ async def create_campaign(
             "platform_fee_amount": fee_amt,
             "net_pool": net_pool,
             "max_clips_per_editor": payload.max_clips_per_editor,
-            "start_date": payload.start_date,
-            "end_date": payload.end_date,
+            "start_date": payload.start_date if payload.start_date else None,
+            "end_date": payload.end_date if payload.end_date else None,
             "editor_pool_pct": payload.editor_pool_pct,
             "performance_pool_pct": payload.performance_pool_pct,
             "bonus_pool_pct": payload.bonus_pool_pct,
@@ -2001,6 +2014,73 @@ async def create_campaign(
         raise http_exc
     except Exception as e:
         print("CREATE CAMPAIGN ERROR:", str(e))
+        raise HTTPException(status_code=500, detail=str(e))
+
+@api.patch("/campaigns/{campaign_id}")
+async def update_campaign(
+    campaign_id: str,
+    payload: CreateCampaignIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    """Update an existing draft campaign."""
+    try:
+        user = await get_current_user(request, session_token, authorization)
+        await require_role(user, "CREATOR")
+        
+        # Fetch existing campaign
+        camp_resp = (
+            supabase.table("campaigns")
+            .select("*")
+            .eq("campaign_id", campaign_id)
+            .single()
+            .execute()
+        )
+        campaign = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
+        if not campaign:
+            raise HTTPException(404, "Campaign not found")
+        if campaign.get("creator_id") != user.get("user_id"):
+            raise HTTPException(403, "Not authorized to update this campaign")
+        if campaign.get("status") != "DRAFT":
+            raise HTTPException(400, "Only draft campaigns can be updated")
+            
+        if payload.bounty_pool < 1000:
+            raise HTTPException(400, "Campaign budget must be at least ₹1000")
+            
+        bounty = float(payload.bounty_pool)
+        fee_pct = 15.0
+        fee_amt = round(bounty * (fee_pct / 100.0), 2)
+        net_pool = bounty
+        
+        upd = {
+            "title": payload.title,
+            "content_type": payload.content_type,
+            "description": payload.description,
+            "brief": payload.brief,
+            "assets": payload.assets,
+            "bounty_pool": bounty,
+            "platform_fee_percent": fee_pct,
+            "platform_fee_amount": fee_amt,
+            "net_pool": net_pool,
+            "max_clips_per_editor": payload.max_clips_per_editor,
+            "start_date": payload.start_date if payload.start_date else None,
+            "end_date": payload.end_date if payload.end_date else None,
+            "editor_pool_pct": payload.editor_pool_pct,
+            "performance_pool_pct": payload.performance_pool_pct,
+            "bonus_pool_pct": payload.bonus_pool_pct,
+            "clip_guidelines": payload.clip_guidelines,
+            "source_video_urls": payload.source_video_urls,
+        }
+        
+        result = supabase.table("campaigns").update(upd).eq("campaign_id", campaign_id).execute()
+        updated_camp = result.data[0] if hasattr(result, "data") else result.get("data")[0]
+        enrich_campaign_ocv_metrics(updated_camp)
+        return clean_doc(updated_camp)
+    except HTTPException as http_exc:
+        raise http_exc
+    except Exception as e:
+        print("UPDATE CAMPAIGN ERROR:", str(e))
         raise HTTPException(status_code=500, detail=str(e))
 
 @api.post("/campaigns/{campaign_id}/publish")
@@ -2882,10 +2962,13 @@ async def admin_funding_decision(
         new_bal = round(creator_bal - total_payable, 2)
         supabase.table("users").update({"wallet_balance": new_bal}).eq("user_id", creator_id).execute()
         
+        now = datetime.now(timezone.utc)
         upd = {
             "escrow_funded": True,
             "status": "ACTIVE",
-            "net_pool": bounty
+            "net_pool": bounty,
+            "start_date": now.isoformat(),
+            "end_date": None
         }
     else:
         upd = {"status": "DRAFT"}
@@ -5130,16 +5213,8 @@ async def create_campaign_payment_order(
     key_id = os.environ.get("RAZORPAY_KEY_ID")
     key_secret = os.environ.get("RAZORPAY_KEY_SECRET")
     
-    if not key_id or not key_secret or key_id == "placeholder_key" or key_secret == "placeholder_secret":
-        import uuid
-        mock_order_id = f"order_mock_{uuid.uuid4().hex[:12]}"
-        return {
-            "razorpay_order_id": mock_order_id,
-            "razorpay_key_id": key_id or "rzp_test_mockkey",
-            "amount": amount_paise,
-            "currency": "INR",
-            "mock": True
-        }
+    if not key_id or not key_secret:
+        raise HTTPException(500, "Razorpay is not configured on the server.")
         
     try:
         import requests
@@ -5159,8 +5234,7 @@ async def create_campaign_payment_order(
             "razorpay_order_id": order_data["id"],
             "razorpay_key_id": key_id,
             "amount": amount_paise,
-            "currency": "INR",
-            "mock": False
+            "currency": "INR"
         }
     except Exception as e:
         print("RAZORPAY ORDER CREATION ERROR:", str(e))
@@ -5215,35 +5289,26 @@ async def verify_campaign_payment(
         
     key_id = os.environ.get("RAZORPAY_KEY_ID")
     key_secret = os.environ.get("RAZORPAY_KEY_SECRET")
+    if not key_secret:
+        raise HTTPException(500, "Razorpay secret is not configured on the server.")
     
-    is_mock = payload.razorpay_order_id.startswith("order_mock_") or not key_secret or key_secret == "placeholder_secret"
+    import hmac
+    import hashlib
+    msg = f"{payload.razorpay_order_id}|{payload.razorpay_payment_id}"
+    generated = hmac.new(
+        key=key_secret.encode(),
+        msg=msg.encode(),
+        digestmod=hashlib.sha256
+    ).hexdigest()
     
-    if not is_mock:
-        import hmac
-        import hashlib
-        msg = f"{payload.razorpay_order_id}|{payload.razorpay_payment_id}"
-        generated = hmac.new(
-            key=key_secret.encode(),
-            msg=msg.encode(),
-            digestmod=hashlib.sha256
-        ).hexdigest()
+    if generated != payload.razorpay_signature:
+        raise HTTPException(400, "Invalid signature verification failed")
         
-        if generated != payload.razorpay_signature:
-            raise HTTPException(400, "Invalid signature verification failed")
-            
     bounty = float(campaign.get("bounty_pool") or 0.0)
     fee_pct = 15.0
     fee_amt = round(bounty * (fee_pct / 100.0), 2)
     
-    try:
-        start_dt = datetime.fromisoformat(campaign["start_date"].replace("Z", "+00:00"))
-        end_dt = datetime.fromisoformat(campaign["end_date"].replace("Z", "+00:00"))
-        duration = end_dt - start_dt
-    except Exception:
-        duration = timedelta(days=14)
-        
     now = datetime.now(timezone.utc)
-    new_end = now + duration
     
     upd = {
         "status": "ACTIVE",
@@ -5253,7 +5318,7 @@ async def verify_campaign_payment(
         "platform_fee_amount": fee_amt,
         "net_pool": bounty,
         "start_date": now.isoformat(),
-        "end_date": new_end.isoformat(),
+        "end_date": None,
         "published_at": now.isoformat()
     }
     

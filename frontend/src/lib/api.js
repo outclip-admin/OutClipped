@@ -22,6 +22,7 @@ export const getDashboard = () => api.get("/dashboard").then(r => r.data);
 export const listCampaigns = (params = {}) => api.get("/campaigns", { params }).then(r => r.data);
 export const getCampaign = (id) => api.get(`/campaigns/${id}`).then(r => r.data);
 export const createCampaign = (data) => api.post("/campaigns", data).then(r => r.data);
+export const updateCampaign = (id, data) => api.patch(`/campaigns/${id}`, data).then(r => r.data);
 export const publishCampaign = (id) => api.post(`/campaigns/${id}/publish`).then(r => r.data);
 export const cancelCampaign = (id) => api.post(`/campaigns/${id}/cancel`).then(r => r.data);
 export const adminSetCampaignStatus = (id, status) => api.post(`/admin/campaigns/${id}/status`, { status }).then(r => r.data);
