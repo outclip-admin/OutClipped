@@ -100,6 +100,7 @@ export const adminReviewEditor = (campaignId, editorId, status, rejectionReason)
 export const adminFinalizeSettlement = (campaignId) => api.post(`/admin/settlements/${campaignId}/finalize`).then(r => r.data);
 export const adminListSettlementReports = () => api.get("/admin/settlement-reports").then(r => r.data);
 export const adminListWithdrawals = () => api.get("/admin/withdrawals").then(r => r.data);
+export const adminReviewClip = (campaignId, clipId, status, rejectionReason) => api.post(`/admin/settlements/${campaignId}/clips/${clipId}/review`, { status, rejection_reason: rejectionReason }).then(r => r.data);
 
 // Notifications
 export const getNotifications = () => api.get("/notifications").then(r => r.data);

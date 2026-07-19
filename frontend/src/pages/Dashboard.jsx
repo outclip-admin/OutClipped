@@ -140,7 +140,7 @@ export default function Dashboard() {
 
 
 const EditorDash = ({ data, onReload }) => {
-  const { stats, active_campaigns, recent_clips } = data;
+  const { stats, active_campaigns, pending_review_campaigns = [], completed_campaigns = [], recent_clips } = data;
   const chartData = (recent_clips || []).slice(0, 8).reverse().map((c, i) => ({
     name: `C${i + 1}`, ocv: c.ocv || 0, views: c.views || 0,
   }));
@@ -164,14 +164,14 @@ const EditorDash = ({ data, onReload }) => {
         <h3 className="font-display text-2xl font-black mb-4">Active campaigns</h3>
         {active_campaigns.length === 0 ? (
           <div className="oc-card text-center py-12" data-testid="empty-campaigns">
-            <p className="font-mono text-xs tracking-[0.2em]">YOU HAVEN'T JOINED ANY CAMPAIGNS YET</p>
+            <p className="font-mono text-xs tracking-[0.2em]">YOU HAVEN'T JOINED ANY ACTIVE CAMPAIGNS YET</p>
             <a href="/app/campaigns" className="oc-btn oc-btn-primary mt-5">Browse campaigns</a>
           </div>
         ) : (
           <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-5">
             {active_campaigns.map(({ campaign, participation, my_clips }) => (
               <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
-                 className="oc-card hover:translate-y-[-2px] transition-transform" data-testid={`active-camp-${campaign.campaign_id}`}>
+                 className="oc-card hover:translate-y-[-2px] transition-transform border-[#2CFF05]" data-testid={`active-camp-${campaign.campaign_id}`}>
                 <div className="flex items-start justify-between">
                   <h4 className="font-display text-xl font-black">{campaign.title}</h4>
                   <span className="oc-chip" style={{ background: "#2CFF05", color: "#000" }}>#{participation?.rank || "—"}</span>
@@ -179,13 +179,59 @@ const EditorDash = ({ data, onReload }) => {
                 <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-lg">{my_clips}</p></div>
-                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">POOL</p><p className="font-display font-black text-lg">₹{fmt(campaign.bounty_pool)}</p></div>
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EST. EARN</p><p className="font-display font-black text-lg text-[#BF00FF]">₹{fmt(participation?.projected_payout || participation?.estimated_earnings)}</p></div>
                 </div>
               </a>
             ))}
           </div>
         )}
       </div>
+
+      {/* Pending review campaigns */}
+      {pending_review_campaigns.length > 0 && (
+        <div className="mb-10 animate-fade-in">
+          <h3 className="font-display text-2xl font-black mb-4">Pending review campaigns</h3>
+          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-5">
+            {pending_review_campaigns.map(({ campaign, participation, my_clips }) => (
+              <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
+                 className="oc-card hover:translate-y-[-2px] transition-transform border-[#E5A93C]" data-testid={`pending-camp-${campaign.campaign_id}`}>
+                <div className="flex items-start justify-between">
+                  <h4 className="font-display text-xl font-black">{campaign.title}</h4>
+                  <span className="oc-chip" style={{ background: "#E5A93C", color: "#000" }}>#{participation?.rank || "—"}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-lg">{my_clips}</p></div>
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EST. EARN</p><p className="font-display font-black text-lg text-[#BF00FF]">₹{fmt(participation?.projected_payout || participation?.estimated_earnings)}</p></div>
+                </div>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Completed campaigns */}
+      {completed_campaigns.length > 0 && (
+        <div className="mb-10 animate-fade-in">
+          <h3 className="font-display text-2xl font-black mb-4">Completed campaigns</h3>
+          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-5">
+            {completed_campaigns.map(({ campaign, participation, my_clips }) => (
+              <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
+                 className="oc-card hover:translate-y-[-2px] transition-transform border-black" data-testid={`completed-camp-${campaign.campaign_id}`}>
+                <div className="flex items-start justify-between">
+                  <h4 className="font-display text-xl font-black">{campaign.title}</h4>
+                  <span className="oc-chip" style={{ background: "#000", color: "#2CFF05" }}>#{participation?.rank || "—"}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-lg">{my_clips}</p></div>
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EARNED</p><p className="font-display font-black text-lg text-[#2CFF05]">₹{fmt(participation?.payout_amount || participation?.projected_payout || participation?.estimated_earnings)}</p></div>
+                </div>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Recent Clip OCV BELOW Active campaigns */}
       <div className="oc-card" data-testid="points-chart" data-test-ocv-chart="true">

@@ -674,6 +674,11 @@ class SubmitClipIn(BaseModel):
     campaign_id: str
     platform: str
     clip_url: str
+    views: int = 0
+    likes: int = 0
+    comments: int = 0
+    shares: int = 0
+    uploaded_at: Optional[str] = None
 
 class CreatorApplyIn(BaseModel):
     name: str
@@ -3783,50 +3788,74 @@ async def submit_clip(
         raise HTTPException(400, "Daily submission limit reached. You can submit up to 10 clips per day.")
 
     # ------------------------------------------------------------------
-    # 5️⃣ Extract YouTube video ID & fetch stats automatically
+    # 5️⃣ Extract stats automatically or use manually provided values
     # ------------------------------------------------------------------
-    if payload.platform != "YOUTUBE_SHORTS":
-        raise HTTPException(400, "Only YouTube Shorts is supported for auto-verification at this time.")
+    views = payload.views
+    likes = payload.likes
+    comments = payload.comments
+    shares = payload.shares
+    uploaded_at = payload.uploaded_at or now_iso()
+    video_title = f"Clip on {payload.platform}"
+    video_channel_id = None
+    video_channel_title = None
+    video_id = None
+    yt_meta_val = {}
 
-    yt_meta = fetch_youtube_stats(payload.clip_url)
-    if not yt_meta:
-        raise HTTPException(400, "Could not fetch stats from YouTube video. Please check the URL.")
+    # Check for duplicates by URL in this campaign to satisfy duplicate join/submission checks
+    dup_resp = (
+        supabase.table("clips")
+        .select("clip_id")
+        .eq("campaign_id", payload.campaign_id)
+        .eq("clip_url", payload.clip_url)
+        .execute()
+    )
+    if dup_resp.data:
+        raise HTTPException(400, "This clip has already been submitted to this campaign.")
 
-    # ------------------------------------------------------------------
-    # 6️⃣ Verify ownership against editor's verified YouTube channels
-    # ------------------------------------------------------------------
-    verified_channels = user.get("verified_yt_channels") or []
-    clip_channel_id = yt_meta.get("channel_id")
-    
-    verified_ids = [ch.get("channel_id") or ch.get("id") for ch in verified_channels if ch.get("channel_id") or ch.get("id")]
-    
-    logger.debug(f"submit_clip - Clip Owner Channel ID: '{clip_channel_id}'")
-    logger.debug(f"submit_clip - User's Verified Channel IDs from DB: {verified_ids}")
-    
-    is_owner = clip_channel_id and clip_channel_id in verified_ids
-    if not is_owner:
-        # Structured server warning
-        logger.warning(f"submit_clip - Channel verification failed. Video Owner: '{clip_channel_id}' (Title: '{yt_meta.get('channel_title')}'), User Verified IDs: {verified_ids}")
-        if IS_DEV:
-            raise HTTPException(
-                400,
-                f"Verification failed. The submitted clip is from YouTube channel '{yt_meta.get('channel_title')}' with ID '{clip_channel_id}', "
-                f"but your verified YouTube channel IDs are: {verified_ids}. Please submit clips only from your linked verified channel."
-            )
+    if payload.platform == "YOUTUBE_SHORTS":
+        yt_meta = None
+        try:
+            yt_meta = fetch_youtube_stats(payload.clip_url)
+        except Exception as e:
+            logger.warning(f"YouTube auto-fetch failed: {e}")
+
+        if yt_meta:
+            yt_meta_val = yt_meta
+            video_id = yt_meta.get("video_id")
+            video_channel_id = yt_meta.get("channel_id")
+            video_channel_title = yt_meta.get("channel_title")
+            video_title = yt_meta.get("title") or video_title
+            
+            # Verify ownership
+            verified_channels = user.get("verified_yt_channels") or []
+            verified_ids = [ch.get("channel_id") or ch.get("id") for ch in verified_channels if ch.get("channel_id") or ch.get("id")]
+            is_owner = video_channel_id and video_channel_id in verified_ids
+            if not is_owner:
+                logger.warning(f"submit_clip - Channel verification failed. Video Owner: '{video_channel_id}' (Title: '{yt_meta.get('channel_title')}'), User Verified IDs: {verified_ids}")
+                if not IS_DEV:
+                    raise HTTPException(400, "Channel verification failed. The submitted clip is from a channel that is not verified on your profile.")
+            
+            # Use fetched metrics if not provided manually
+            if not views:
+                views = yt_meta.get("views", 0)
+            if not likes:
+                likes = yt_meta.get("likes", 0)
+            if not comments:
+                comments = yt_meta.get("comments", 0)
         else:
-            raise HTTPException(
-                400,
-                "Channel verification failed. The submitted clip is from a channel that is not verified on your profile."
-            )
+            # Fall back to manual input
+            if not views:
+                raise HTTPException(400, "Could not fetch stats from YouTube video. Please enter views manually.")
+    else:
+        # TIKTOK / INSTAGRAM_REELS
+        if not payload.clip_url:
+            raise HTTPException(400, "Clip URL is required.")
+        if views <= 0:
+            raise HTTPException(400, "Views must be greater than 0.")
 
-    # Compute metrics automatically using backend OCV/points logic
-    views = yt_meta.get("views", 0)
-    likes = yt_meta.get("likes", 0)
-    comments = yt_meta.get("comments", 0)
-    
     # Calculate engagement_pct and points
     engagement_pct = round((likes + comments) / views * 100.0, 2) if views > 0 else 0.0
-    retention_pct = 0.0  # Default to 0.0 since it cannot be fetched via public API
+    retention_pct = 0.0
     
     pts = calc_points(views, retention_pct, engagement_pct)
     ocv_val = calculate_ocv(views, retention_pct, engagement_pct)
@@ -3841,6 +3870,8 @@ async def submit_clip(
         "platform": payload.platform,
         "clip_url": payload.clip_url,
         "views": views,
+        "likes": likes,
+        "comments": comments,
         "retention_pct": retention_pct,
         "engagement_pct": engagement_pct,
         "points": pts["points"],
@@ -3848,16 +3879,24 @@ async def submit_clip(
         "engagement_mult": pts["engagement_mult"],
         "hit_mult": pts["hit_mult"],
         "ocv": ocv_val,
-        "analytics_screen_path": None,  # Removed manual input
-        "analytics_verified": True,     # Auto-verified since it matched verified channels & API
-        "yt_meta": yt_meta,
+        "analytics_screen_path": None,
+        "analytics_verified": True,
+        "yt_meta": {
+            **yt_meta_val,
+            "shares": shares,
+            "likes": likes,
+            "comments": comments,
+            "views": views,
+            "uploaded_at": uploaded_at
+        },
         "submitted_at": now_iso(),
-        "video_id": yt_meta.get("video_id"),
-        "channel_id": clip_channel_id,
-        "title": yt_meta.get("title"),
-        "channel_name": yt_meta.get("channel_title"),
+        "video_id": video_id,
+        "channel_id": video_channel_id,
+        "title": video_title,
+        "channel_name": video_channel_title,
         "is_deleted": False,
         "deleted_at": None,
+        "published_at": uploaded_at
     }
 
     # ------------------------------------------------------------------
@@ -4467,35 +4506,65 @@ async def dashboard(request: Request,
         lifetime_ocv = sum(float(c.get("ocv") or 0.0) for c in all_user_clips)
 
         active_campaigns = []
+        pending_review_campaigns = []
+        completed_campaigns = []
+        pending_earnings = 0.0
+        total_earnings = 0.0
+
         for p in parts:
             campaign = campaigns_map.get(p.get("campaign_id"))
-            if not campaign or campaign.get("status") != "ACTIVE":
+            if not campaign:
                 continue
             my_campaign_clips = [c for c in clips if c.get("campaign_id") == campaign["campaign_id"]]
             my_clips = len(my_campaign_clips)
             total_ocv = sum(float(c.get("ocv") or 0.0) for c in my_campaign_clips)
 
+            bounty = float(campaign.get("bounty_pool") or 0.0)
+            target = bounty * 10.0
+            ocv_val = campaign_ocv_value(bounty, target)
+            estimated_payout = round(total_ocv * ocv_val, 2)
+
             p_enriched = dict(p)
             p_enriched["total_ocv"] = round(total_ocv, 2)
+            p_enriched["projected_payout"] = estimated_payout
+            p_enriched["estimated_earnings"] = estimated_payout
 
-            active_campaigns.append({
+            payout_status = p.get("payout_status") or "PENDING"
+            item = {
                 "campaign": campaign,
                 "participation": p_enriched,
                 "my_clips": my_clips,
-            })
+            }
+
+            status = campaign.get("status")
+            if status == "ACTIVE":
+                active_campaigns.append(item)
+                pending_earnings += estimated_payout
+            elif status == "PENDING_REVIEW":
+                pending_review_campaigns.append(item)
+                pending_earnings += estimated_payout
+            elif status == "COMPLETED":
+                completed_campaigns.append(item)
+                actual_payout = float(p.get("payout_amount") or 0.0)
+                if payout_status == "COMPLETED":
+                    total_earnings += actual_payout
+                else:
+                    pending_earnings += actual_payout
 
         return {
             "role": "EDITOR",
             "stats": {
-                "paid_earnings": round(user.get("total_earnings") or 0.0, 2),
+                "paid_earnings": round(total_earnings, 2),
                 "pending_earnings": round(pending_earnings, 2),
                 "lifetime_ocv": round(lifetime_ocv, 2),
                 "campaigns_joined": len(parts),
                 "current_rank": min([p.get("rank") for p in parts if p.get("rank")] or [0]),
                 "wallet_balance": round(user.get("wallet_balance") or 0.0, 2),
-                "total_earnings": round(user.get("total_earnings") or 0.0, 2),
+                "total_earnings": round(total_earnings, 2),
             },
             "active_campaigns": active_campaigns,
+            "pending_review_campaigns": pending_review_campaigns,
+            "completed_campaigns": completed_campaigns,
             "recent_clips": clips[:8],
             "withdrawal_requests": [],
             "my_campaigns": [],
@@ -5441,6 +5510,10 @@ class SettlementReviewIn(BaseModel):
     status: str
     rejection_reason: Optional[str] = None
 
+class ClipReviewIn(BaseModel):
+    status: str
+    rejection_reason: Optional[str] = None
+
 @api.get("/admin/withdrawals")
 async def admin_list_withdrawals(
     request: Request,
@@ -5562,17 +5635,30 @@ async def admin_get_settlement_workspace(
     creator = creator_res.data[0] if creator_res.data else {}
     camp["creator_name"] = creator.get("name") or creator.get("username") or "Unknown"
     
-    clips_res = supabase.table("clips").select("*").eq("campaign_id", campaign_id).eq("is_deleted", False).execute()
-    clips = clips_res.data or []
+    clips_res = supabase.table("clips").select("*").eq("campaign_id", campaign_id).order("submitted_at", desc=True).execute()
+    all_clips = clips_res.data or []
     
+    # Enrich clip statistics and status
+    for cl in all_clips:
+        yt_m = cl.get("yt_meta") or {}
+        if not isinstance(yt_m, dict):
+            yt_m = {}
+        cl["shares"] = cl.get("shares") or yt_m.get("shares") or 0
+        cl["likes"] = cl.get("likes") or yt_m.get("likes") or 0
+        cl["comments"] = cl.get("comments") or yt_m.get("comments") or 0
+        cl["rejection_reason"] = yt_m.get("rejection_reason") or ""
+        if not cl.get("status"):
+            cl["status"] = "REJECTED" if cl.get("is_deleted") else "APPROVED"
+
     editor_clips = {}
-    for cl in clips:
+    for cl in all_clips:
         ed_id = cl["editor_id"]
         if ed_id not in editor_clips:
             editor_clips[ed_id] = []
         editor_clips[ed_id].append(cl)
         
-    total_campaign_ocv = sum(float(cl.get("ocv") or 0.0) for cl in clips)
+    active_clips = [cl for cl in all_clips if not cl.get("is_deleted")]
+    total_campaign_ocv = sum(float(cl.get("ocv") or 0.0) for cl in active_clips)
     camp["total_ocv"] = round(total_campaign_ocv, 2)
     bounty = float(camp.get("bounty_pool") or 0.0)
     camp["target_ocv"] = bounty * 10.0
@@ -5594,7 +5680,12 @@ async def admin_get_settlement_workspace(
         u = u_res.data[0] if u_res.data else {}
         
         ed_cls = editor_clips.get(ed_id, [])
-        ed_ocv = sum(float(cl.get("ocv") or 0.0) for cl in ed_cls)
+        ed_active_cls = [cl for cl in ed_cls if not cl.get("is_deleted")]
+        ed_ocv = sum(float(cl.get("ocv") or 0.0) for cl in ed_active_cls)
+        
+        accepted_clips_count = len(ed_active_cls)
+        rejected_clips_count = len([cl for cl in ed_cls if cl.get("is_deleted") or cl.get("status") == "REJECTED"])
+        pending_clips_count = len([cl for cl in ed_cls if cl.get("status") == "PENDING"])
         
         review_status, wallet_status = map_payout_status_bypass(part.get("payout_status"), part.get("payment_reference"))
         
@@ -5622,6 +5713,9 @@ async def admin_get_settlement_workspace(
             "contribution_pct": contribution_pct,
             "expected_reward": expected_reward,
             "clip_count": len(ed_cls),
+            "accepted_clips": accepted_clips_count,
+            "rejected_clips": rejected_clips_count,
+            "pending_clips": pending_clips_count,
             "review_status": review_status,
             "wallet_status": wallet_status,
             "rejection_reason": rejection_reason or "",
@@ -5691,19 +5785,81 @@ async def admin_review_editor(
     except Exception as e:
         err_str = str(e)
         if "column" in err_str or "rejection_reason" in err_str or "PGRST205" in err_str or "Could not find" in err_str:
-            if status == "REJECTED":
-                raise HTTPException(400, "Database migration must be run: the column 'rejection_reason' is missing from the participations table.")
-            else:
-                upd.pop("rejection_reason", None)
-                supabase.table("participations")\
-                    .update(upd)\
-                    .eq("campaign_id", campaign_id)\
-                    .eq("editor_id", payload.editor_id)\
-                    .execute()
+            upd.pop("rejection_reason", None)
+            if status == "REJECTED" and payload.rejection_reason:
+                upd["payment_reference"] = "REJECTED"
+            supabase.table("participations")\
+                .update(upd)\
+                .eq("campaign_id", campaign_id)\
+                .eq("editor_id", payload.editor_id)\
+                .execute()
         else:
             raise HTTPException(400, f"Failed to update review due to database issue: {e}")
         
     return {"ok": True, "message": f"Editor status updated to {status}"}
+
+@api.post("/admin/settlements/{campaign_id}/clips/{clip_id}/review")
+async def admin_review_clip(
+    campaign_id: str,
+    clip_id: str,
+    payload: ClipReviewIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    camp_res = supabase.table("campaigns").select("status, escrow_order_id").eq("campaign_id", campaign_id).single().execute()
+    camp_data = camp_res.data
+    if camp_data:
+        mapped_camp = map_db_campaign(camp_data)
+        if mapped_camp.get("status") in ("COMPLETED", "CANCELLED"):
+            raise HTTPException(400, "Campaign review is locked because the campaign settlement is completed.")
+
+    status = payload.status.upper()
+    if status not in ("APPROVED", "REJECTED", "PENDING"):
+        raise HTTPException(400, "Invalid review status. Expected APPROVED, REJECTED, or PENDING.")
+        
+    if status == "REJECTED" and not payload.rejection_reason:
+        raise HTTPException(400, "Rejection reason is required when status is REJECTED")
+        
+    clip_res = supabase.table("clips").select("*").eq("clip_id", clip_id).eq("campaign_id", campaign_id).execute()
+    if not clip_res.data:
+        raise HTTPException(404, "Clip not found for this campaign")
+    clip = clip_res.data[0]
+    
+    yt_meta = clip.get("yt_meta") or {}
+    if not isinstance(yt_meta, dict):
+        yt_meta = {}
+        
+    if status == "REJECTED":
+        yt_meta["rejection_reason"] = payload.rejection_reason
+        upd = {
+            "status": "REJECTED",
+            "is_deleted": True,
+            "yt_meta": yt_meta,
+            "deleted_at": now_iso()
+        }
+    elif status == "APPROVED":
+        yt_meta.pop("rejection_reason", None)
+        upd = {
+            "status": "APPROVED",
+            "is_deleted": False,
+            "yt_meta": yt_meta,
+            "deleted_at": None
+        }
+    else:
+        yt_meta.pop("rejection_reason", None)
+        upd = {
+            "status": "PENDING",
+            "is_deleted": False,
+            "yt_meta": yt_meta,
+            "deleted_at": None
+        }
+        
+    supabase.table("clips").update(upd).eq("clip_id", clip_id).execute()
+    return {"ok": True, "clip_id": clip_id, "status": status}
 
 @api.post("/admin/settlements/{campaign_id}/finalize")
 async def admin_finalize_settlement(

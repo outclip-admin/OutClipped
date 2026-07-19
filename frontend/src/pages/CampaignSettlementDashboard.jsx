@@ -3,6 +3,7 @@ import {
   adminListSettlements,
   adminGetSettlementWorkspace,
   adminReviewEditor,
+  adminReviewClip,
   adminFinalizeSettlement,
   adminListSettlementReports
 } from "@/lib/api";
@@ -169,8 +170,30 @@ export default function CampaignSettlementDashboard() {
     }
   };
 
+  const handleApproveClip = async (clipId) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await adminReviewClip(selectedCampId, clipId, "APPROVED");
+      await loadWorkspace(selectedCampId);
+    } catch (err) {
+      console.error(err);
+      alert("Failed to approve clip.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openRejectClipModal = (clipId) => {
+    setRejectingClipId(clipId);
+    setRejectingEditorId(null);
+    setSelectedReason("");
+    setCustomReason("");
+  };
+
   const openRejectModal = (editorId) => {
     setRejectingEditorId(editorId);
+    setRejectingClipId(null);
     setSelectedReason("");
     setCustomReason("");
   };
@@ -188,12 +211,17 @@ export default function CampaignSettlementDashboard() {
 
     setBusy(true);
     try {
-      await adminReviewEditor(selectedCampId, rejectingEditorId, "REJECTED", finalReason);
-      setRejectingEditorId(null);
+      if (rejectingClipId) {
+        await adminReviewClip(selectedCampId, rejectingClipId, "REJECTED", finalReason);
+        setRejectingClipId(null);
+      } else if (rejectingEditorId) {
+        await adminReviewEditor(selectedCampId, rejectingEditorId, "REJECTED", finalReason);
+        setRejectingEditorId(null);
+      }
       await loadWorkspace(selectedCampId);
     } catch (err) {
       console.error(err);
-      alert("Failed to reject editor.");
+      alert("Failed to record rejection.");
     } finally {
       setBusy(false);
     }
@@ -557,49 +585,111 @@ export default function CampaignSettlementDashboard() {
                                 <p className="text-xs text-zinc-500 italic py-2">No clips submitted.</p>
                               ) : (
                                 <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="clips-grid">
-                                  {editor.clips.map((clip) => (
-                                    <div key={clip.clip_id} className="flex gap-3 bg-[#1e1e1e] border border-zinc-800 p-3 rounded-lg" data-testid={`clip-card-${clip.clip_id}`}>
-                                      <div className="relative w-16 h-24 bg-zinc-900 rounded overflow-hidden flex-shrink-0 flex items-center justify-center border border-zinc-800">
-                                        {clip.video_id ? (
-                                          <img 
-                                            src={`https://img.youtube.com/vi/${clip.video_id}/hqdefault.jpg`} 
-                                            alt="Thumbnail" 
-                                            className="w-full h-full object-cover" 
-                                            data-testid="youtube-thumbnail"
-                                            onError={(e) => {
-                                              e.target.onerror = null;
-                                              e.target.style.display = "none";
-                                            }}
-                                          />
-                                        ) : (
-                                          <Play size={20} className="text-[#2CFF05]" />
-                                        )}
-                                      </div>
-                                      <div className="flex-grow min-w-0 flex flex-col justify-between">
-                                        <div>
-                                          <p className="text-xs font-bold truncate text-white">{clip.title || "Untitled Short"}</p>
-                                          <a href={clip.clip_url} target="_blank" rel="noreferrer" className="text-[10px] text-[#2CFF05] hover:underline font-mono truncate flex items-center gap-1 mt-1 block w-fit font-bold" data-testid="watch-link">
-                                            <span>Watch Link</span>
-                                            <ExternalLink size={10} />
-                                          </a>
+                                  {editor.clips.map((clip) => {
+                                    const isRejected = clip.is_deleted || clip.status === "REJECTED";
+                                    const isApproved = clip.status === "APPROVED" && !clip.is_deleted;
+
+                                    return (
+                                      <div 
+                                        key={clip.clip_id} 
+                                        className={`flex flex-col gap-3 bg-[#1e1e1e] border p-3 rounded-lg ${isRejected ? "border-red-900/60 opacity-80" : "border-zinc-800"}`} 
+                                        data-testid={`clip-card-${clip.clip_id}`}
+                                      >
+                                        <div className="flex gap-3">
+                                          <div className="relative w-16 h-24 bg-zinc-900 rounded overflow-hidden flex-shrink-0 flex items-center justify-center border border-zinc-800">
+                                            {clip.video_id ? (
+                                              <img 
+                                                src={`https://img.youtube.com/vi/${clip.video_id}/hqdefault.jpg`} 
+                                                alt="Thumbnail" 
+                                                className="w-full h-full object-cover" 
+                                                data-testid="youtube-thumbnail"
+                                                onError={(e) => {
+                                                  e.target.onerror = null;
+                                                  e.target.style.display = "none";
+                                                }}
+                                              />
+                                            ) : (
+                                              <Play size={20} className="text-[#2CFF05]" />
+                                            )}
+                                            <span className="absolute top-1 left-1 px-1 py-0.5 text-[7px] font-mono font-bold bg-black/80 text-white rounded border border-white/20">
+                                              {clip.platform ? clip.platform.replace("_", " ") : "SHORT"}
+                                            </span>
+                                          </div>
+
+                                          <div className="flex-grow min-w-0 flex flex-col justify-between">
+                                            <div>
+                                              <div className="flex items-start justify-between gap-1">
+                                                <p className="text-xs font-bold truncate text-white" title={clip.title}>{clip.title || "Untitled Clip"}</p>
+                                                <span className={`px-1.5 py-0.5 text-[8px] font-bold font-mono rounded-full uppercase flex-shrink-0 ${isRejected ? "bg-red-500/20 text-red-400 border border-red-500/40" : isApproved ? "bg-green-500/20 text-green-400 border border-green-500/40" : "bg-amber-500/20 text-amber-400 border border-amber-500/40"}`}>
+                                                  {isRejected ? "REJECTED" : (clip.status || "APPROVED")}
+                                                </span>
+                                              </div>
+                                              <a href={clip.clip_url} target="_blank" rel="noreferrer" className="text-[10px] text-[#2CFF05] hover:underline font-mono truncate flex items-center gap-1 mt-1 font-bold" data-testid="watch-link">
+                                                <span>Watch Link</span>
+                                                <ExternalLink size={10} />
+                                              </a>
+                                              {clip.rejection_reason && (
+                                                <p className="text-[9px] text-red-400 mt-1 font-mono italic">Reason: {clip.rejection_reason}</p>
+                                              )}
+                                            </div>
+                                            
+                                            <div className="text-[9px] font-mono text-zinc-400 mt-1">
+                                              <span className="text-zinc-500">Date: </span>
+                                              <span className="font-bold text-zinc-300" data-testid="clip-date">
+                                                {clip.submitted_at ? new Date(clip.submitted_at).toLocaleDateString() : "—"}
+                                              </span>
+                                            </div>
+                                          </div>
                                         </div>
-                                        <div className="grid grid-cols-3 gap-2 text-[10px] font-mono text-zinc-400 mt-2">
+
+                                        {/* STATS BREAKDOWN */}
+                                        <div className="grid grid-cols-5 gap-1 text-[9px] font-mono text-zinc-400 bg-zinc-900/60 p-2 rounded border border-zinc-800/80 text-center">
                                           <div>
-                                            <p className="text-[8px] text-zinc-600 uppercase font-bold">Views</p>
-                                            <p className="font-bold text-zinc-300" data-testid="clip-views">{fmt(clip.views)}</p>
+                                            <p className="text-[7px] text-zinc-500 uppercase font-bold">Views</p>
+                                            <p className="font-bold text-zinc-200" data-testid="clip-views">{fmt(clip.views)}</p>
                                           </div>
                                           <div>
-                                            <p className="text-[8px] text-zinc-600 uppercase font-bold">OCV</p>
+                                            <p className="text-[7px] text-zinc-500 uppercase font-bold">Likes</p>
+                                            <p className="font-bold text-zinc-200" data-testid="clip-likes">{fmt(clip.likes)}</p>
+                                          </div>
+                                          <div>
+                                            <p className="text-[7px] text-zinc-500 uppercase font-bold">Comments</p>
+                                            <p className="font-bold text-zinc-200" data-testid="clip-comments">{fmt(clip.comments)}</p>
+                                          </div>
+                                          <div>
+                                            <p className="text-[7px] text-zinc-500 uppercase font-bold">Shares</p>
+                                            <p className="font-bold text-zinc-200" data-testid="clip-shares">{fmt(clip.shares)}</p>
+                                          </div>
+                                          <div>
+                                            <p className="text-[7px] text-zinc-500 uppercase font-bold">OCV</p>
                                             <p className="font-bold text-[#2CFF05]" data-testid="clip-ocv">{fmtOcv(clip.ocv)}</p>
                                           </div>
-                                          <div className="col-span-1">
-                                            <p className="text-[8px] text-zinc-600 uppercase font-bold">Date</p>
-                                            <p className="font-bold text-zinc-300 truncate" data-testid="clip-date">{clip.submitted_at ? new Date(clip.submitted_at).toLocaleDateString() : "—"}</p>
-                                          </div>
                                         </div>
+
+                                        {/* CLIP ACTIONS */}
+                                        {!isReadOnly && (
+                                          <div className="flex gap-2 justify-end pt-1 border-t border-zinc-800">
+                                            <button 
+                                              onClick={() => handleApproveClip(clip.clip_id)}
+                                              disabled={busy || isApproved}
+                                              className="px-2 py-1 bg-green-500/10 hover:bg-green-500/20 text-green-400 text-[10px] font-mono font-bold rounded border border-green-500/30 disabled:opacity-40"
+                                              data-testid={`approve-clip-${clip.clip_id}`}
+                                            >
+                                              Approve Clip
+                                            </button>
+                                            <button 
+                                              onClick={() => openRejectClipModal(clip.clip_id)}
+                                              disabled={busy || isRejected}
+                                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-[10px] font-mono font-bold rounded border border-red-500/30 disabled:opacity-40"
+                                              data-testid={`reject-clip-${clip.clip_id}`}
+                                            >
+                                              Reject Clip
+                                            </button>
+                                          </div>
+                                        )}
                                       </div>
-                                    </div>
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               )}
                             </div>
