@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { getCampaign, submitClip, listClips, ytFetch } from "@/lib/api";
+import { getCampaign, submitClip, listClips, syncCampaignMetrics, deleteClip } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { ArrowLeft, Plus, ExternalLink, Calendar, Eye, Award } from "lucide-react";
+import { ArrowLeft, Plus, ExternalLink, Calendar, Eye, Award, RefreshCw, Trash2 } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtOcv = (n) => n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00";
@@ -25,41 +25,22 @@ const getThumbnail = (clip) => {
 };
 
 const SubmitClipModal = ({ campaign, onClose, onDone }) => {
-  const [form, setForm] = useState({
-    platform: "YOUTUBE_SHORTS",
-    clip_url: "",
-    views: 0,
-    likes: 0,
-    comments: 0,
-    shares: 0,
-    uploaded_at: new Date().toISOString().slice(0, 16)
-  });
+  const [clipUrl, setClipUrl] = useState("");
   const [busy, setBusy] = useState(false);
-  const [autoMsg, setAutoMsg] = useState("");
-
-  const tryAuto = async () => {
-    if (!form.clip_url) return;
-    setAutoMsg("Fetching from YouTube…");
-    try {
-      const r = await ytFetch(form.clip_url);
-      if (r.ok) {
-        setForm(f => ({ ...f, views: r.views, likes: r.likes || 0, comments: r.comments || 0, uploaded_at: r.published_at ? r.published_at.slice(0, 16) : f.uploaded_at }));
-        setAutoMsg(`Auto-filled views, likes, comments, & date for "${r.title.slice(0, 40)}…"`);
-      } else { setAutoMsg(r.message || "Auto-fetch unavailable, enter manually."); }
-    } catch { setAutoMsg("Auto-fetch failed, enter manually."); }
-  };
 
   const submit = async () => {
+    if (!clipUrl.trim()) return;
     setBusy(true);
     try {
       await submitClip({
         campaign_id: campaign.campaign_id,
-        ...form,
-        views: Number(form.views),
-        likes: Number(form.likes),
-        comments: Number(form.comments),
-        shares: Number(form.shares),
-        uploaded_at: form.uploaded_at ? new Date(form.uploaded_at).toISOString() : null,
+        platform: "YOUTUBE_SHORTS",
+        clip_url: clipUrl.trim(),
+        views: 0,
+        likes: 0,
+        comments: 0,
+        shares: 0,
+        uploaded_at: new Date().toISOString(),
       });
       onDone();
     } catch (e) {
@@ -84,46 +65,25 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
 
   return (
     <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="submit-modal">
-      <div className="oc-card w-full max-w-2xl bg-white max-h-[90vh] overflow-y-auto">
+      <div className="oc-card w-full max-w-md bg-white max-h-[90vh] overflow-y-auto">
         <h2 className="font-display text-2xl font-black mb-1">Submit a clip</h2>
-        <p className="text-sm text-[#2D2D2D] mb-4">Select platform and enter details. For YouTube Shorts, we can automatically fetch details.</p>
+        <p className="text-sm text-[#2D2D2D] mb-4">Enter your clip URL below to submit.</p>
         <div className="space-y-4 text-sm">
-          <div className="grid md:grid-cols-2 gap-3">
-            <label className="block">
-              <span className="font-mono text-[10px] tracking-[0.2em]">PLATFORM</span>
-              <select value={form.platform} onChange={e => setForm({ ...form, platform: e.target.value })}
-                className="w-full mt-1 p-3 border-2 border-black rounded-lg font-medium" data-testid="clip-platform">
-                <option value="YOUTUBE_SHORTS">YouTube Shorts</option>
-                <option value="TIKTOK">TikTok</option>
-                <option value="INSTAGRAM_REELS">Instagram Reels</option>
-              </select>
-            </label>
-            <label className="block">
-              <span className="font-mono text-[10px] tracking-[0.2em]">UPLOADED AT</span>
-              <input type="datetime-local" value={form.uploaded_at} onChange={e => setForm({ ...form, uploaded_at: e.target.value })}
-                className="w-full mt-1 p-3 border-2 border-black rounded-lg" data-testid="clip-uploaded-at" />
-            </label>
-          </div>
           <label className="block">
             <span className="font-mono text-[10px] tracking-[0.2em]">CLIP URL</span>
-            <input value={form.clip_url} onChange={e => setForm({ ...form, clip_url: e.target.value })}
-              onBlur={() => form.platform === "YOUTUBE_SHORTS" && tryAuto()}
-              placeholder="https://youtube.com/shorts/... or video link" className="w-full mt-1 p-3 border-2 border-black rounded-lg" data-testid="clip-url" />
+            <input
+              value={clipUrl}
+              onChange={e => setClipUrl(e.target.value)}
+              placeholder="https://youtube.com/shorts/... or video link"
+              className="w-full mt-1 p-3 border-2 border-black rounded-lg font-mono text-sm"
+              data-testid="clip-url"
+              autoFocus
+            />
           </label>
-          {autoMsg && <p className="font-mono text-[10px] tracking-[0.15em] text-[#BF00FF]">{autoMsg}</p>}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {[["views", "VIEWS"], ["likes", "LIKES"], ["comments", "COMMENTS"], ["shares", "SHARES"]].map(([k, l]) => (
-              <label key={k} className="block">
-                <span className="font-mono text-[10px] tracking-[0.2em]">{l}</span>
-                <input type="number" value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })}
-                  className="w-full mt-1 p-3 border-2 border-black rounded-lg" data-testid={`clip-${k}`} />
-              </label>
-            ))}
-          </div>
         </div>
         <div className="mt-6 flex gap-3 justify-end">
           <button onClick={onClose} className="oc-btn oc-btn-ghost" data-testid="cancel-submit">Cancel</button>
-          <button onClick={submit} disabled={busy || !form.clip_url} className="oc-btn oc-btn-primary" data-testid="confirm-submit">
+          <button onClick={submit} disabled={busy || !clipUrl.trim()} className="oc-btn oc-btn-primary" data-testid="confirm-submit">
             {busy ? "Submitting…" : "Submit clip"}
           </button>
         </div>
@@ -140,6 +100,9 @@ export default function CampaignSubmissions() {
   const [clips, setClips] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showSubmit, setShowSubmit] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState("");
+  const [deletingId, setDeletingId] = useState(null);
 
   const refresh = async () => {
     try {
@@ -153,6 +116,43 @@ export default function CampaignSubmissions() {
       console.error("Failed to load submissions page data:", e);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSyncMetrics = async () => {
+    setSyncing(true);
+    setSyncMsg("");
+    try {
+      const res = await syncCampaignMetrics(id);
+      setSyncMsg(`Synced ${res.synced_clips_count || 0} clip(s)`);
+      await refresh();
+    } catch (e) {
+      console.error("Failed to sync metrics:", e);
+      const detail = e.response?.data?.detail;
+      let msg = "Sync failed";
+      if (typeof detail === "string") msg = detail;
+      else if (e.message) msg = e.message;
+      setSyncMsg(msg);
+    } finally {
+      setSyncing(false);
+      setTimeout(() => setSyncMsg(""), 5000);
+    }
+  };
+
+  const handleDeleteClip = async (clipId) => {
+    if (!window.confirm("Are you sure you want to delete this submission?")) {
+      return;
+    }
+    setDeletingId(clipId);
+    try {
+      await deleteClip(clipId);
+      await refresh();
+    } catch (e) {
+      console.error("Failed to delete clip:", e);
+      const detail = e.response?.data?.detail;
+      alert(typeof detail === "string" ? detail : "Failed to delete submission.");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -198,17 +198,27 @@ export default function CampaignSubmissions() {
           <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D] uppercase">{c.title}</p>
           <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Submissions</h1>
         </div>
-        
-        {c.status === "ACTIVE" && user?.role === "EDITOR" && (
-          <button 
-            onClick={() => setShowSubmit(true)} 
-            className="oc-btn oc-btn-primary flex items-center gap-2" 
-            data-testid="submit-new-clip-btn"
+
+        <div className="flex items-center gap-2">
+          {syncMsg && (
+            <span className="font-mono text-xs text-[#2CFF05] bg-black px-2.5 py-1 rounded border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
+              {syncMsg}
+            </span>
+          )}
+          <button
+            onClick={handleSyncMetrics}
+            disabled={syncing}
+            className="oc-btn text-xs flex items-center gap-1.5 py-2 px-3 whitespace-nowrap bg-[#00F0FF] text-black border-2 border-black font-display font-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:bg-[#00D8FF] transition-all"
+            data-testid="sync-metrics-btn"
+            title="Refresh latest views, likes & comments from YouTube & Instagram"
           >
-            <Plus size={16}/> Submit New Clip
+            <RefreshCw size={14} className={syncing ? "animate-spin" : ""} />
+            {syncing ? "Syncing..." : "Sync Metrics"}
           </button>
-        )}
+
+        </div>
       </header>
+
 
       {/* Submit New Clip Hero Box */}
       {c.status === "ACTIVE" && user?.role === "EDITOR" && (
@@ -262,36 +272,65 @@ export default function CampaignSubmissions() {
                           <a href={cl.clip_url} target="_blank" rel="noreferrer" className="font-display font-black text-sm text-black hover:text-[#BF00FF] hover:underline flex items-center gap-1 truncate" title={cl.title || cl.clip_url}>
                             {cl.title || cl.clip_url.replace("https://", "")} <ExternalLink size={12} className="flex-shrink-0 inline" />
                           </a>
-                          {cl.is_deleted && (
-                            <span className="font-mono text-[9px] bg-red-600 text-white border border-black px-1.5 py-0.5 rounded shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] font-black uppercase flex-shrink-0">
-                              Unavailable
+                          <div className="flex items-center gap-2 flex-shrink-0">
+                            {cl.is_deleted ? (
+                              <span className="font-mono text-[9px] bg-red-600 text-white border border-black px-1.5 py-0.5 rounded shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] font-black uppercase">
+                                Unavailable
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => handleDeleteClip(cl.clip_id)}
+                                disabled={deletingId === cl.clip_id}
+                                className="text-red-600 hover:text-red-800 hover:bg-red-50 p-1.5 rounded border border-black/20 hover:border-black transition-colors"
+                                title="Delete submission"
+                                data-testid={`delete-clip-${cl.clip_id}`}
+                              >
+                                <Trash2 size={14} className={deletingId === cl.clip_id ? "animate-pulse" : ""} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {cl.channel_name && (
+
+                          <p className="font-mono text-[10px] text-gray-500">by {cl.channel_name}</p>
+                        )}
+                        <div className="flex items-center gap-3 text-gray-400 font-mono text-[10px] mt-1 flex-wrap">
+                          <span className="flex items-center gap-1">
+                            <Calendar size={12}/> Submitted {fmtDate(cl.submitted_at)}
+                          </span>
+                          {cl.last_synced_at && (
+                            <span className="flex items-center gap-1 text-[#BF00FF] font-semibold">
+                              <RefreshCw size={10}/> Synced {fmtDate(cl.last_synced_at)}
                             </span>
                           )}
                         </div>
-                        {cl.channel_name && (
-                          <p className="font-mono text-[10px] text-gray-500">by {cl.channel_name}</p>
-                        )}
-                        <span className="font-mono text-[10px] text-gray-400 flex items-center gap-1 mt-1">
-                          <Calendar size={12}/> {fmtDate(cl.submitted_at)}
-                        </span>
+
                       </div>
                       
-                      <div className="grid grid-cols-4 gap-2 mt-3 pt-3 border-t border-black/10">
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mt-3 pt-3 border-t border-black/10">
                         <div>
                           <p className="font-mono text-[9px] text-gray-500">VIEWS</p>
-                          <p className="font-display font-black text-sm md:text-base">{fmt(cl.views)}</p>
+                          <p className="font-display font-black text-xs md:text-sm">{fmt(cl.views)}</p>
+                        </div>
+                        <div>
+                          <p className="font-mono text-[9px] text-gray-500">LIKES</p>
+                          <p className="font-display font-black text-xs md:text-sm">{fmt(cl.likes || 0)}</p>
+                        </div>
+                        <div>
+                          <p className="font-mono text-[9px] text-gray-500">COMMENTS</p>
+                          <p className="font-display font-black text-xs md:text-sm">{fmt(cl.comments || 0)}</p>
+                        </div>
+                        <div>
+                          <p className="font-mono text-[9px] text-gray-500">OCV</p>
+                          <p className="font-display font-black text-xs md:text-sm">{fmtOcv(cl.ocv)}</p>
                         </div>
                         <div>
                           <p className="font-mono text-[9px] text-gray-500">PROJECTED</p>
                           <p className="font-display font-black text-xs md:text-sm text-[#2CFF05] bg-black px-1.5 py-0.5 rounded inline-block">₹{fmt(getExpectedEarnings(cl.ocv, cl.is_deleted))}</p>
                         </div>
                         <div>
-                          <p className="font-mono text-[9px] text-gray-500">OCV</p>
-                          <p className="font-display font-black text-sm md:text-base">{fmtOcv(cl.ocv)}</p>
-                        </div>
-                        <div>
                           <p className="font-mono text-[9px] text-gray-500">RANK</p>
-                          <p className="font-display font-black text-sm md:text-base">#{getClipRank(cl.clip_id)}</p>
+                          <p className="font-display font-black text-xs md:text-sm">#{getClipRank(cl.clip_id)}</p>
                         </div>
                       </div>
                     </div>
@@ -361,6 +400,13 @@ export default function CampaignSubmissions() {
                       <a href={cl.clip_url} target="_blank" rel="noreferrer" className="font-mono text-xs text-[#BF00FF] truncate hover:underline block mt-1.5" title={cl.title || cl.clip_url}>
                         {cl.title || cl.clip_url.replace("https://", "")}
                       </a>
+                      <div className="flex items-center gap-2 font-mono text-[10px] text-gray-500 mt-1 flex-wrap">
+                        <span><b>{fmt(cl.views)}</b> views</span>
+                        <span>•</span>
+                        <span><b>{fmt(cl.likes || 0)}</b> likes</span>
+                        <span>•</span>
+                        <span><b>{fmt(cl.comments || 0)}</b> comments</span>
+                      </div>
                     </div>
                     
                     <div className="text-right flex-shrink-0 w-full sm:w-auto flex sm:flex-col justify-between sm:justify-center border-t sm:border-t-0 pt-2 sm:pt-0 border-black/10 min-w-[110px]">

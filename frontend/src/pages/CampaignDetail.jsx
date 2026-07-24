@@ -806,41 +806,22 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor, campa
 };
 
 const SubmitClipModal = ({ campaign, onClose, onDone }) => {
-  const [form, setForm] = useState({
-    platform: "YOUTUBE_SHORTS",
-    clip_url: "",
-    views: 0,
-    likes: 0,
-    comments: 0,
-    shares: 0,
-    uploaded_at: new Date().toISOString().slice(0, 16)
-  });
+  const [clipUrl, setClipUrl] = useState("");
   const [busy, setBusy] = useState(false);
-  const [autoMsg, setAutoMsg] = useState("");
-
-  const tryAuto = async () => {
-    if (!form.clip_url) return;
-    setAutoMsg("Fetching from YouTube…");
-    try {
-      const r = await ytFetch(form.clip_url);
-      if (r.ok) {
-        setForm(f => ({ ...f, views: r.views, likes: r.likes || 0, comments: r.comments || 0, uploaded_at: r.published_at ? r.published_at.slice(0, 16) : f.uploaded_at }));
-        setAutoMsg(`Auto-filled views, likes, comments, & date for "${r.title.slice(0, 40)}…"`);
-      } else { setAutoMsg(r.message || "Auto-fetch unavailable, enter manually."); }
-    } catch { setAutoMsg("Auto-fetch failed, enter manually."); }
-  };
 
   const submit = async () => {
+    if (!clipUrl.trim()) return;
     setBusy(true);
     try {
       await submitClip({
         campaign_id: campaign.campaign_id,
-        ...form,
-        views: Number(form.views),
-        likes: Number(form.likes),
-        comments: Number(form.comments),
-        shares: Number(form.shares),
-        uploaded_at: form.uploaded_at ? new Date(form.uploaded_at).toISOString() : null,
+        platform: "YOUTUBE_SHORTS",
+        clip_url: clipUrl.trim(),
+        views: 0,
+        likes: 0,
+        comments: 0,
+        shares: 0,
+        uploaded_at: new Date().toISOString(),
       });
       onDone();
     } catch (e) {
@@ -858,52 +839,32 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
         errMsg = e.message;
       }
       alert(errMsg);
+    } finally {
+      setBusy(false);
     }
-    finally { setBusy(false); }
   };
 
   return (
     <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="submit-modal">
-      <div className="oc-card w-full max-w-2xl bg-white max-h-[90vh] overflow-y-auto">
+      <div className="oc-card w-full max-w-md bg-white max-h-[90vh] overflow-y-auto">
         <h2 className="font-display text-2xl font-black mb-1">Submit a clip</h2>
-        <p className="text-sm text-[#2D2D2D] mb-4">Select platform and enter details. For YouTube Shorts, we can automatically fetch details.</p>
+        <p className="text-sm text-[#2D2D2D] mb-4">Enter your clip URL below to submit.</p>
         <div className="space-y-4 text-sm">
-          <div className="grid md:grid-cols-2 gap-3">
-            <label className="block">
-              <span className="font-mono text-[10px] tracking-[0.2em]">PLATFORM</span>
-              <select value={form.platform} onChange={e => setForm({ ...form, platform: e.target.value })}
-                className="w-full mt-1 p-3 border-2 border-black rounded-lg font-medium" data-testid="clip-platform">
-                <option value="YOUTUBE_SHORTS">YouTube Shorts</option>
-                <option value="TIKTOK">TikTok</option>
-                <option value="INSTAGRAM_REELS">Instagram Reels</option>
-              </select>
-            </label>
-            <label className="block">
-              <span className="font-mono text-[10px] tracking-[0.2em]">UPLOADED AT</span>
-              <input type="datetime-local" value={form.uploaded_at} onChange={e => setForm({ ...form, uploaded_at: e.target.value })}
-                className="w-full mt-1 p-3 border-2 border-black rounded-lg" data-testid="clip-uploaded-at" />
-            </label>
-          </div>
           <label className="block">
             <span className="font-mono text-[10px] tracking-[0.2em]">CLIP URL</span>
-            <input value={form.clip_url} onChange={e => setForm({ ...form, clip_url: e.target.value })}
-              onBlur={() => form.platform === "YOUTUBE_SHORTS" && tryAuto()}
-              placeholder="https://youtube.com/shorts/... or video link" className="w-full mt-1 p-3 border-2 border-black rounded-lg" data-testid="clip-url" />
+            <input
+              value={clipUrl}
+              onChange={e => setClipUrl(e.target.value)}
+              placeholder="https://youtube.com/shorts/... or video link"
+              className="w-full mt-1 p-3 border-2 border-black rounded-lg font-mono text-sm"
+              data-testid="clip-url"
+              autoFocus
+            />
           </label>
-          {autoMsg && <p className="font-mono text-[10px] tracking-[0.15em] text-[#BF00FF]">{autoMsg}</p>}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {[["views", "VIEWS"], ["likes", "LIKES"], ["comments", "COMMENTS"], ["shares", "SHARES"]].map(([k, l]) => (
-              <label key={k} className="block">
-                <span className="font-mono text-[10px] tracking-[0.2em]">{l}</span>
-                <input type="number" value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })}
-                  className="w-full mt-1 p-3 border-2 border-black rounded-lg" data-testid={`clip-${k}`} />
-              </label>
-            ))}
-          </div>
         </div>
         <div className="mt-6 flex gap-3 justify-end">
           <button onClick={onClose} className="oc-btn oc-btn-ghost" data-testid="cancel-submit">Cancel</button>
-          <button onClick={submit} disabled={busy || !form.clip_url} className="oc-btn oc-btn-primary" data-testid="confirm-submit">
+          <button onClick={submit} disabled={busy || !clipUrl.trim()} className="oc-btn oc-btn-primary" data-testid="confirm-submit">
             {busy ? "Submitting…" : "Submit clip"}
           </button>
         </div>

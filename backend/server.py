@@ -16,6 +16,7 @@ from typing import Literal
 from typing import List, Optional, Any
 from datetime import datetime, timezone, timedelta
 from supabase import create_client, Client
+from ocv_calculator import calculate_ocv_metrics
 ROOT_DIR = Path(__file__).parent
 import sys
 # Detect testing environment
@@ -121,6 +122,9 @@ def map_db_campaigns(camps: list) -> list:
     return [map_db_campaign(c) for c in camps]
 
 from contextlib import asynccontextmanager
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+metrics_scheduler = AsyncIOScheduler()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -129,9 +133,29 @@ async def lifespan(app: FastAPI):
         logger.info("Storage initialized")
     except Exception as e:
         logger.warning(f"Storage init failed (will retry on first upload): {e}")
+
+    try:
+        from jobs.sync_metrics import sync_all_active_participations
+        metrics_scheduler.add_job(
+            sync_all_active_participations,
+            trigger="interval",
+            hours=3,
+            id="sync_active_participations_job",
+            replace_existing=True,
+        )
+        metrics_scheduler.start()
+        logger.info("APScheduler initialized: sync_all_active_participations scheduled every 3 hours.")
+    except Exception as e:
+        logger.error(f"Failed to initialize APScheduler: {e}")
+
     yield
 
+    if metrics_scheduler.running:
+        metrics_scheduler.shutdown()
+        logger.info("APScheduler shut down successfully.")
+
 app = FastAPI(title="Outclip API", lifespan=lifespan)
+
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
@@ -499,16 +523,14 @@ def add_notification(user_id: str, n_type: str, title: str, description: str = "
     return nid
 
 def get_notifications(user_id: str) -> list:
-    """Fetch notifications for a user from the notifications table. Raises error if migration missing."""
+    """Fetch notifications for a user from the notifications table. Returns empty list if table missing."""
     try:
         resp = supabase.table("notifications").select("*").eq("user_id", user_id).order("created_at", desc=True).limit(100).execute()
         return resp.data or []
     except Exception as e:
-        err_str = str(e)
-        if "PGRST204" in err_str or "PGRST205" in err_str or "relation" in err_str or "does not exist" in err_str or "42P01" in err_str or "schema cache" in err_str:
-            raise HTTPException(500, "Notifications table missing. Please run the migration to create the notifications table.")
         logger.warning(f"Notification fetch failed: {e}")
-        raise
+        return []
+
 
 def mark_notification_read(user_id: str, notification_id: str) -> bool:
     """Mark a single notification as read. Raises error if notifications table missing."""
@@ -3519,14 +3541,14 @@ async def submit_short(
     if not video_id:
         raise HTTPException(400, "Invalid YouTube Shorts URL. Expected format: https://youtube.com/shorts/VIDEO_ID")
 
-    # 4️⃣ Call YouTube Data API for video details
+    # 4️⃣ Call YouTube Data API for video details and statistics
     if not YOUTUBE_API_KEY:
         raise HTTPException(500, "YouTube API key not configured.")
 
     try:
         yt_resp = requests.get(
             "https://www.googleapis.com/youtube/v3/videos",
-            params={"id": video_id, "part": "snippet", "key": YOUTUBE_API_KEY},
+            params={"id": video_id, "part": "snippet,statistics", "key": YOUTUBE_API_KEY},
             timeout=15,
         )
         yt_resp.raise_for_status()
@@ -3540,9 +3562,19 @@ async def submit_short(
     if not yt_items:
         raise HTTPException(400, "Video not found on YouTube. Check the URL.")
 
-    snippet = yt_items[0].get("snippet", {})
+    item_0 = yt_items[0]
+    snippet = item_0.get("snippet", {})
+    stats = item_0.get("statistics", {})
+
     video_channel_id = snippet.get("channelId")
     video_title = snippet.get("title", "")
+
+    view_count = int(stats.get("viewCount", 0))
+    like_count = int(stats.get("likeCount", 0))
+    comment_count = int(stats.get("commentCount", 0))
+
+    # Calculate OCV metrics using formula module
+    ocv_metrics = calculate_ocv_metrics(views=view_count, likes=like_count, comments=comment_count)
 
     # 5️⃣ Verify channel ownership against editor's verified YouTube channels in database
     verified_channels = user.get("verified_yt_channels") or []
@@ -3578,6 +3610,22 @@ async def submit_short(
     if dup_resp.data:
         raise HTTPException(400, "This Short has already been submitted.")
 
+    # Save metrics to participations table
+    try:
+        supabase.table("participations").update({
+            "views": ocv_metrics["views"],
+            "likes": ocv_metrics["likes"],
+            "comments": ocv_metrics["comments"],
+            "engagement_rate": ocv_metrics["engagement_rate"],
+            "engagement_multiplier": ocv_metrics["engagement_multiplier"],
+            "ocv_earned": ocv_metrics["total_ocv"],
+            "projected_payout_inr": ocv_metrics["projected_earning_inr"],
+            "clip_url": payload.short_url,
+            "last_synced_at": now_iso(),
+        }).eq("campaign_id", campaign_id).eq("editor_id", user["user_id"]).execute()
+    except Exception as e:
+        logger.warning(f"Failed to update participation metrics: {e}")
+
     # 7️⃣ Create clip
     doc = {
         "clip_id": new_id("clip"),
@@ -3589,11 +3637,13 @@ async def submit_short(
         "channel_id": video_channel_id,
         "title": video_title,
         "platform": "YOUTUBE_SHORTS",
-        "views": 0,
-        "retention_pct": 0.0,
-        "engagement_pct": 0.0,
-        "points": 0.0,
-        "status": "PENDING",
+        "views": ocv_metrics["views"],
+        "likes": ocv_metrics["likes"],
+        "comments": ocv_metrics["comments"],
+        "engagement_pct": ocv_metrics["engagement_rate"],
+        "ocv": ocv_metrics["total_ocv"],
+        "points": ocv_metrics["total_ocv"],
+        "status": "APPROVED",
         "submitted_at": now_iso(),
     }
     supabase.table("clips").insert(doc).execute()
@@ -3602,6 +3652,31 @@ async def submit_short(
     await recompute_campaign(campaign_id)
 
     return clean_doc(doc)
+
+@api.post("/campaigns/{campaign_id}/sync-metrics")
+async def sync_campaign_metrics(
+    campaign_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """
+    On-Demand Metric Sync Endpoint (Admin & Editors):
+    Triggers an instant metric re-fetch for all clips under that campaign.
+    Returns: { "status": "success", "synced_clips_count": N }
+    """
+    user = await get_current_user(request, session_token, authorization)
+    if not user:
+        raise HTTPException(401, "Not authenticated")
+
+
+    from jobs.sync_metrics import sync_all_active_participations
+    res = await sync_all_active_participations(campaign_id=campaign_id)
+    return {
+        "status": res.get("status", "success"),
+        "synced_clips_count": res.get("synced_clips_count", 0),
+    }
+
 
 # ---------------- Clips ----------------
 async def recompute_campaign(campaign_id: str):
@@ -3964,7 +4039,59 @@ async def list_clips(campaign_id: Optional[str] = None, editor_id: Optional[str]
 
     return clips
 
+@api.delete("/clips/{clip_id}")
+async def delete_clip(
+    clip_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    """
+    Delete / soft-delete a clip submission by ID.
+    Only the editor who submitted the clip or an Admin can delete the clip.
+    Soft-deletes the clip, sets is_deleted=True, deleted_at=NOW(), ocv=0, points=0,
+    and recomputes campaign rankings and earnings.
+    """
+    user = await get_current_user(request, session_token, authorization)
+
+    clip_resp = (
+        supabase.table("clips")
+        .select("*")
+        .eq("clip_id", clip_id)
+        .maybe_single()
+        .execute()
+    )
+    clip_doc = clip_resp.data if hasattr(clip_resp, "data") else clip_resp.get("data")
+    if not clip_doc:
+        raise HTTPException(404, "Clip not found")
+
+    if clip_doc.get("editor_id") != user["user_id"] and user.get("role") != "ADMIN":
+        raise HTTPException(403, "You do not have permission to delete this clip")
+
+    campaign_id = clip_doc.get("campaign_id")
+
+    if campaign_id:
+        c_resp = supabase.table("campaigns").select("status").eq("campaign_id", campaign_id).maybe_single().execute()
+        c_data = c_resp.data if hasattr(c_resp, "data") else c_resp.get("data")
+        if c_data and c_data.get("status") in ("COMPLETED", "CANCELLED") and user.get("role") != "ADMIN":
+            raise HTTPException(400, "Cannot delete clips from a finalized or cancelled campaign")
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    supabase.table("clips").update({
+        "is_deleted": True,
+        "deleted_at": now,
+        "ocv": 0.0,
+        "points": 0.0,
+    }).eq("clip_id", clip_id).execute()
+
+    if campaign_id:
+        await recompute_campaign(campaign_id)
+
+    return {"status": "success", "message": "Clip deleted successfully", "clip_id": clip_id}
+
 @api.post("/youtube/fetch")
+
 async def youtube_fetch(payload: dict, request: Request,
                         session_token: Optional[str] = Cookie(None),
                         authorization: Optional[str] = Header(None)):

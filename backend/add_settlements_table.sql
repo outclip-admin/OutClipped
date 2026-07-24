@@ -42,8 +42,23 @@ BEGIN
     -- Process approved editors
     FOR v_item IN SELECT * FROM jsonb_to_recordset(p_approved_editors) AS (editor_id TEXT, amount NUMERIC, participation_id TEXT) LOOP
         v_ed_id := v_item.editor_id;
-        v_amt := v_item.amount;
         v_part_id := v_item.participation_id;
+
+        -- Draw payout directly from projected_payout_inr or ocv_earned / 10 in participations (fallback to v_item.amount)
+        SELECT COALESCE(
+            NULLIF(projected_payout_inr, 0.0),
+            CASE WHEN ocv_earned > 0 THEN floor(ocv_earned / 10.0) ELSE NULL END,
+            v_item.amount,
+            0.0
+        )
+        INTO v_amt
+        FROM public.participations
+        WHERE participation_id = v_part_id;
+
+        IF v_amt IS NULL THEN
+            v_amt := COALESCE(v_item.amount, 0.0);
+        END IF;
+
         v_total_paid := v_total_paid + v_amt;
 
         -- 1. Update editor's wallet balance and total earnings

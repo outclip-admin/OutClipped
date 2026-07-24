@@ -35,11 +35,15 @@ export const saveBankDetails = (data) => api.post("/profile/bank-details", data)
 export const getEarnings = () => api.get("/earnings").then(r => r.data);
 export const joinCampaign = (id, youtube_channel) => api.post(`/campaigns/${id}/join`, { youtube_channel }).then(r => r.data);
 export const submitShort = (id, short_url) => api.post(`/campaigns/${id}/submit-short`, { short_url }).then(r => r.data);
+export const syncCampaignMetrics = (id) => api.post(`/campaigns/${id}/sync-metrics`).then(r => r.data);
+
 
 // Clips
 export const submitClip = (data) => api.post("/clips", data).then(r => r.data);
 export const listClips = (params) => api.get("/clips", { params }).then(r => r.data);
+export const deleteClip = (clipId) => api.delete(`/clips/${clipId}`).then(r => r.data);
 export const ytFetch = (clip_url) => api.post("/youtube/fetch", { clip_url }).then(r => r.data);
+
 
 // Leaderboard
 export const lbCampaign = (id) => api.get(`/leaderboard/campaign/${id}`).then(r => r.data);
