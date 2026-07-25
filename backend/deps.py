@@ -1,0 +1,664 @@
+# backend/deps.py
+import os
+import io
+import uuid
+import logging
+import re
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+from typing import List, Optional, Any, Literal
+from contextlib import asynccontextmanager
+
+import httpx
+from dotenv import load_dotenv
+from fastapi import Request, Response, HTTPException, Cookie, Header
+from pydantic import BaseModel, Field
+from supabase import create_client, Client
+
+from ocv_calculator import calculate_ocv_metrics
+
+ROOT_DIR = Path(__file__).parent
+import sys
+
+# Detect testing environment
+is_testing = "pytest" in sys.modules or os.environ.get("ENV") == "test" or os.environ.get("TESTING") == "true"
+if is_testing:
+    test_env_file = ROOT_DIR / '.env.test'
+    if test_env_file.exists():
+        load_dotenv(test_env_file)
+    else:
+        load_dotenv(ROOT_DIR / '.env')
+else:
+    load_dotenv(ROOT_DIR / '.env')
+
+# ---------------- Config ----------------
+EMERGENT_KEY = os.environ.get('EMERGENT_LLM_KEY')
+APP_NAME = os.environ.get('APP_NAME', 'outclip')
+YOUTUBE_API_KEY = os.environ.get('YOUTUBE_API_KEY', '')
+PLATFORM_FEE = float(os.environ.get('PLATFORM_FEE_PERCENT', '15'))
+
+EMERGENT_AUTH_SESSION_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
+STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
+
+SUPABASE_URL = os.environ["SUPABASE_URL"]
+SUPABASE_SERVICE_KEY = os.environ["SUPABASE_SERVICE_KEY"]
+
+supabase: Client = create_client(
+    SUPABASE_URL,
+    SUPABASE_SERVICE_KEY
+)
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger("outclip")
+IS_DEV = os.environ.get("ENV", "development").lower() in ("dev", "development", "local", "test")
+
+def campaign_ocv_value(bounty_pool: float, target_ocv: float) -> float:
+    """Returns the ₹ value of 1 OCV for this campaign (bounty_pool / target_ocv)."""
+    if not target_ocv or target_ocv <= 0:
+        return 0.0
+    return bounty_pool / target_ocv
+
+# ---------------- Storage (Async via httpx) ----------------
+_storage_key: Optional[str] = None
+
+async def init_storage() -> str:
+    global _storage_key
+    if _storage_key:
+        return _storage_key
+    if not EMERGENT_KEY:
+        raise RuntimeError("EMERGENT_LLM_KEY missing")
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_KEY})
+        resp.raise_for_status()
+        _storage_key = resp.json()["storage_key"]
+        return _storage_key
+
+async def put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = await init_storage()
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        resp = await client.put(
+            f"{STORAGE_URL}/objects/{path}",
+            headers={"X-Storage-Key": key, "Content-Type": content_type},
+            content=data
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+async def get_object(path: str):
+    key = await init_storage()
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key})
+        resp.raise_for_status()
+        return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
+
+# ---------------- Helpers ----------------
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+def map_db_campaign(c: dict) -> dict:
+    if not c:
+        return c
+    status = c.get("status")
+    escrow = c.get("escrow_order_id")
+    if status == "PENDING_PAYMENT":
+        c["status"] = "AWAITING_FUNDING"
+    elif status == "DRAFT":
+        if escrow == "PENDING_APPROVAL":
+            c["status"] = "PENDING_APPROVAL"
+        elif escrow == "REJECTED":
+            c["status"] = "REJECTED"
+        elif escrow == "CANCELLED":
+            c["status"] = "CANCELLED"
+        elif escrow == "PAUSED":
+            c["status"] = "PAUSED"
+        elif escrow == "PENDING_REVIEW":
+            c["status"] = "PENDING_REVIEW"
+    return c
+
+def map_db_campaigns(camps: list) -> list:
+    if not camps:
+        return []
+    return [map_db_campaign(c) for c in camps]
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+def parse_dt(v):
+    if isinstance(v, datetime):
+        if v.tzinfo is None:
+            v = v.replace(tzinfo=timezone.utc)
+        return v
+    if isinstance(v, str):
+        d = datetime.fromisoformat(v.replace('Z', '+00:00'))
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        return d
+    return None
+
+def clean_doc(d):
+    if not d:
+        return d
+    d.pop('_id', None)
+    return d
+
+def clean_public_user(d):
+    if not d:
+        return d
+    public_d = dict(d)
+    public_d.pop('_id', None)
+    public_d.pop('email', None)
+    public_d.pop('payout_upi', None)
+    public_d.pop('yt_verification_code', None)
+    public_d.pop('wallet_balance', None)
+    public_d.pop('total_withdrawn', None)
+    
+    # Sanitize socials to remove sensitive bank details
+    socials = public_d.get('socials')
+    if isinstance(socials, dict):
+        public_socials = dict(socials)
+        public_socials.pop('bank_details', None)
+        public_d['socials'] = public_socials
+    else:
+        public_d['socials'] = {}
+        
+    return public_d
+
+# ---------------- Points engine ----------------
+def retention_mult(p: float) -> float:
+    if p < 20: return 0.8
+    if p < 35: return 1.0
+    if p < 50: return 1.2
+    if p < 65: return 1.4
+    if p < 80: return 1.5
+    return 1.6
+
+def engagement_mult(p: float) -> float:
+    if p < 1: return 0.95
+    if p < 3: return 1.0
+    if p < 5: return 1.1
+    if p < 8: return 1.15
+    if p < 12: return 1.2
+    return 1.25
+
+def hit_mult(views: int) -> float:
+    if views >= 1_000_000: return 1.50
+    if views >= 500_000:   return 1.25
+    if views >= 100_000:   return 1.10
+    if views >= 50_000:    return 1.05
+    return 1.0
+
+def calc_points(views: int, retention_pct: float, engagement_pct: float):
+    rm = retention_mult(retention_pct)
+    em = engagement_mult(engagement_pct)
+    hm = hit_mult(views)
+    pts = float(views) * rm * em * hm
+    return {"points": round(pts, 2), "retention_mult": rm, "engagement_mult": em, "hit_mult": hm}
+
+# ---------------- Configurable OCV Reward Multipliers ----------------
+RETENTION_MULTIPLIERS = [
+    {"threshold": 25.0, "multiplier": 0.60},
+    {"threshold": 40.0, "multiplier": 0.80},
+    {"threshold": 55.0, "multiplier": 0.95},
+    {"threshold": 70.0, "multiplier": 1.00},
+    {"threshold": 85.0, "multiplier": 1.15},
+    {"threshold": float("inf"), "multiplier": 1.30}
+]
+
+ENGAGEMENT_MULTIPLIERS = [
+    {"threshold": 0.5, "multiplier": 0.80},
+    {"threshold": 1.0, "multiplier": 0.90},
+    {"threshold": 2.5, "multiplier": 1.00},
+    {"threshold": 4.0, "multiplier": 1.10},
+    {"threshold": 6.0, "multiplier": 1.20},
+    {"threshold": float("inf"), "multiplier": 1.30}
+]
+
+def get_retention_multiplier(retention_pct: float) -> float:
+    for entry in RETENTION_MULTIPLIERS:
+        if retention_pct < entry["threshold"]:
+            return entry["multiplier"]
+    return RETENTION_MULTIPLIERS[-1]["multiplier"]
+
+def get_engagement_multiplier(engagement_pct: float) -> float:
+    for entry in ENGAGEMENT_MULTIPLIERS:
+        if engagement_pct < entry["threshold"]:
+            return entry["multiplier"]
+    return ENGAGEMENT_MULTIPLIERS[-1]["multiplier"]
+
+def calculate_ocv(views: int, retention_pct: float, engagement_pct: float) -> float:
+    ret_mult = get_retention_multiplier(retention_pct)
+    eng_mult = get_engagement_multiplier(engagement_pct)
+    ocv = float(views) * ret_mult * eng_mult
+    return round(ocv, 2)
+
+def enrich_campaign_ocv_metrics(campaign: dict) -> dict:
+    if not campaign:
+        return campaign
+    bounty = float(campaign.get("bounty_pool") or 0.0)
+    target = bounty * 10.0
+    campaign["target_ocv"] = round(target, 2)
+    campaign["ocv_value"] = round(campaign_ocv_value(bounty, target), 6)
+    if "total_ocv" not in campaign:
+        try:
+            c_clips_resp = supabase.table("clips").select("ocv").eq("campaign_id", campaign["campaign_id"]).eq("is_deleted", False).execute()
+            c_clips = c_clips_resp.data or []
+            campaign["total_ocv"] = round(sum(float(c.get("ocv") or 0.0) for c in c_clips), 2)
+        except Exception:
+            campaign["total_ocv"] = 0.0
+    campaign["current_ocv"] = campaign["total_ocv"]
+    if target > 0:
+        campaign["progress_percentage"] = min(round((campaign["current_ocv"] / target) * 100.0, 2), 100.0)
+    else:
+        campaign["progress_percentage"] = 0.0
+    return campaign
+
+# ---------------- YouTube (Async via httpx) ----------------
+YT_ID_RE = re.compile(r"(?:youtube\.com/(?:shorts/|watch\?v=)|youtu\.be/)([A-Za-z0-9_-]{11})")
+YT_CHANNEL_HANDLE_RE = re.compile(r"youtube\.com/@([A-Za-z0-9._-]+)")
+YT_CHANNEL_ID_RE = re.compile(r"youtube\.com/channel/(UC[A-Za-z0-9_-]{22})")
+
+def yt_video_id(url: str) -> Optional[str]:
+    from urllib.parse import urlparse, parse_qs
+    if not url:
+        return None
+    url = url.strip()
+    try:
+        parsed = urlparse(url)
+        if parsed.netloc == "youtu.be" or parsed.netloc.endswith(".youtu.be"):
+            path = parsed.path.lstrip("/")
+            vid = path.split("/")[0]
+            if len(vid) == 11:
+                return vid
+        
+        if "youtube.com" in parsed.netloc:
+            if "/shorts/" in parsed.path:
+                parts = parsed.path.split("/shorts/")
+                if len(parts) > 1:
+                    vid = parts[1].split("/")[0]
+                    if len(vid) == 11:
+                        return vid
+            if "/watch" in parsed.path:
+                qs = parse_qs(parsed.query)
+                v_list = qs.get("v")
+                if v_list:
+                    vid = v_list[0]
+                    if len(vid) == 11:
+                        return vid
+    except Exception:
+        pass
+        
+    m = YT_ID_RE.search(url)
+    return m.group(1) if m else None
+
+async def fetch_youtube_channel(url_or_handle: str):
+    """Parse a YouTube channel URL or @handle and return resolved metadata using YouTube Data API if key is present."""
+    if not url_or_handle:
+        return None
+    url_or_handle = url_or_handle.strip()
+    
+    m_id = YT_CHANNEL_ID_RE.search(url_or_handle)
+    channel_id = m_id.group(1) if m_id else None
+    
+    handle = None
+    if "youtube.com/@" in url_or_handle:
+        m_h = YT_CHANNEL_HANDLE_RE.search(url_or_handle)
+        if m_h:
+            handle = m_h.group(1)
+    elif url_or_handle.startswith("@"):
+        handle = url_or_handle.lstrip("@")
+    elif not url_or_handle.startswith("http") and not url_or_handle.startswith("UC"):
+        handle = url_or_handle
+        
+    if not channel_id and not handle and url_or_handle.startswith("UC") and len(url_or_handle) == 24:
+        channel_id = url_or_handle
+        
+    if YOUTUBE_API_KEY:
+        try:
+            params = {"part": "snippet", "key": YOUTUBE_API_KEY}
+            if channel_id:
+                params["id"] = channel_id
+            elif handle:
+                params["forHandle"] = f"@{handle}"
+            else:
+                params["forHandle"] = url_or_handle
+                
+            log_params = params.copy()
+            if "key" in log_params:
+                log_params["key"] = "********"
+            logger.debug(f"Fetching YouTube channel details with params: {log_params}")
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                r = await client.get("https://www.googleapis.com/youtube/v3/channels", params=params)
+                r.raise_for_status()
+                items = r.json().get("items", [])
+                if items:
+                    snippet = items[0].get("snippet", {})
+                    res = {
+                        "channel_id": items[0].get("id"),
+                        "title": snippet.get("title"),
+                        "handle": snippet.get("customUrl"),
+                        "thumbnail": snippet.get("thumbnails", {}).get("default", {}).get("url"),
+                    }
+                    logger.debug(f"Resolved YouTube channel: {res}")
+                    return res
+        except Exception as e:
+            logger.warning(f"YouTube channel fetch failed: {e}")
+            
+    # Mock / Fallback
+    res_cid = channel_id or "UCcmV1rN_n79xld1cPti4QUA"
+    res_handle = handle or "dhruv_bangera"
+    return {
+        "channel_id": res_cid,
+        "title": f"Channel {res_handle}",
+        "handle": f"@{res_handle}",
+        "thumbnail": "https://yt3.ggpht.com/a/default-user=s800-c-k-c0x00ffffff-no-rj",
+    }
+
+async def fetch_youtube_stats(url: str):
+    """Return live YouTube video stats or deterministic mock fallback if needed."""
+    vid = yt_video_id(url)
+    if not vid:
+        return None
+    
+    if YOUTUBE_API_KEY:
+        try:
+            logger.debug(f"Fetching YouTube stats for video ID: {vid}")
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                r = await client.get(
+                    "https://www.googleapis.com/youtube/v3/videos",
+                    params={"id": vid, "part": "statistics,snippet", "key": YOUTUBE_API_KEY}
+                )
+                r.raise_for_status()
+                items = r.json().get("items", [])
+                if items:
+                    s = items[0].get("statistics", {})
+                    sn = items[0].get("snippet", {})
+                    res = {
+                        "video_id": vid,
+                        "title": sn.get("title", ""),
+                        "channel_id": sn.get("channelId"),
+                        "channel_title": sn.get("channelTitle"),
+                        "views": int(s.get("viewCount", 0)),
+                        "likes": int(s.get("likeCount", 0)),
+                        "comments": int(s.get("commentCount", 0)),
+                        "published_at": sn.get("publishedAt"),
+                    }
+                    logger.debug(f"YouTube API success: {res}")
+                    return res
+                else:
+                    logger.debug(f"Video ID {vid} not found in YouTube API. Falling back to mock details.")
+        except Exception as e:
+            logger.warning(f"YouTube fetch failed: {e}. Falling back to mock details.")
+            
+    logger.debug(f"Returning mock stats for video ID: {vid}")
+    return {
+        "video_id": vid,
+        "title": f"Mock Video {vid}",
+        "channel_id": "UCcmV1rN_n79xld1cPti4QUA",
+        "channel_title": "Dhruv Bangera",
+        "views": 1500,
+        "likes": 120,
+        "comments": 15,
+        "published_at": "2026-06-10T12:00:00Z",
+    }
+
+async def fetch_youtube_stats_batch(video_ids: list[str]) -> tuple[dict[str, dict], bool]:
+    if not video_ids:
+        return {}, True
+    
+    video_ids = video_ids[:50]
+    
+    if not YOUTUBE_API_KEY:
+        res = {}
+        for vid in video_ids:
+            res[vid] = {
+                "video_id": vid,
+                "title": f"Mock Video {vid}",
+                "channel_id": "UCcmV1rN_n79xld1cPti4QUA",
+                "channel_title": "Dhruv Bangera",
+                "views": 1500,
+                "likes": 120,
+                "comments": 15,
+                "published_at": "2026-06-10T12:00:00Z"
+            }
+        return res, True
+        
+    try:
+        ids_str = ",".join(video_ids)
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.get(
+                "https://www.googleapis.com/youtube/v3/videos",
+                params={"id": ids_str, "part": "statistics,snippet", "key": YOUTUBE_API_KEY}
+            )
+            r.raise_for_status()
+            items = r.json().get("items", [])
+            
+            res = {}
+            for item in items:
+                vid = item.get("id")
+                s = item.get("statistics", {})
+                sn = item.get("snippet", {})
+                res[vid] = {
+                    "video_id": vid,
+                    "title": sn.get("title", ""),
+                    "channel_id": sn.get("channelId"),
+                    "channel_title": sn.get("channelTitle"),
+                    "views": int(s.get("viewCount", 0)),
+                    "likes": int(s.get("likeCount", 0)),
+                    "comments": int(s.get("commentCount", 0)),
+                    "published_at": sn.get("publishedAt"),
+                }
+            return res, True
+    except Exception as e:
+        logger.warning(f"YouTube batch fetch failed: {e}")
+        return {}, False
+
+# ---------------- Notifications ----------------
+_MISSING_TABLE_MSG = "NOTIFICATIONS TABLE MISSING: Please run backend/create_notifications_table.sql migration. Notification was NOT stored."
+
+def add_notification(user_id: str, n_type: str, title: str, description: str = "", related_entity: dict = None):
+    nid = new_id("notif")
+    rec = {
+        "notification_id": nid,
+        "user_id": user_id,
+        "type": n_type,
+        "title": title,
+        "description": description,
+        "related_entity": related_entity or {},
+        "is_read": False,
+        "created_at": now_iso(),
+    }
+    try:
+        supabase.table("notifications").insert(rec).execute()
+    except Exception as e:
+        err_str = str(e)
+        if "PGRST204" in err_str or "PGRST205" in err_str or "relation" in err_str or "does not exist" in err_str or "42P01" in err_str or "schema cache" in err_str:
+            logger.error(_MISSING_TABLE_MSG)
+            return None
+        else:
+            logger.warning(f"Notification insert failed: {e}")
+    return nid
+
+def get_notifications(user_id: str) -> list:
+    try:
+        resp = supabase.table("notifications").select("*").eq("user_id", user_id).order("created_at", desc=True).limit(100).execute()
+        return resp.data or []
+    except Exception as e:
+        logger.warning(f"Notification fetch failed: {e}")
+        return []
+
+def mark_notification_read(user_id: str, notification_id: str) -> bool:
+    try:
+        supabase.table("notifications").update({"is_read": True}).eq("notification_id", notification_id).eq("user_id", user_id).execute()
+        return True
+    except Exception as e:
+        err_str = str(e)
+        if "PGRST204" in err_str or "PGRST205" in err_str or "relation" in err_str or "does not exist" in err_str or "42P01" in err_str or "schema cache" in err_str:
+            raise HTTPException(500, "Notifications table missing. Please run the migration to create the notifications table.")
+        logger.warning(f"mark_notification_read failed: {e}")
+        raise
+
+def mark_all_notifications_read(user_id: str) -> bool:
+    try:
+        supabase.table("notifications").update({"is_read": True}).eq("user_id", user_id).eq("is_read", False).execute()
+        return True
+    except Exception as e:
+        err_str = str(e)
+        if "PGRST204" in err_str or "PGRST205" in err_str or "relation" in err_str or "does not exist" in err_str or "42P01" in err_str or "schema cache" in err_str:
+            raise HTTPException(500, "Notifications table missing. Please run the migration to create the notifications table.")
+        logger.warning(f"mark_all_notifications_read failed: {e}")
+        raise
+
+# ---------------- Auth ----------------
+async def get_current_user(request: Request,
+                           session_token: Optional[str] = Cookie(None),
+                           authorization: Optional[str] = Header(None)):
+    token = session_token
+    if not token and authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ", 1)[1]
+
+    logger.debug(f"DEBUG AUTH: Received cookie token={session_token}, auth_header={authorization}, final token={token}")
+
+    if not token:
+        logger.debug("DEBUG AUTH: No token found in request")
+        raise HTTPException(401, "Not authenticated")
+    logger.debug(f"DEBUG AUTH: [token value received] = {token}")
+    sess_resp = (
+        supabase.table("sessions")
+        .select("*")
+        .eq("session_token", token)
+        .maybe_single()
+        .execute()
+    )
+    logger.debug(f"DEBUG AUTH: [full sess_resp.data from sessions table lookup] = {sess_resp.data if sess_resp else None}")
+
+    if not sess_resp or not sess_resp.data:
+        logger.debug("DEBUG AUTH: Session token not found in sessions table (Failing request at sessions check)")
+        raise HTTPException(401, "Not authenticated")
+
+    user_resp = (
+        supabase.table("users")
+        .select("*")
+        .eq("user_id", sess_resp.data["user_id"])
+        .maybe_single()
+        .execute()
+    )
+    logger.debug(f"DEBUG AUTH: [full user lookup result] = {user_resp.data if user_resp else None}")
+
+    if not user_resp or not user_resp.data:
+        logger.debug("DEBUG AUTH: User record not found for user_id (Failing request at user check)")
+        raise HTTPException(401, "Not authenticated")
+
+    user = user_resp.data
+    user["wallet_balance"] = float(user.get("wallet_balance") or 0.0)
+    user["total_earnings"] = float(user.get("total_earnings") or 0.0)
+    user["total_withdrawn"] = float(user.get("total_withdrawn") or 0.0)
+    return user
+
+async def require_role(user: dict, role: str):
+    if user.get("role") != role and user.get("role") != "ADMIN":
+        raise HTTPException(403, f"Requires role: {role}")
+
+# ---------------- Schemas ----------------
+class SetRoleIn(BaseModel):
+    role: str  # EDITOR | CREATOR
+
+class UpdateProfileIn(BaseModel):
+    username: Optional[str] = None
+    display_name: Optional[str] = None
+    bio: Optional[str] = None
+    active_platforms: Optional[List[str]] = None
+    is_earnings_public: Optional[bool] = None
+    payout_upi: Optional[str] = None
+    avatar_url: Optional[str] = None
+    socials: Optional[dict] = None
+
+class FeaturedClipIn(BaseModel):
+    title: str
+    platform: str
+    views: int = 0
+    points: float = 0
+    ocv: Optional[float] = 0.0
+    thumbnail_url: Optional[str] = None
+    video_url: Optional[str] = None
+
+class JoinCampaignIn(BaseModel):
+    youtube_channel: str
+
+class VerifyYouTubeIn(BaseModel):
+    youtube_channel: str
+
+class StartYouTubeVerificationIn(BaseModel):
+    youtube_channel: str
+
+class CashoutIn(BaseModel):
+    amount: float
+    simulate_failure: Optional[bool] = None
+
+class CampaignStatusIn(BaseModel):
+    status: str
+
+class WithdrawalStatusIn(BaseModel):
+    status: str
+    payment_reference: Optional[str] = None
+
+class PublishCampaignIn(BaseModel):
+    payment_method: str = "BANK_TRANSFER"
+    payment_reference: str
+
+class ApprovalDecisionIn(BaseModel):
+    decision: Literal["APPROVE", "REJECT"]
+
+class FundingDecisionIn(BaseModel):
+    decision: Literal["APPROVE", "REJECT"]
+
+class PayEditorIn(BaseModel):
+    payment_reference: str
+
+class BankDetailsIn(BaseModel):
+    payout_method: str = "UPI"
+    upi_id: Optional[str] = None
+    bank_name: Optional[str] = None
+    bank_account_number: Optional[str] = None
+    bank_account_name: Optional[str] = None
+    bank_ifsc: Optional[str] = None
+
+class CreateCampaignIn(BaseModel):
+    title: str
+    content_type: str
+    description: str
+    clip_guidelines: str = ""
+    bounty_pool: float = Field(..., ge=1000.0)
+    max_clips_per_editor: int = 10
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    source_video_urls: List[str] = []
+    allowed_platforms: List[str] = ["YOUTUBE_SHORTS", "TIKTOK", "INSTAGRAM_REELS"]
+    brief: Optional[dict] = None
+    assets: Optional[dict] = None
+    editor_pool_pct: float = 60.0
+    performance_pool_pct: float = 30.0
+    bonus_pool_pct: float = 10.0
+    min_duration_days: int = 7
+    early_close_penalty_pct: float = 20.0
+
+class SubmitClipIn(BaseModel):
+    campaign_id: str
+    platform: str
+    clip_url: str
+    views: int = 0
+    likes: int = 0
+    comments: int = 0
+    shares: int = 0
+    uploaded_at: Optional[str] = None
+
+class CreatorApplyIn(BaseModel):
+    name: str
+    email: str
+    youtube: Optional[str] = None
+    instagram: Optional[str] = None
+    tiktok: Optional[str] = None
+    twitter: Optional[str] = None
+    linkedin: Optional[str] = None
+    website: Optional[str] = None
+    content_type: str
+    how_heard_about_us: Optional[str] = None
