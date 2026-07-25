@@ -235,16 +235,24 @@ def enrich_campaign_ocv_metrics(campaign: dict) -> dict:
     if not campaign:
         return campaign
     bounty = float(campaign.get("bounty_pool") or 0.0)
-    target = bounty * 10.0
+    target = float(
+        campaign.get("target_ocv") or 
+        campaign.get("ocv_target") or 
+        campaign.get("total_points") or 
+        (bounty * 10.0 if bounty > 0 else 1000000.0)
+    )
     campaign["target_ocv"] = round(target, 2)
     campaign["ocv_value"] = round(campaign_ocv_value(bounty, target), 6)
     if "total_ocv" not in campaign:
         try:
-            c_clips_resp = supabase.table("clips").select("ocv").eq("campaign_id", campaign["campaign_id"]).eq("is_deleted", False).execute()
-            c_clips = c_clips_resp.data or []
+            c_clips_resp = supabase.table("clips").select("ocv, is_deleted").eq("campaign_id", campaign["campaign_id"]).execute()
+            c_clips_raw = c_clips_resp.data or []
+            c_clips = [c for c in c_clips_raw if c.get("is_deleted") is not True]
             campaign["total_ocv"] = round(sum(float(c.get("ocv") or 0.0) for c in c_clips), 2)
         except Exception:
             campaign["total_ocv"] = 0.0
+    if target > 0 and campaign["total_ocv"] > target:
+        campaign["total_ocv"] = round(target, 2)
     campaign["current_ocv"] = campaign["total_ocv"]
     if target > 0:
         campaign["progress_percentage"] = min(round((campaign["current_ocv"] / target) * 100.0, 2), 100.0)

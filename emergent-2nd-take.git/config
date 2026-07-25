@@ -1,0 +1,11 @@
+[core]
+	repositoryformatversion = 0
+	filemode = false
+	bare = true
+	symlinks = false
+	ignorecase = true
+[remote "origin"]
+	url = https://github.com/outclip-admin/emergent-2nd-take.git
+[user]
+	name = pratcodessometimes
+	email = prathameshpnarkhede@gmail.com

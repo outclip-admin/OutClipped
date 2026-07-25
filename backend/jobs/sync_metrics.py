@@ -1,5 +1,6 @@
 import os
 import re
+import math
 import logging
 import requests
 from typing import Optional, Dict, Any, List, Tuple
@@ -242,6 +243,22 @@ async def sync_all_active_participations(campaign_id: Optional[str] = None, supa
         comments = stats.get("comments", 0)
 
         ocv_metrics = calculate_ocv_metrics(views=views, likes=likes, comments=comments)
+        raw_ocv = float(ocv_metrics["total_ocv"])
+        earned_ocv = raw_ocv
+        try:
+            camp_res = supabase_client.table("campaigns").select("*").eq("campaign_id", item["campaign_id"]).single().execute()
+            camp_d = camp_res.data if hasattr(camp_res, "data") else camp_res.get("data")
+            if camp_d:
+                bounty = float(camp_d.get("bounty_pool") or 0.0)
+                t_ocv = float(
+                    camp_d.get("ocv_target") or 
+                    camp_d.get("total_points") or 
+                    (bounty * 10.0 if bounty > 0 else 1000000.0)
+                )
+                if t_ocv > 0:
+                    earned_ocv = min(raw_ocv, t_ocv)
+        except Exception:
+            pass
 
         full_part_data = {
             "views": ocv_metrics["views"],
@@ -249,11 +266,11 @@ async def sync_all_active_participations(campaign_id: Optional[str] = None, supa
             "comments": ocv_metrics["comments"],
             "engagement_rate": ocv_metrics["engagement_rate"],
             "engagement_multiplier": ocv_metrics["engagement_multiplier"],
-            "ocv_earned": ocv_metrics["total_ocv"],
-            "projected_payout_inr": ocv_metrics["projected_earning_inr"],
+            "ocv_earned": earned_ocv,
+            "projected_payout_inr": math.floor(earned_ocv / 10.0),
         }
         base_part_data = {
-            "total_points": ocv_metrics["total_ocv"]
+            "total_points": earned_ocv
         }
 
         # 1. Update participations table
@@ -286,8 +303,8 @@ async def sync_all_active_participations(campaign_id: Optional[str] = None, supa
                 "likes": ocv_metrics["likes"],
                 "comments": ocv_metrics["comments"],
                 "engagement_pct": ocv_metrics["engagement_rate"],
-                "ocv": ocv_metrics["total_ocv"],
-                "points": ocv_metrics["total_ocv"],
+                "ocv": earned_ocv,
+                "points": earned_ocv,
                 "last_synced_at": now_iso,
             }
             if item.get("clip_id"):

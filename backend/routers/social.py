@@ -139,6 +139,22 @@ async def add_verified_youtube(
             "yt_verification_code": None
         }).eq("user_id", user_id).execute()
 
+        try:
+            doc_sa = {
+                "id": new_id("sa"),
+                "user_id": user_id,
+                "platform": "youtube",
+                "account_id": ch_id or "",
+                "account_name": channel.get("title") or channel.get("handle") or "",
+                "account_handle": channel.get("handle") or "",
+                "avatar_url": channel.get("thumbnail"),
+                "verified": True,
+                "verified_at": now_iso(),
+            }
+            supabase.table("social_accounts").upsert(doc_sa, on_conflict="platform,account_id").execute()
+        except Exception as sa_err:
+            logger.warning(f"Failed to upsert to social_accounts table: {sa_err}")
+
         add_notification(
             user_id=user_id,
             n_type="SOCIAL_VERIFIED",
