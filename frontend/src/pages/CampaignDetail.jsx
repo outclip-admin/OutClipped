@@ -383,7 +383,7 @@ export default function CampaignDetail() {
               <p className="font-display text-4xl font-black mt-2">#{myPart.rank}</p>
               <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
                 <div><p className="font-mono text-[9px]">OCV</p><p className="font-display font-black">{fmtOcv(myPart.total_ocv)}</p></div>
-                <div><p className="font-mono text-[9px]">PROJECTED</p><p className="font-display font-black">₹{fmt(myPart.projected_payout)}</p></div>
+                <div><p className="font-mono text-[9px]">PROJECTED</p><p className="font-display font-black">₹{fmt(myPart.projected_payout_inr ?? myPart.projected_payout ?? Math.floor((myPart.total_ocv || 0) / 10))}</p></div>
               </div>
             </div>
           )}
@@ -663,7 +663,8 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor, campa
             const payoutConfigured = isUpi 
               ? !!(r.editor?.bank_details?.upi_id || r.editor?.upi_id || r.editor?.payout_upi)
               : !!(r.editor?.bank_details?.bank_account_name && r.editor?.bank_details?.bank_account_number && r.editor?.bank_details?.bank_ifsc);
-            const payoutAmountVal = r.payout_amount !== null && r.payout_amount !== undefined ? r.payout_amount : r.projected_payout;
+            const projectedEarningVal = r.projected_payout_inr ?? r.projected_payout ?? Math.floor((r.total_ocv || 0) / 10);
+            const payoutAmountVal = r.payout_amount !== null && r.payout_amount !== undefined ? r.payout_amount : projectedEarningVal;
 
             const targetOcv = campaign ? (campaign.target_ocv || ((campaign.bounty_pool || 0) * 10.0)) : 1;
             const contrib = targetOcv > 0 ? ((r.total_ocv || 0) / targetOcv * 100) : 0;

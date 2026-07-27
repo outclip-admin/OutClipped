@@ -252,7 +252,7 @@ async def sync_all_active_participations(campaign_id: Optional[str] = None, supa
                 bounty = float(camp_d.get("bounty_pool") or 0.0)
                 t_ocv = float(
                     camp_d.get("ocv_target") or 
-                    camp_d.get("total_points") or 
+                    camp_d.get("target_ocv") or 
                     (bounty * 10.0 if bounty > 0 else 1000000.0)
                 )
                 if t_ocv > 0:

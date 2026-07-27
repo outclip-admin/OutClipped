@@ -41,7 +41,12 @@ def calculate_ocv_metrics(views: int, likes: int, comments: int) -> dict:
     if v == 0:
         engagement_rate = 0.0
     else:
-        engagement_rate = ((l + c) / float(v)) * 100.0
+        raw_rate = ((l + c) / float(v)) * 100.0
+        # Dynamic Safeguard: For clips with < 50 views, cap engagement rate at 5.0% to prevent high engagement rates on small view counts from skewing calculations
+        if v < 50:
+            engagement_rate = min(raw_rate, 5.0)
+        else:
+            engagement_rate = raw_rate
 
     if engagement_rate < 0.5:
         multiplier = 0.80
@@ -64,6 +69,6 @@ def calculate_ocv_metrics(views: int, likes: int, comments: int) -> dict:
         engagement_rate=round(engagement_rate, 4),
         engagement_multiplier=multiplier,
         total_ocv=round(total_ocv, 2),
-        projected_earning_inr=projected_earning,
+        projected_earning_inr=int(projected_earning),
     )
     return res.model_dump()

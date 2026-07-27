@@ -95,7 +95,7 @@ async def recompute_campaign(campaign_id: str):
         bounty = float(camp_data.get("bounty_pool") or 0.0)
         target_ocv_val = float(
             camp_data.get("ocv_target") or 
-            camp_data.get("total_points") or 
+            camp_data.get("target_ocv") or 
             (bounty * 10.0 if bounty > 0 else 1000000.0)
         )
         if target_ocv_val > 0 and total_ocv >= target_ocv_val:
@@ -328,7 +328,7 @@ async def list_campaigns(
                 filtered_docs.append(d)
         else:
             if caller_role == "EDITOR" or not caller_role:
-                if d_status in ("ACTIVE", "PENDING_REVIEW", "COMPLETED"):
+                if d_status in ("ACTIVE", "PENDING_REVIEW", "SETTLING", "COMPLETED", "CANCELLED", "AWAITING_FUNDING") or (enrolled and d.get("campaign_id") in (enrolled_campaign_ids or [])):
                     filtered_docs.append(d)
             else:
                 filtered_docs.append(d)
@@ -395,7 +395,7 @@ async def get_campaign(
             raise HTTPException(403, "Access denied")
     else:
         if caller_role == "EDITOR" or not caller_role:
-            if status not in ("ACTIVE", "PENDING_REVIEW", "COMPLETED"):
+            if status not in ("ACTIVE", "PENDING_REVIEW", "SETTLING", "COMPLETED", "CANCELLED", "AWAITING_FUNDING"):
                 raise HTTPException(403, "Access denied")
 
     creator_resp = (
@@ -854,7 +854,7 @@ async def submit_short(
         bounty = float(camp.get("bounty_pool") or 0.0)
         target_ocv = float(
             camp.get("ocv_target") or 
-            camp.get("total_points") or 
+            camp.get("target_ocv") or 
             (bounty * 10.0 if bounty > 0 else 1000000.0)
         )
 
@@ -1438,7 +1438,8 @@ async def leaderboard_campaign(
                 "clips_submitted": len(clips),
                 "best_clip": {"points": best["points"], "views": best["views"]} if best else None,
                 "reward_share_pct": round(share * 100, 2),
-                "projected_payout": round(total_ocv * camp_ocv_val, 2),
+                "projected_payout": math.floor(total_ocv / 10.0),
+                "projected_payout_inr": math.floor(total_ocv / 10.0),
                 "participation_id": p.get("participation_id"),
                 "payout_status": "PAID" if p.get("payout_status") == "COMPLETED" else "PENDING",
                 "payout_amount": p.get("payout_amount"),
@@ -1654,21 +1655,20 @@ async def dashboard(request: Request,
         total_earnings = 0.0
 
         for p in parts:
-            campaign = campaigns_map.get(p.get("campaign_id"))
-            if not campaign:
+            raw_c = campaigns_map.get(p.get("campaign_id"))
+            if not raw_c:
                 continue
+            campaign = map_db_campaign(dict(raw_c))
             my_campaign_clips = [c for c in clips if c.get("campaign_id") == campaign["campaign_id"]]
             my_clips = len(my_campaign_clips)
             total_ocv = sum(float(c.get("ocv") or 0.0) for c in my_campaign_clips)
 
-            bounty = float(campaign.get("bounty_pool") or 0.0)
-            target = bounty * 10.0
-            ocv_val = campaign_ocv_value(bounty, target)
-            estimated_payout = round(total_ocv * ocv_val, 2)
+            estimated_payout = math.floor(total_ocv / 10.0)
 
             p_enriched = dict(p)
             p_enriched["total_ocv"] = round(total_ocv, 2)
             p_enriched["projected_payout"] = estimated_payout
+            p_enriched["projected_payout_inr"] = estimated_payout
             p_enriched["estimated_earnings"] = estimated_payout
 
             payout_status = p.get("payout_status") or "PENDING"
@@ -1682,7 +1682,7 @@ async def dashboard(request: Request,
             if status == "ACTIVE":
                 active_campaigns.append(item)
                 pending_earnings += estimated_payout
-            elif status == "PENDING_REVIEW":
+            elif status in ("PENDING_REVIEW", "SETTLING"):
                 pending_review_campaigns.append(item)
                 pending_earnings += estimated_payout
             elif status == "COMPLETED":
@@ -1692,6 +1692,9 @@ async def dashboard(request: Request,
                     total_earnings += actual_payout
                 else:
                     pending_earnings += actual_payout
+            else:
+                active_campaigns.append(item)
+                pending_earnings += estimated_payout
 
         return {
             "role": "EDITOR",

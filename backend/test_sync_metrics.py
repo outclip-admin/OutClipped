@@ -34,6 +34,18 @@ def test_ocv_calculator_integration():
     assert metrics["projected_earning_inr"] == 150
 
 
+def test_low_views_edge_case():
+    # 11 views, 10 likes, 10 comments (raw rate 181.8%)
+    # Dynamic safeguard caps rate at 5.0% for views < 50 => multiplier = 1.30x
+    # total_ocv = 11 * 1.00 * 1.30 = 14.3 OCV => projected_earning_inr = math.floor(14.3 / 10) = 1
+    metrics = calculate_ocv_metrics(views=11, likes=10, comments=10)
+    assert metrics["views"] == 11
+    assert metrics["engagement_rate"] == 5.0
+    assert metrics["engagement_multiplier"] == 1.30
+    assert metrics["total_ocv"] == 14.3
+    assert metrics["projected_earning_inr"] == 1
+
+
 def test_fetch_youtube_stats_batch_fallback():
     video_ids = ["video111111", "video222222"]
     stats_map, success = fetch_youtube_stats_batch(video_ids, api_key="")

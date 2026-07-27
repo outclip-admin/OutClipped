@@ -889,7 +889,7 @@ async def admin_get_settlement_workspace(
         elif review_status == "REJECTED":
             rejected_count += 1
             
-        expected_reward = round(min(ed_ocv * ocv_val, bounty), 2)
+        expected_reward = math.floor(ed_ocv / 10.0)
         contribution_pct = round((ed_ocv / total_campaign_ocv * 100.0), 2) if total_campaign_ocv > 0 else 0.0
         
         rejection_reason = part.get("rejection_reason")
@@ -905,6 +905,7 @@ async def admin_get_settlement_workspace(
             "ocv_generated": round(ed_ocv, 2),
             "contribution_pct": contribution_pct,
             "expected_reward": expected_reward,
+            "projected_earning_inr": expected_reward,
             "clip_count": len(ed_cls),
             "accepted_clips": accepted_clips_count,
             "rejected_clips": rejected_clips_count,
@@ -1104,7 +1105,7 @@ async def admin_finalize_settlement(
         
         if review_st == "APPROVED":
             ed_ocv = editor_ocv.get(ed_id, 0.0)
-            amount = round(min(ed_ocv * ocv_val, bounty), 2)
+            amount = math.floor(ed_ocv / 10.0)
             approved_list.append({
                 "editor_id": ed_id,
                 "participation_id": p["participation_id"],

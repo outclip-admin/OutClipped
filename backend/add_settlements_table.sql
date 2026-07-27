@@ -44,13 +44,11 @@ BEGIN
         v_ed_id := v_item.editor_id;
         v_part_id := v_item.participation_id;
 
-        -- Draw payout directly from projected_payout_inr or ocv_earned / 10 in participations (fallback to v_item.amount)
-        SELECT COALESCE(
-            NULLIF(projected_payout_inr, 0.0),
-            CASE WHEN ocv_earned > 0 THEN floor(ocv_earned / 10.0) ELSE NULL END,
-            v_item.amount,
-            0.0
-        )
+        -- Draw payout strictly calculated as FLOOR(ocv_earned / 10.0) from participations
+        SELECT CASE 
+            WHEN ocv_earned IS NOT NULL AND ocv_earned > 0 THEN FLOOR(ocv_earned / 10.0)
+            ELSE COALESCE(v_item.amount, 0.0)
+        END
         INTO v_amt
         FROM public.participations
         WHERE participation_id = v_part_id;

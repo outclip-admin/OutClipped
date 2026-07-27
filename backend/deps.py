@@ -238,7 +238,6 @@ def enrich_campaign_ocv_metrics(campaign: dict) -> dict:
     target = float(
         campaign.get("target_ocv") or 
         campaign.get("ocv_target") or 
-        campaign.get("total_points") or 
         (bounty * 10.0 if bounty > 0 else 1000000.0)
     )
     campaign["target_ocv"] = round(target, 2)

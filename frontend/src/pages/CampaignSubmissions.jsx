@@ -170,17 +170,10 @@ export default function CampaignSubmissions() {
     .filter(cl => !cl.is_deleted)
     .sort((a, b) => (b.ocv || 0) - (a.ocv || 0));
 
-  // expected earnings formula: clip_ocv × (bounty_pool / target_ocv)
+  // Money Mapping Rule: 10 OCV = ₹1 --> Projected Earning (INR) = Math.floor(clipOcv / 10)
   const getExpectedEarnings = (clipOcv, isDeleted) => {
     if (isDeleted) return 0;
-    // Use backend-supplied ocv_value if available; otherwise derive it locally
-    const ocvVal = c.ocv_value != null
-      ? c.ocv_value
-      : (() => {
-          const target = c.target_ocv || ((c.bounty_pool || 0) * 10);
-          return target > 0 ? (c.bounty_pool || 0) / target : 0;
-        })();
-    return (clipOcv || 0) * ocvVal;
+    return Math.floor((clipOcv || 0) / 10);
   };
 
   const getClipRank = (clipId) => {

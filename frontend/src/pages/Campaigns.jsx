@@ -5,7 +5,7 @@ import { Users, Plus, AlertCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
-const CREATOR_STATUSES = ["ALL", "DRAFT", "AWAITING_FUNDING", "ACTIVE", "SETTLING", "COMPLETED", "CANCELLED"];
+const EDITOR_STATUSES = ["ALL", "ACTIVE", "PENDING_REVIEW", "COMPLETED"];
 
 export default function Campaigns() {
   const { user } = useAuth();
@@ -14,7 +14,7 @@ export default function Campaigns() {
 
   // Editor filters
   const [editorTab, setEditorTab] = useState("ALL"); // ALL | ENROLLED
-  // Creator filters
+  // Creator & general filters
   const [status, setStatus] = useState("ALL");
   const [sort, setSort] = useState("bounty_desc");
   const [mine, setMine] = useState(false);
@@ -47,8 +47,9 @@ export default function Campaigns() {
 
     const params = {};
     if (isEditor) {
-      params.status = "ACTIVE";
       if (editorTab === "ENROLLED") params.enrolled = true;
+      if (status !== "ALL") params.status = status;
+      params.sort_by = sort;
     } else {
       params.sort_by = sort;
       if (status !== "ALL") params.status = status;
@@ -108,6 +109,20 @@ export default function Campaigns() {
               className={`oc-tab ${editorTab === "ENROLLED" ? "purple active" : ""}`} data-testid="editor-tab-enrolled">
               Enrolled
             </button>
+            <div className="h-6 w-px bg-gray-300 mx-1 hidden sm:block" />
+            {EDITOR_STATUSES.map(s => (
+              <button key={s} onClick={() => setStatus(s)}
+                className={`oc-tab ${status === s ? (s === "ACTIVE" ? "green active" : "active") : ""}`}
+                data-testid={`editor-status-${s}`}>
+                {s === "ALL" ? "All Statuses" : s.replace("_", " ")}
+              </button>
+            ))}
+            <select value={sort} onChange={e => setSort(e.target.value)} data-testid="sort-by"
+              className="oc-tab cursor-pointer">
+              <option value="bounty_desc">Highest bounty</option>
+              <option value="ending_soon">Ending soon</option>
+              <option value="newest">Newest</option>
+            </select>
           </>
         ) : (
           <>
