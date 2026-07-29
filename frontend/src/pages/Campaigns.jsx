@@ -6,6 +6,7 @@ import { useAuth } from "@/contexts/AuthContext";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const EDITOR_STATUSES = ["ALL", "ACTIVE", "PENDING_REVIEW", "COMPLETED"];
+const CREATOR_STATUSES = ["ALL", "DRAFT", "ACTIVE", "COMPLETED", "CANCELLED"];
 
 export default function Campaigns() {
   const { user } = useAuth();
@@ -130,7 +131,7 @@ export default function Campaigns() {
               <button key={s} onClick={() => setStatus(s)}
                 className={`oc-tab ${status === s ? (s === "ACTIVE" ? "green active" : "active") : ""}`}
                 data-testid={`status-${s}`}>
-                {s.replace("_", " ")}
+                {s === "ALL" ? "All Statuses" : s.replace("_", " ")}
               </button>
             ))}
             <select value={sort} onChange={e => setSort(e.target.value)} data-testid="sort-by"
