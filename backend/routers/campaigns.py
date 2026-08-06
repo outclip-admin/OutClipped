@@ -1599,30 +1599,39 @@ async def leaderboard_monthly(
 @router.get("/dashboard")
 async def dashboard(request: Request,
                     session_token: Optional[str] = Cookie(None),
-                    authorization: Optional[str] = Header(None)):
+                    authorization: Optional[str] = Header(None),
+                    limit: int = Query(20, gt=0),
+                    offset: int = Query(0, ge=0)):
 
     user = await get_current_user(request, session_token, authorization)
     if not user.get("role"):
         return {"needs_role": True}
+    logger.debug(f"Dashboard request by user {user.get('user_id')} role {user.get('role')} limit {limit} offset {offset}")
 
     if user.get("role") == "EDITOR":
-        parts_resp = (
-            supabase.table("participations")
-            .select("*")
-            .eq("editor_id", user["user_id"])
-            .limit(500)
-            .execute()
-        )
-        parts = parts_resp.data or []
-        clips_resp = (
-            supabase.table("clips")
-            .select("*")
-            .eq("editor_id", user["user_id"])
-            .order("submitted_at", desc=True)
-            .limit(50)
-            .execute()
-        )
-        clips = clips_resp.data or []
+        try:
+            parts_resp = (
+                supabase.table("participations")
+                .select("*")
+                .eq("editor_id", user["user_id"])
+                .limit(500)
+                .execute()
+            )
+            parts = parts_resp.data or []
+            clips_resp = (
+                supabase.table("clips")
+                .select("*")
+                .eq("editor_id", user["user_id"])
+                .order("submitted_at", desc=True)
+                .limit(limit)
+                .offset(offset)
+                .execute()
+            )
+            clips = clips_resp.data or []
+        except Exception as e:
+            logger.error(f"Error fetching dashboard data for user {user.get('user_id')}: {e}")
+            raise HTTPException(500, "Failed to load dashboard data")
+
         paid_earnings = sum(float(p.get("payout_amount") or 0.0) for p in parts if p.get("payout_status") == "COMPLETED")
         pending_earnings = sum(float(p.get("payout_amount") or 0.0) for p in parts if p.get("payout_status") == "PENDING")
 
@@ -1703,7 +1712,7 @@ async def dashboard(request: Request,
                 "pending_earnings": round(pending_earnings, 2),
                 "lifetime_ocv": round(lifetime_ocv, 2),
                 "campaigns_joined": len(parts),
-                "current_rank": min([p.get("rank") for p in parts if p.get("rank")] or [0]),
+                "current_rank": min([int(p.get("rank")) for p in parts if p.get("rank") is not None and str(p.get("rank")).isdigit()] or [0]),
                 "wallet_balance": round(user.get("wallet_balance") or 0.0, 2),
                 "total_earnings": round(total_earnings, 2),
             },

@@ -19,6 +19,9 @@ export default function AuthCallback() {
     (async () => {
       try {
           const user = await authSession(sid);
+          if (user?.session_token) {
+            localStorage.setItem("session_token", user.session_token);
+          }
           setUser(user);
           console.log('AuthCallback: user fetched', user);
           // clear hash

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request, Response, HTTPException, Cookie, Header
 
 from deps import (
     supabase, logger, get_current_user, clean_doc, new_id, now_iso,
-    EMERGENT_AUTH_SESSION_URL, SetRoleIn, UpdateProfileIn, FeaturedClipIn
+    EMERGENT_AUTH_SESSION_URL, SetRoleIn, UpdateProfileIn, FeaturedClipIn, IS_DEV
 )
 
 router = APIRouter(prefix="/api", tags=["auth"])
@@ -150,9 +150,11 @@ async def auth_session(request: Request, response: Response):
         "expires_at": expires.isoformat(),
         "created_at": now_iso(),
     }).execute()
-    response.set_cookie("session_token", token, httponly=True, secure=True,
-                        samesite="none", path="/", max_age=7 * 24 * 60 * 60)
-    return clean_doc(user)
+    response.set_cookie("session_token", token, httponly=True, secure=not IS_DEV,
+                        samesite="lax" if IS_DEV else "none", path="/", max_age=7 * 24 * 60 * 60)
+    res_data = clean_doc(user)
+    res_data["session_token"] = token
+    return res_data
 
 @router.post("/auth/logout")
 async def auth_logout(

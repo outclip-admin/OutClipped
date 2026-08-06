@@ -8,6 +8,14 @@ export const api = axios.create({
   withCredentials: true,
 });
 
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem("session_token");
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
 // Auth
 export const authMe = () => api.get("/auth/me").then(r => r.data);
 export const authSession = (session_id) => api.post("/auth/session", { session_id }).then(r => r.data);
@@ -16,7 +24,7 @@ export const setRole = (role) => api.post("/auth/set-role", { role }).then(r => 
 export const updateProfile = (data) => api.put("/auth/profile", data).then(r => r.data);
 
 // Dashboard
-export const getDashboard = () => api.get("/dashboard").then(r => r.data);
+export const getDashboard = (limit = 20, offset = 0) => api.get(`/dashboard?limit=${limit}&offset=${offset}`).then(r => r.data);
 
 // Campaigns
 export const listCampaigns = (params = {}) => api.get("/campaigns", { params }).then(r => r.data);

@@ -4,8 +4,13 @@
 Stack: FastAPI + Supabase + Emergent Google OAuth + Emergent Object Storage + YouTube Data API v3.
 """
 import os
+import sys
 import logging
 from contextlib import asynccontextmanager
+# Ensure backend directory is in PYTHONPATH when this module is imported
+BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
 
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
@@ -56,6 +61,7 @@ async def lifespan(app: FastAPI):
         logger.info("APScheduler shut down successfully.")
 
 app = FastAPI(title="Outclip API", lifespan=lifespan)
+api = app
 
 app.add_middleware(
     CORSMiddleware,

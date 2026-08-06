@@ -4,6 +4,8 @@ import io
 import uuid
 import logging
 import re
+import time
+import asyncio
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Any, Literal
@@ -516,19 +518,20 @@ def mark_all_notifications_read(user_id: str) -> bool:
         raise
 
 # ---------------- Auth ----------------
-async def get_current_user(request: Request,
-                           session_token: Optional[str] = Cookie(None),
-                           authorization: Optional[str] = Header(None)):
-    token = session_token
-    if not token and authorization and authorization.startswith("Bearer "):
-        token = authorization.split(" ", 1)[1]
+_USER_SESSION_CACHE: dict = {}
+CACHE_TTL_SECONDS = 30.0
 
-    logger.debug(f"DEBUG AUTH: Received cookie token={session_token}, auth_header={authorization}, final token={token}")
+def invalidate_user_session_cache(token: Optional[str] = None, user_id: Optional[str] = None):
+    """Clear session cache entry or entire cache."""
+    global _USER_SESSION_CACHE
+    if token and token in _USER_SESSION_CACHE:
+        _USER_SESSION_CACHE.pop(token, None)
+    elif user_id:
+        _USER_SESSION_CACHE = {k: v for k, v in _USER_SESSION_CACHE.items() if v[0].get("user_id") != user_id}
+    else:
+        _USER_SESSION_CACHE.clear()
 
-    if not token:
-        logger.debug("DEBUG AUTH: No token found in request")
-        raise HTTPException(401, "Not authenticated")
-    logger.debug(f"DEBUG AUTH: [token value received] = {token}")
+def _fetch_user_by_token(token: str) -> Optional[dict]:
     sess_resp = (
         supabase.table("sessions")
         .select("*")
@@ -536,11 +539,8 @@ async def get_current_user(request: Request,
         .maybe_single()
         .execute()
     )
-    logger.debug(f"DEBUG AUTH: [full sess_resp.data from sessions table lookup] = {sess_resp.data if sess_resp else None}")
-
     if not sess_resp or not sess_resp.data:
-        logger.debug("DEBUG AUTH: Session token not found in sessions table (Failing request at sessions check)")
-        raise HTTPException(401, "Not authenticated")
+        return None
 
     user_resp = (
         supabase.table("users")
@@ -549,17 +549,38 @@ async def get_current_user(request: Request,
         .maybe_single()
         .execute()
     )
-    logger.debug(f"DEBUG AUTH: [full user lookup result] = {user_resp.data if user_resp else None}")
-
     if not user_resp or not user_resp.data:
-        logger.debug("DEBUG AUTH: User record not found for user_id (Failing request at user check)")
-        raise HTTPException(401, "Not authenticated")
+        return None
 
-    user = user_resp.data
+    user = dict(user_resp.data)
     user["wallet_balance"] = float(user.get("wallet_balance") or 0.0)
     user["total_earnings"] = float(user.get("total_earnings") or 0.0)
     user["total_withdrawn"] = float(user.get("total_withdrawn") or 0.0)
     return user
+
+async def get_current_user(request: Request,
+                           session_token: Optional[str] = Cookie(None),
+                           authorization: Optional[str] = Header(None)):
+    token = session_token
+    if not token and authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ", 1)[1]
+
+    if not token:
+        raise HTTPException(401, "Not authenticated")
+
+    now = time.time()
+    if token in _USER_SESSION_CACHE:
+        cached_user, expire_at = _USER_SESSION_CACHE[token]
+        if now < expire_at:
+            return dict(cached_user)
+
+    user = await asyncio.to_thread(_fetch_user_by_token, token)
+    if not user:
+        _USER_SESSION_CACHE.pop(token, None)
+        raise HTTPException(401, "Not authenticated")
+
+    _USER_SESSION_CACHE[token] = (user, now + CACHE_TTL_SECONDS)
+    return dict(user)
 
 async def require_role(user: dict, role: str):
     if user.get("role") != role and user.get("role") != "ADMIN":

@@ -4,8 +4,17 @@ import { getCampaign, submitClip, listClips, syncCampaignMetrics, deleteClip } f
 import { useAuth } from "@/contexts/AuthContext";
 import { ArrowLeft, Plus, ExternalLink, Calendar, Eye, Award, RefreshCw, Trash2 } from "lucide-react";
 
-const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
-const fmtOcv = (n) => n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00";
+const fmt = (n) => {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
+  return Intl.NumberFormat("en-US").format(Math.round(n || 0));
+};
+const fmtOcv = (n) => {
+  if (n === undefined || n === null) return "0.00";
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
+  return Number(n).toFixed(2);
+};
 const fmtDate = (iso) => {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -300,28 +309,28 @@ export default function CampaignSubmissions() {
 
                       </div>
                       
-                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mt-3 pt-3 border-t border-black/10">
-                        <div>
+                      <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-black/10">
+                        <div className="w-1/2 sm:w-1/3 md:w-1/6">
                           <p className="font-mono text-[9px] text-gray-500">VIEWS</p>
                           <p className="font-display font-black text-xs md:text-sm">{fmt(cl.views)}</p>
                         </div>
-                        <div>
+                        <div className="w-1/2 sm:w-1/3 md:w-1/6">
                           <p className="font-mono text-[9px] text-gray-500">LIKES</p>
                           <p className="font-display font-black text-xs md:text-sm">{fmt(cl.likes || 0)}</p>
                         </div>
-                        <div>
+                        <div className="w-1/2 sm:w-1/3 md:w-1/6">
                           <p className="font-mono text-[9px] text-gray-500">COMMENTS</p>
                           <p className="font-display font-black text-xs md:text-sm">{fmt(cl.comments || 0)}</p>
                         </div>
-                        <div>
+                        <div className="w-1/2 sm:w-1/3 md:w-1/6">
                           <p className="font-mono text-[9px] text-gray-500">OCV</p>
                           <p className="font-display font-black text-xs md:text-sm">{fmtOcv(cl.ocv)}</p>
                         </div>
-                        <div>
+                        <div className="w-1/2 sm:w-1/3 md:w-1/6">
                           <p className="font-mono text-[9px] text-gray-500">PROJECTED</p>
                           <p className="font-display font-black text-xs md:text-sm text-[#2CFF05] bg-black px-1.5 py-0.5 rounded inline-block">₹{fmt(getExpectedEarnings(cl.ocv, cl.is_deleted))}</p>
                         </div>
-                        <div>
+                        <div className="w-1/2 sm:w-1/3 md:w-1/6">
                           <p className="font-mono text-[9px] text-gray-500">RANK</p>
                           <p className="font-display font-black text-xs md:text-sm">#{getClipRank(cl.clip_id)}</p>
                         </div>

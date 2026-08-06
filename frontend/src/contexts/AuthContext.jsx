@@ -30,6 +30,7 @@ export const AuthProvider = ({ children }) => {
 
   const logout = async () => {
     try { await authLogout(); } catch {}
+    localStorage.removeItem("session_token");
     setUser(null);
     window.location.href = "/";
   };
