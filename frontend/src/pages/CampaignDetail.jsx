@@ -21,6 +21,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { ArrowLeft, Upload, Play, Trophy, Youtube, Check, AlertCircle } from "lucide-react";
+import CelebrationAnimation from "@/components/CelebrationAnimation";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtOcv = (n) => n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00";
@@ -48,6 +49,11 @@ export default function CampaignDetail() {
   const [showVerifyPrompt, setShowVerifyPrompt] = useState(false);
   const [showShortModal, setShowShortModal] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
+  const [showCelebration, setShowCelebration] = useState(false);
+  const [celebrationMsg, setCelebrationMsg] = useState({
+    title: "Clip Submitted Successfully! 🎉",
+    subtitle: "Your clip is live in the campaign. Track your views and climb the leaderboard!"
+  });
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -456,7 +462,21 @@ export default function CampaignDetail() {
 
 
 
-      {showSubmit && <SubmitClipModal campaign={c} onClose={() => setShowSubmit(false)} onDone={async () => { setShowSubmit(false); await refresh(); }} />}
+      {showSubmit && (
+        <SubmitClipModal
+          campaign={c}
+          onClose={() => setShowSubmit(false)}
+          onDone={async () => {
+            setShowSubmit(false);
+            setCelebrationMsg({
+              title: "Clip Submitted Successfully! 🎉",
+              subtitle: "Your clip is live in the campaign. Track your views and climb the leaderboard!",
+            });
+            setShowCelebration(true);
+            await refresh();
+          }}
+        />
+      )}
       {showJoin && <JoinModal busy={busy} onClose={() => setShowJoin(false)} onJoin={handleJoin} />}
       {showVerifyPrompt && <VerifyPromptModal onClose={() => setShowVerifyPrompt(false)} onGoVerify={() => navigate("/app/social-verification")} />}
       {showShortModal && (
@@ -465,12 +485,21 @@ export default function CampaignDetail() {
           onClose={() => setShowShortModal(false)}
           onDone={async () => {
             setShowShortModal(false);
-            setToast("Short submitted successfully!");
-            setTimeout(() => setToast(null), 4000);
+            setCelebrationMsg({
+              title: "Short Submitted Successfully! 🚀",
+              subtitle: "Verified & submitted! Your metrics will be tracked automatically as you climb the leaderboard.",
+            });
+            setShowCelebration(true);
             await refresh();
           }}
         />
       )}
+      <CelebrationAnimation
+        isOpen={showCelebration}
+        onClose={() => setShowCelebration(false)}
+        title={celebrationMsg.title}
+        subtitle={celebrationMsg.subtitle}
+      />
       {toast && (
         <div className="fixed bottom-6 right-6 z-50 px-5 py-3 rounded-xl border-2 border-black font-mono text-sm tracking-wide"
              style={{ background: "#2CFF05", color: "#000" }} data-testid="toast">

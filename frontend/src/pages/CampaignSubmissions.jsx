@@ -3,6 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { getCampaign, submitClip, listClips, syncCampaignMetrics, deleteClip } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { ArrowLeft, Plus, ExternalLink, Calendar, Eye, Award, RefreshCw, Trash2 } from "lucide-react";
+import CelebrationAnimation from "@/components/CelebrationAnimation";
 
 const fmt = (n) => {
   if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
@@ -109,6 +110,7 @@ export default function CampaignSubmissions() {
   const [clips, setClips] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showSubmit, setShowSubmit] = useState(false);
+  const [showCelebration, setShowCelebration] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState("");
   const [deletingId, setDeletingId] = useState(null);
@@ -435,10 +437,20 @@ export default function CampaignSubmissions() {
           onClose={() => setShowSubmit(false)} 
           onDone={async () => { 
             setShowSubmit(false); 
+            setShowCelebration(true);
             await refresh(); 
           }} 
         />
       )}
+
+      <CelebrationAnimation
+        isOpen={showCelebration}
+        onClose={() => setShowCelebration(false)}
+        title="Clip Submitted Successfully! 🎉"
+        subtitle="Your clip is live in the campaign! Real-time metrics and leaderboard sync will begin shortly."
+      />
     </div>
   );
 }
+
+
