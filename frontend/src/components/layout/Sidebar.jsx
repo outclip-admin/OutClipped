@@ -4,6 +4,7 @@ import { LayoutDashboard, Trophy, Megaphone, BookOpen, User, LogOut, MessageCirc
          Menu, X, Wallet as WalletIcon, Users as UsersIcon, ShieldCheck } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/contexts/AuthContext";
+import { redirectToGoogleLogin } from "@/lib/api";
 
 const editorNav = [
   { to: "/app/dashboard", label: "Dashboard", icon: LayoutDashboard, tid: "nav-dashboard" },
@@ -70,7 +71,7 @@ export const Sidebar = () => {
             navItems.map(({ to, label, icon: Icon, tid, action }) => {
               if (action === "login") {
                 return (
-                  <button key={label} onClick={() => window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}`} className="oc-sidebar-link w-full text-left" data-testid={tid}>
+                  <button key={label} onClick={() => redirectToGoogleLogin()} className="oc-sidebar-link w-full text-left" data-testid={tid}>
                     <Icon size={18} strokeWidth={2.4} />
                     <span>{label}</span>
                   </button>
@@ -136,7 +137,7 @@ export const Sidebar = () => {
                   <LogOut size={18} strokeWidth={2.4} /><span>Log out</span>
                 </button>
               ) : (
-                <button onClick={() => window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}`} className="oc-sidebar-link w-full text-left" data-testid="nav-login">
+                <button onClick={() => redirectToGoogleLogin()} className="oc-sidebar-link w-full text-left" data-testid="nav-login">
                   <User size={18} strokeWidth={2.4} /><span>Sign in</span>
                 </button>
               )}

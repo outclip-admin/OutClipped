@@ -1,40 +1,77 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { authSession } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { Logo } from "@/components/Logo";
+import { AlertCircle } from "lucide-react";
 
 export default function AuthCallback() {
   const navigate = useNavigate();
   const { setUser, refresh } = useAuth();
   const processed = useRef(false);
+  const [errorMsg, setErrorMsg] = useState(null);
 
   useEffect(() => {
     if (processed.current) return;
     processed.current = true;
-    const hash = window.location.hash || "";
-    const m = hash.match(/session_id=([^&]+)/);
-    if (!m) { navigate("/"); return; }
-    const sid = m[1];
+
+    const extractSessionId = () => {
+      // Check hash (#session_id=...)
+      const hash = window.location.hash || "";
+      const matchHash = hash.match(/session_id=([^&]+)/);
+      if (matchHash) return matchHash[1];
+
+      // Check query (?session_id=...)
+      const searchParams = new URLSearchParams(window.location.search);
+      const querySid = searchParams.get("session_id");
+      if (querySid) return querySid;
+
+      return null;
+    };
+
+    const sid = extractSessionId();
+    if (!sid) {
+      console.warn("AuthCallback: No session_id found in URL");
+      navigate("/?error=no_session_id", { replace: true });
+      return;
+    }
+
     (async () => {
       try {
-          const user = await authSession(sid);
-          if (user?.session_token) {
-            localStorage.setItem("session_token", user.session_token);
-          }
-          setUser(user);
-          console.log('AuthCallback: user fetched', user);
-          // clear hash
-          window.history.replaceState({}, "", window.location.pathname);
-          await refresh();
-          // Navigate to dashboard (new users default to EDITOR)
-          navigate('/app/dashboard');
+        const user = await authSession(sid);
+        if (user?.session_token) {
+          localStorage.setItem("session_token", user.session_token);
+        }
+        setUser(user);
+        console.log("AuthCallback: user authenticated successfully", user);
+        // Clear hash and query params from URL history
+        window.history.replaceState({}, "", window.location.pathname);
+        await refresh();
+        navigate("/app/dashboard", { replace: true });
       } catch (e) {
-        console.error(e);
-        navigate("/");
+        console.error("AuthCallback: Session exchange failed:", e);
+        const errMsg = e.response?.data?.detail || e.message || "Authentication failed. Please try again.";
+        setErrorMsg(errMsg);
+        // Redirect back to landing page after brief feedback
+        setTimeout(() => {
+          navigate(`/?error=${encodeURIComponent(errMsg)}`, { replace: true });
+        }, 1500);
       }
     })();
   }, [navigate, setUser, refresh]);
+
+  if (errorMsg) {
+    return (
+      <div className="min-h-screen bg-black text-white flex items-center justify-center p-6" data-testid="auth-callback-error">
+        <div className="text-center max-w-md p-8 border-2 border-red-500 rounded-2xl bg-neutral-900 shadow-2xl">
+          <AlertCircle size={48} className="text-red-500 mx-auto mb-4 animate-bounce" />
+          <h2 className="font-display font-black text-xl mb-2">Authentication Failed</h2>
+          <p className="text-sm text-gray-400 mb-6">{errorMsg}</p>
+          <p className="font-mono text-xs text-gray-500">Redirecting you back to home...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-black flex items-center justify-center" data-testid="auth-callback">

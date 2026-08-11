@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Logo } from "@/components/Logo";
-import { ArrowRight, Coins, Sparkles, Megaphone, Twitter, Instagram, MessageCircle, Mail, Globe } from "lucide-react";
-import { listCampaigns } from "@/lib/api";
+import { ArrowRight, Coins, Sparkles, Megaphone, Twitter, Instagram, MessageCircle, Mail, Globe, AlertTriangle } from "lucide-react";
+import { listCampaigns, redirectToGoogleLogin } from "@/lib/api";
 
 // Dynamic live ticker: fetch up to 3 active campaigns from the backend
 
@@ -17,10 +17,12 @@ const SOCIALS = [
 export default function Landing() {
   const location = useLocation();
   const navigate = useNavigate();
-  // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
+
+  const searchParams = new URLSearchParams(location.search);
+  const authError = searchParams.get("error");
+
   const login = () => {
-    const redirectUrl = window.location.origin + "/auth/callback";
-    window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+    redirectToGoogleLogin();
   };
 
   const [liveCampaigns, setLiveCampaigns] = useState([]);
@@ -60,6 +62,12 @@ const ticker = (() => {
 
   return (
     <div className="min-h-screen bg-black text-white overflow-x-hidden" data-testid="landing-page">
+      {authError && (
+        <div className="bg-red-600 text-white font-mono text-xs tracking-[0.1em] text-center py-3 px-4 flex items-center justify-center gap-2" data-testid="auth-error-banner">
+          <AlertTriangle size={16} />
+          <span>Login failed: {decodeURIComponent(authError)}</span>
+        </div>
+      )}
       {location.state?.fromDashboard && (
         <div className="bg-[#BF00FF] text-white font-mono text-xs tracking-[0.1em] text-center py-2 px-4 uppercase" data-testid="dashboard-cta">
           Sign in to access your dashboard

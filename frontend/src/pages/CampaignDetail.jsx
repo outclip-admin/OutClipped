@@ -17,7 +17,8 @@ import {
   uploadFile,
   getVerificationStatus,
   createPaymentOrder,
-  verifyPaymentSignature
+  verifyPaymentSignature,
+  redirectToGoogleLogin
 } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { ArrowLeft, Upload, Play, Trophy, Youtube, Check, AlertCircle } from "lucide-react";
@@ -191,7 +192,7 @@ export default function CampaignDetail() {
 
   const handleJoinClick = async () => {
   if (!user) {
-    window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(window.location.origin + "/auth/callback")}`;
+    redirectToGoogleLogin();
     return;
   }
   // If user already has verified YouTube channels, join directly using the first one

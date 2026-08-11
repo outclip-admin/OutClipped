@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { submitCreatorApplication } from "@/lib/api";
+import { submitCreatorApplication, redirectToGoogleLogin } from "@/lib/api";
 
 export default function CreatorApply() {
   const [form, setForm] = useState({
@@ -19,8 +19,7 @@ export default function CreatorApply() {
   const [error, setError] = useState("");
 
   const login = () => {
-    const redirectUrl = window.location.origin + "/auth/callback";
-    window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+    redirectToGoogleLogin();
   };
 
   const handleSubmit = async (e) => {

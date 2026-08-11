@@ -1,6 +1,6 @@
 import axios from "axios";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || process.env.REACT_APP_API_URL || "http://localhost:8000";
 export const API_BASE = `${BACKEND_URL}/api`;
 
 export const api = axios.create({
@@ -70,6 +70,16 @@ export async function cachedGet(url, config = {}, ttlMs = DEFAULT_TTL_MS) {
   _IN_FLIGHT.set(cacheKey, promise);
   return promise;
 }
+
+// Auth Helpers
+export const getGoogleAuthUrl = (redirectPath = "/auth/callback") => {
+  const redirectUrl = `${window.location.origin}${redirectPath}`;
+  return `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+};
+
+export const redirectToGoogleLogin = (redirectPath = "/auth/callback") => {
+  window.location.href = getGoogleAuthUrl(redirectPath);
+};
 
 // Auth
 export const authMe = () => cachedGet("/auth/me", {}, 5000);

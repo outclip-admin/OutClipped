@@ -7,6 +7,7 @@ import os
 import sys
 import logging
 from contextlib import asynccontextmanager
+
 # Ensure backend directory is in PYTHONPATH when this module is imported
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 if BASE_DIR not in sys.path:
@@ -63,10 +64,25 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Outclip API", lifespan=lifespan)
 api = app
 
+# Configured origins for local dev and production deployments (Vercel, etc.)
+origins = [
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "https://out-clipped.vercel.app",
+]
+
+cors_env = os.environ.get("CORS_ORIGINS")
+if cors_env:
+    for o in cors_env.split(","):
+        o_clean = o.strip()
+        if o_clean and o_clean != "*" and o_clean not in origins:
+            origins.append(o_clean)
+
 app.add_middleware(
     CORSMiddleware,
+    allow_origins=origins,
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
     allow_methods=["*"],
     allow_headers=["*"],
 )

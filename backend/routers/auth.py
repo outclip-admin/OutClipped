@@ -153,8 +153,15 @@ async def auth_session(request: Request, response: Response):
         "expires_at": expires.isoformat(),
         "created_at": now_iso(),
     }).execute()
-    response.set_cookie("session_token", token, httponly=True, secure=not IS_DEV,
-                        samesite="lax" if IS_DEV else "none", path="/", max_age=7 * 24 * 60 * 60)
+    response.set_cookie(
+        "session_token",
+        token,
+        httponly=True,
+        secure=False if IS_DEV else True,
+        samesite="lax" if IS_DEV else "none",
+        path="/",
+        max_age=7 * 24 * 60 * 60
+    )
     res_data = clean_doc(user)
     res_data["session_token"] = token
     return res_data
@@ -166,7 +173,12 @@ async def auth_logout(
 ):
     if session_token:
         supabase.table("sessions").delete().eq("session_token", session_token).execute()
-    response.delete_cookie("session_token", path="/")
+    response.delete_cookie(
+        "session_token",
+        path="/",
+        secure=False if IS_DEV else True,
+        samesite="lax" if IS_DEV else "none"
+    )
     return {"ok": True}
 
 @router.get("/auth/me")
