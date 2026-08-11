@@ -81,6 +81,42 @@ export const redirectToGoogleLogin = (redirectPath = "/auth/callback") => {
   window.location.href = getGoogleAuthUrl(redirectPath);
 };
 
+export const openGoogleLoginPopup = (onSuccess, onError) => {
+  const width = 500;
+  const height = 600;
+  const left = window.screenX + (window.outerWidth - width) / 2;
+  const top = window.screenY + (window.outerHeight - height) / 2;
+  const authUrl = getGoogleAuthUrl("/auth/callback?popup=true");
+
+  const popup = window.open(
+    authUrl,
+    "google_oauth_popup",
+    `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes,status=yes`
+  );
+
+  const handleMessage = (event) => {
+    if (event.origin !== window.location.origin) return;
+    if (event.data?.type === "OAUTH_AUTH_SUCCESS") {
+      window.removeEventListener("message", handleMessage);
+      if (onSuccess) onSuccess(event.data.user);
+    } else if (event.data?.type === "OAUTH_AUTH_ERROR") {
+      window.removeEventListener("message", handleMessage);
+      if (onError) onError(event.data.error);
+    }
+  };
+
+  window.addEventListener("message", handleMessage);
+
+  const timer = setInterval(() => {
+    if (!popup || popup.closed) {
+      clearInterval(timer);
+      window.removeEventListener("message", handleMessage);
+    }
+  }, 1000);
+
+  return popup;
+};
+
 // Auth
 export const authMe = () => cachedGet("/auth/me", {}, 5000);
 export const authSession = (session_id) => api.post("/auth/session", { session_id }).then(r => r.data);

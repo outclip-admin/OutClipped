@@ -47,11 +47,34 @@ export default function AuthCallback() {
         // Clear hash and query params from URL history
         window.history.replaceState({}, "", window.location.pathname);
         await refresh();
+
+        // If this window was opened as a popup (e.g. from CreatorApply or login popup)
+        if (window.opener && !window.opener.closed) {
+          try {
+            window.opener.postMessage({ type: "OAUTH_AUTH_SUCCESS", user }, window.location.origin);
+            window.close();
+            return;
+          } catch (err) {
+            console.error("Popup postMessage failed", err);
+          }
+        }
+
         navigate("/app/dashboard", { replace: true });
       } catch (e) {
         console.error("AuthCallback: Session exchange failed:", e);
         const errMsg = e.response?.data?.detail || e.message || "Authentication failed. Please try again.";
         setErrorMsg(errMsg);
+
+        if (window.opener && !window.opener.closed) {
+          try {
+            window.opener.postMessage({ type: "OAUTH_AUTH_ERROR", error: errMsg }, window.location.origin);
+            window.close();
+            return;
+          } catch (err) {
+            console.error("Popup error postMessage failed", err);
+          }
+        }
+
         // Redirect back to landing page after brief feedback
         setTimeout(() => {
           navigate(`/?error=${encodeURIComponent(errMsg)}`, { replace: true });

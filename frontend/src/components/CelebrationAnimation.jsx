@@ -26,7 +26,14 @@ export default function CelebrationAnimation({
   onClose,
   title = "Clip Submitted Successfully! 🎉",
   subtitle = "Your clip is live in the campaign. Track your views and climb the leaderboard!",
-  duration = 3200,
+  badgeLeft = "LIVE RACE",
+  badgeRight = "LOCKED IN",
+  stat1Label = "Status",
+  stat1Value = "Tracking Live",
+  stat2Label = "Leaderboard",
+  stat2Value = "Rank Updating",
+  btnText = "Let's Go! 🚀",
+  duration = 3500,
 }) {
   const canvasRef = useRef(null);
 
@@ -213,15 +220,19 @@ export default function CelebrationAnimation({
         }}
       >
         {/* Floating Sparkles & Badges */}
-        <div className="absolute -top-6 -right-4 bg-[#BF00FF] text-white px-3 py-1 rounded-full text-xs font-mono font-black uppercase tracking-widest border-2 border-black flex items-center gap-1.5 shadow-lg transform rotate-6 animate-bounce">
-          <Sparkles size={13} className="text-[#FFD700]" />
-          <span>LOCKED IN</span>
-        </div>
+        {badgeRight && (
+          <div className="absolute -top-6 -right-4 bg-[#BF00FF] text-white px-3 py-1 rounded-full text-xs font-mono font-black uppercase tracking-widest border-2 border-black flex items-center gap-1.5 shadow-lg transform rotate-6 animate-bounce">
+            <Sparkles size={13} className="text-[#FFD700]" />
+            <span>{badgeRight}</span>
+          </div>
+        )}
 
-        <div className="absolute -top-5 -left-3 bg-[#2CFF05] text-black px-3 py-1 rounded-full text-xs font-mono font-black uppercase tracking-widest border-2 border-black flex items-center gap-1.5 shadow-lg transform -rotate-6">
-          <Rocket size={13} />
-          <span>LIVE RACE</span>
-        </div>
+        {badgeLeft && (
+          <div className="absolute -top-5 -left-3 bg-[#2CFF05] text-black px-3 py-1 rounded-full text-xs font-mono font-black uppercase tracking-widest border-2 border-black flex items-center gap-1.5 shadow-lg transform -rotate-6">
+            <Rocket size={13} />
+            <span>{badgeLeft}</span>
+          </div>
+        )}
 
         {/* Central Animated Icon with glowing ripple */}
         <div className="relative mx-auto mb-4 w-20 h-20 flex items-center justify-center">
@@ -242,22 +253,28 @@ export default function CelebrationAnimation({
         </p>
 
         {/* Stats / Highlight pill */}
-        <div className="grid grid-cols-2 gap-3 mb-6 font-mono text-xs">
-          <div className="bg-[#1D1D1D] border border-gray-800 rounded-xl p-2.5 flex flex-col items-center justify-center">
-            <span className="text-gray-400 text-[10px] uppercase">Status</span>
-            <span className="text-[#2CFF05] font-bold mt-0.5 flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-[#2CFF05] animate-pulse"></span>
-              Tracking Live
-            </span>
+        {(stat1Label || stat2Label) && (
+          <div className="grid grid-cols-2 gap-3 mb-6 font-mono text-xs">
+            {stat1Label && (
+              <div className="bg-[#1D1D1D] border border-gray-800 rounded-xl p-2.5 flex flex-col items-center justify-center">
+                <span className="text-gray-400 text-[10px] uppercase">{stat1Label}</span>
+                <span className="text-[#2CFF05] font-bold mt-0.5 flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-[#2CFF05] animate-pulse"></span>
+                  {stat1Value}
+                </span>
+              </div>
+            )}
+            {stat2Label && (
+              <div className="bg-[#1D1D1D] border border-gray-800 rounded-xl p-2.5 flex flex-col items-center justify-center">
+                <span className="text-gray-400 text-[10px] uppercase">{stat2Label}</span>
+                <span className="text-[#FFD700] font-bold mt-0.5 flex items-center gap-1">
+                  <Trophy size={12} className="text-[#FFD700]" />
+                  {stat2Value}
+                </span>
+              </div>
+            )}
           </div>
-          <div className="bg-[#1D1D1D] border border-gray-800 rounded-xl p-2.5 flex flex-col items-center justify-center">
-            <span className="text-gray-400 text-[10px] uppercase">Leaderboard</span>
-            <span className="text-[#FFD700] font-bold mt-0.5 flex items-center gap-1">
-              <Trophy size={12} className="text-[#FFD700]" />
-              Rank Updating
-            </span>
-          </div>
-        </div>
+        )}
 
         {/* Action Button */}
         <button
@@ -265,7 +282,7 @@ export default function CelebrationAnimation({
           className="w-full py-3.5 px-6 rounded-xl font-display font-black text-sm tracking-wider uppercase bg-[#2CFF05] text-black border-2 border-black hover:bg-[#25db04] active:scale-[0.98] transition-all shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] hover:translate-x-[2px] hover:translate-y-[2px]"
           data-testid="celebration-dismiss-btn"
         >
-          Let's Go! 🚀
+          {btnText}
         </button>
       </div>
     </div>
