@@ -24,25 +24,17 @@ export default function Talent() {
   const [sort, setSort] = useState("elo_desc");
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
 
-  const timer300 = useRef(null);
   const timer5000 = useRef(null);
 
   const load = () => {
-    if (timer300.current) clearTimeout(timer300.current);
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
-    setShowSkeleton(false);
     setShowTimeout(false);
     setError(null);
-
-    timer300.current = setTimeout(() => {
-      setShowSkeleton(true);
-    }, 300);
 
     timer5000.current = setTimeout(() => {
       setShowTimeout(true);
@@ -60,7 +52,6 @@ export default function Talent() {
         setError("Failed to load editors. Please try again.");
       })
       .finally(() => {
-        if (timer300.current) clearTimeout(timer300.current);
         if (timer5000.current) clearTimeout(timer5000.current);
         setLoading(false);
       });
@@ -69,7 +60,6 @@ export default function Talent() {
   useEffect(() => {
     load();
     return () => {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
     };
   }, [tier, niche, minViews, minRet, sort]);
@@ -137,7 +127,7 @@ export default function Talent() {
             <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
             <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
           </div>
-        ) : showSkeleton ? (
+        ) : (
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5 animate-fade-in" data-testid="talent-skeleton">
             {[1, 2, 3].map(i => (
               <div key={i} className="oc-card h-[22rem] bg-[#F9F9F9] border-2 border-dashed border-gray-300 flex flex-col justify-between p-5">
@@ -168,8 +158,6 @@ export default function Talent() {
               </div>
             ))}
           </div>
-        ) : (
-          <div className="h-96" /> // spacer for under 300ms
         )
       ) : error ? (
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="talent-error">

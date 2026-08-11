@@ -5,7 +5,7 @@ import uuid
 import logging
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Tuple
-from collections import defaultdict
+from collections import defaultdict, Counter
 
 import httpx
 from fastapi import APIRouter, Request, Response, HTTPException, Cookie, Header, Body, File, UploadFile, Query
@@ -333,31 +333,59 @@ async def list_campaigns(
             else:
                 filtered_docs.append(d)
     docs = filtered_docs
+    if not docs:
+        return []
+
+    # Bulk fetch creators, participations, and clips
+    creator_ids = list({d["creator_id"] for d in docs if d.get("creator_id")})
+    camp_ids = [d["campaign_id"] for d in docs if d.get("campaign_id")]
+
+    creators_map = {}
+    if creator_ids:
+        try:
+            creators_resp = (
+                supabase.table("users")
+                .select("user_id,name,avatar_url,username")
+                .in_("user_id", creator_ids)
+                .execute()
+            )
+            creators_map = {u["user_id"]: u for u in (creators_resp.data or [])}
+        except Exception as e:
+            logger.warning(f"Failed to batch fetch creators in list_campaigns: {e}")
+
+    part_counts = Counter()
+    if camp_ids:
+        try:
+            parts_resp = (
+                supabase.table("participations")
+                .select("campaign_id")
+                .in_("campaign_id", camp_ids)
+                .execute()
+            )
+            for p in (parts_resp.data or []):
+                part_counts[p.get("campaign_id")] += 1
+        except Exception as e:
+            logger.warning(f"Failed to batch fetch participations in list_campaigns: {e}")
+
+    campaign_ocv_map = defaultdict(float)
+    if camp_ids:
+        try:
+            clips_resp = (
+                supabase.table("clips")
+                .select("campaign_id,ocv,is_deleted")
+                .in_("campaign_id", camp_ids)
+                .eq("is_deleted", False)
+                .execute()
+            )
+            for c in (clips_resp.data or []):
+                campaign_ocv_map[c["campaign_id"]] += float(c.get("ocv") or 0.0)
+        except Exception as e:
+            logger.warning(f"Failed to batch fetch clips in list_campaigns: {e}")
 
     for d in docs:
-        creator_result = (
-            supabase.table("users")
-            .select("user_id,name,avatar_url,username")
-            .eq("user_id", d["creator_id"])
-            .limit(1)
-            .execute()
-        )
-
-        d["creator"] = (
-            creator_result.data[0]
-            if creator_result.data
-            else None
-        )
-
-        participants = (
-            supabase.table("participations")
-            .select("participation_id")
-            .eq("campaign_id", d["campaign_id"])
-            .execute()
-        )
-
-        d["participant_count"] = len(participants.data or [])
-        enrich_campaign_ocv_metrics(d)
+        d["creator"] = creators_map.get(d.get("creator_id"))
+        d["participant_count"] = part_counts.get(d["campaign_id"], 0)
+        enrich_campaign_ocv_metrics(d, override_total_ocv=campaign_ocv_map.get(d["campaign_id"], 0.0))
 
     return docs
 
@@ -1373,7 +1401,7 @@ async def leaderboard_campaign(
 
     all_clips_resp = (
         supabase.table("clips")
-        .select("ocv")
+        .select("editor_id,points,views,ocv")
         .eq("campaign_id", campaign_id)
         .eq("is_deleted", False)
         .limit(10000)
@@ -1382,15 +1410,30 @@ async def leaderboard_campaign(
     all_clips = all_clips_resp.data if hasattr(all_clips_resp, "data") else all_clips_resp.get("data", [])
     total_campaign_ocv = sum(float(c.get("ocv") or 0.0) for c in all_clips)
 
+    clips_by_editor = defaultdict(list)
+    for c in all_clips:
+        eid = c.get("editor_id")
+        if eid:
+            clips_by_editor[eid].append(c)
+
+    editor_ids = list({p["editor_id"] for p in parts if p.get("editor_id")})
+    users_map = {}
+    if editor_ids:
+        try:
+            users_resp = (
+                supabase.table("users")
+                .select("user_id,name,username,avatar_url,payout_upi,socials")
+                .in_("user_id", editor_ids)
+                .execute()
+            )
+            users_map = {u["user_id"]: u for u in (users_resp.data or [])}
+        except Exception as e:
+            logger.warning(f"Failed to batch fetch users in leaderboard_campaign: {e}")
+
     out = []
     for p in parts:
-        editor_resp = (
-            supabase.table("users")
-            .select("user_id,name,username,avatar_url,payout_upi,socials")
-            .eq("user_id", p["editor_id"]).single()
-            .execute()
-        )
-        editor = editor_resp.data if hasattr(editor_resp, "data") else editor_resp.get("data")
+        raw_editor = users_map.get(p["editor_id"])
+        editor = dict(raw_editor) if raw_editor else None
         
         if editor:
             socials = editor.get("socials") or {}
@@ -1415,16 +1458,7 @@ async def leaderboard_campaign(
                 editor.pop("payout_upi", None)
                 editor.pop("socials", None)
 
-        clips_resp = (
-            supabase.table("clips")
-            .select("points,views,ocv")
-            .eq("campaign_id", campaign_id)
-            .eq("editor_id", p["editor_id"])
-            .eq("is_deleted", False)
-            .limit(100)
-            .execute()
-        )
-        clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+        clips = clips_by_editor.get(p["editor_id"], [])
         best = max(clips, key=lambda x: x.get("points", 0), default=None)
         total_ocv = sum(float(c.get("ocv") or 0.0) for c in clips)
         share = (total_ocv / total_campaign_ocv) if total_campaign_ocv > 0 else 0.0
@@ -1807,30 +1841,6 @@ async def creator_dashboard(
     )
 
     top_clips = sorted(clips, key=lambda x: float(x.get("ocv") or 0.0), reverse=True)[:6]
-    enriched_clips = []
-    for cl in top_clips:
-        editor_resp = (
-            supabase.table("users")
-            .select("user_id,name,username,avatar_url")
-            .eq("user_id", cl["editor_id"])
-            .single()
-            .execute()
-        )
-        ed = editor_resp.data if hasattr(editor_resp, "data") else editor_resp.get("data")
-        enriched_clips.append(
-            {
-                "clip_id": cl.get("clip_id"),
-                "clip_url": cl.get("clip_url"),
-                "platform": cl.get("platform"),
-                "views": cl.get("views"),
-                "retention_pct": cl.get("retention_pct"),
-                "engagement_pct": cl.get("engagement_pct"),
-                "points": cl.get("points"),
-                "ocv": float(cl.get("ocv") or 0.0),
-                "thumbnail": (cl.get("yt_meta") or {}).get("thumbnail"),
-                "editor": clean_doc(ed) if ed else None,
-            }
-        )
 
     by_editor: dict[str, dict] = {}
     for cl in clips:
@@ -1859,25 +1869,63 @@ async def creator_dashboard(
     top_editors = sorted(
         by_editor.items(), key=lambda x: x[1]["ocv"], reverse=True
     )[:6]
+
+    # Bulk fetch users for top_clips and top_editors
+    top_clip_editor_ids = [cl["editor_id"] for cl in top_clips if cl.get("editor_id")]
+    top_editor_ids = [eid for eid, _ in top_editors]
+    all_needed_user_ids = list(set(top_clip_editor_ids + top_editor_ids))
+
+    users_map = {}
+    if all_needed_user_ids:
+        try:
+            users_resp = (
+                supabase.table("users")
+                .select("user_id,name,username,avatar_url,lifetime_points")
+                .in_("user_id", all_needed_user_ids)
+                .execute()
+            )
+            users_map = {u["user_id"]: u for u in (users_resp.data or [])}
+        except Exception as e:
+            logger.warning(f"Failed to batch fetch users in creator_dashboard: {e}")
+
+    # Bulk fetch lifetime clips for top_editors
+    lifetime_ocv_map = defaultdict(float)
+    if top_editor_ids:
+        try:
+            ed_clips_resp = (
+                supabase.table("clips")
+                .select("editor_id,ocv")
+                .in_("editor_id", top_editor_ids)
+                .eq("is_deleted", False)
+                .execute()
+            )
+            for c in (ed_clips_resp.data or []):
+                lifetime_ocv_map[c["editor_id"]] += float(c.get("ocv") or 0.0)
+        except Exception as e:
+            logger.warning(f"Failed to batch fetch lifetime clips in creator_dashboard: {e}")
+
+    enriched_clips = []
+    for cl in top_clips:
+        ed = users_map.get(cl["editor_id"])
+        enriched_clips.append(
+            {
+                "clip_id": cl.get("clip_id"),
+                "clip_url": cl.get("clip_url"),
+                "platform": cl.get("platform"),
+                "views": cl.get("views"),
+                "retention_pct": cl.get("retention_pct"),
+                "engagement_pct": cl.get("engagement_pct"),
+                "points": cl.get("points"),
+                "ocv": float(cl.get("ocv") or 0.0),
+                "thumbnail": (cl.get("yt_meta") or {}).get("thumbnail"),
+                "editor": clean_doc(ed) if ed else None,
+            }
+        )
+
     enriched_editors = []
     for eid, agg in top_editors:
-        editor_resp = (
-            supabase.table("users")
-            .select("user_id,name,username,avatar_url,lifetime_points")
-            .eq("user_id", eid)
-            .single()
-            .execute()
-        )
-        ed = editor_resp.data if hasattr(editor_resp, "data") else editor_resp.get("data")
-        user_clips_resp = (
-            supabase.table("clips")
-            .select("ocv")
-            .eq("editor_id", eid)
-            .eq("is_deleted", False)
-            .execute()
-        )
-        all_user_clips = user_clips_resp.data or []
-        lifetime_ocv = sum(float(c.get("ocv") or 0.0) for c in all_user_clips)
+        ed = users_map.get(eid)
+        lifetime_ocv = lifetime_ocv_map.get(eid, 0.0)
 
         enriched_editors.append(
             {
@@ -1944,20 +1992,47 @@ async def talent(
         .execute()
     )
     users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", [])
+    if not users:
+        return []
+
+    # Bulk fetch clips and participations for all editors
+    try:
+        all_clips_resp = (
+            supabase.table("clips")
+            .select("editor_id,views,retention_pct")
+            .eq("is_deleted", False)
+            .limit(10000)
+            .execute()
+        )
+        all_clips = all_clips_resp.data or []
+    except Exception as e:
+        logger.warning(f"Failed to bulk fetch clips in talent: {e}")
+        all_clips = []
+
+    clips_by_user = defaultdict(list)
+    for c in all_clips:
+        eid = c.get("editor_id")
+        if eid:
+            clips_by_user[eid].append(c)
+
+    try:
+        all_parts_resp = (
+            supabase.table("participations")
+            .select("editor_id")
+            .limit(10000)
+            .execute()
+        )
+        all_parts = all_parts_resp.data or []
+    except Exception as e:
+        logger.warning(f"Failed to bulk fetch participations in talent: {e}")
+        all_parts = []
+
+    parts_count_by_user = Counter(p.get("editor_id") for p in all_parts if p.get("editor_id"))
 
     out = []
     for u in users:
         uid = u["user_id"]
-
-        clips_resp = (
-            supabase.table("clips")
-            .select("*")
-            .eq("editor_id", uid)
-            .eq("is_deleted", False)
-            .limit(2000)
-            .execute()
-        )
-        clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+        clips = clips_by_user.get(uid, [])
 
         lifetime_views = sum(c.get("views", 0) for c in clips)
         avg_ret = (
@@ -1965,18 +2040,7 @@ async def talent(
             if clips
             else 0.0
         )
-
-        count_resp = (
-            supabase.table("participations")
-            .select("*", count="exact")
-            .eq("editor_id", uid)
-            .execute()
-        )
-        camps_completed = (
-            count_resp.count
-            if hasattr(count_resp, "count")
-            else count_resp.get("count", 0)
-        )
+        camps_completed = parts_count_by_user.get(uid, 0)
 
         lp = float(u.get("lifetime_points", 0))
         t = _tier(lp)

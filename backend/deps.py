@@ -233,7 +233,7 @@ def calculate_ocv(views: int, retention_pct: float, engagement_pct: float) -> fl
     ocv = float(views) * ret_mult * eng_mult
     return round(ocv, 2)
 
-def enrich_campaign_ocv_metrics(campaign: dict) -> dict:
+def enrich_campaign_ocv_metrics(campaign: dict, override_total_ocv: Optional[float] = None) -> dict:
     if not campaign:
         return campaign
     bounty = float(campaign.get("bounty_pool") or 0.0)
@@ -244,7 +244,9 @@ def enrich_campaign_ocv_metrics(campaign: dict) -> dict:
     )
     campaign["target_ocv"] = round(target, 2)
     campaign["ocv_value"] = round(campaign_ocv_value(bounty, target), 6)
-    if "total_ocv" not in campaign:
+    if override_total_ocv is not None:
+        campaign["total_ocv"] = round(float(override_total_ocv), 2)
+    elif "total_ocv" not in campaign:
         try:
             c_clips_resp = supabase.table("clips").select("ocv, is_deleted").eq("campaign_id", campaign["campaign_id"]).execute()
             c_clips_raw = c_clips_resp.data or []

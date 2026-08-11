@@ -58,22 +58,17 @@ export function PublicProfile() {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   
-  const timer300 = useRef(null);
   const timer5000 = useRef(null);
 
   const load = () => {
-    if (timer300.current) clearTimeout(timer300.current);
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
-    setShowSkeleton(false);
     setShowTimeout(false);
     setErr(null);
 
-    timer300.current = setTimeout(() => setShowSkeleton(true), 300);
     timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
 
     getProfileByUsername(username)
@@ -83,7 +78,6 @@ export function PublicProfile() {
         setErr("not found");
       })
       .finally(() => {
-        if (timer300.current) clearTimeout(timer300.current);
         if (timer5000.current) clearTimeout(timer5000.current);
         setLoading(false);
       });
@@ -92,7 +86,6 @@ export function PublicProfile() {
   useEffect(() => {
     load();
     return () => {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
     };
   }, [username]);
@@ -108,45 +101,35 @@ export function PublicProfile() {
         </div>
       );
     }
-    if (showSkeleton) {
-      return (
-        <div className="min-h-screen bg-black text-white p-10 max-w-6xl mx-auto space-y-8 animate-pulse animate-fade-in" data-testid="profile-skeleton">
-          <div className="h-10 bg-[#2d2d2d] rounded w-1/4" />
-          <div className="flex flex-col md:flex-row gap-8 items-start animate-fade-in">
-            <div className="w-32 h-32 rounded-full bg-[#2d2d2d]" />
-            <div className="flex-1 space-y-3 w-full">
-              <div className="h-6 bg-[#2d2d2d] rounded w-1/3" />
-              <div className="h-4 bg-[#2d2d2d] rounded w-1/4" />
-              <div className="h-12 bg-[#2d2d2d] rounded w-full" />
-            </div>
+    return (
+      <div className="min-h-screen bg-black text-white p-10 max-w-6xl mx-auto space-y-8 animate-pulse animate-fade-in" data-testid="profile-skeleton">
+        <div className="h-10 bg-[#2d2d2d] rounded w-1/4" />
+        <div className="flex flex-col md:flex-row gap-8 items-start animate-fade-in">
+          <div className="w-32 h-32 rounded-full bg-[#2d2d2d]" />
+          <div className="flex-1 space-y-3 w-full">
+            <div className="h-6 bg-[#2d2d2d] rounded w-1/3" />
+            <div className="h-4 bg-[#2d2d2d] rounded w-1/4" />
+            <div className="h-12 bg-[#2d2d2d] rounded w-full" />
           </div>
         </div>
-      );
-    }
-    return <div className="min-h-screen bg-black" />; // spacer
+      </div>
+    );
   }
 
-  if (err) return (
-    <div className="min-h-screen bg-black text-white flex items-center justify-center" data-testid="public-404">
-      <div className="text-center animate-fade-in">
-        <p className="font-display text-5xl font-black">404</p>
-        <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D] mt-5">EDITOR NOT FOUND</p>
-        <a href="/" className="oc-btn oc-btn-primary mt-6">Go home</a>
+  if (err || !data) {
+    return (
+      <div className="min-h-screen bg-black text-white flex items-center justify-center">
+        <div className="text-center p-6 border border-[#2D2D2D] rounded-2xl max-w-sm">
+          <p className="font-display text-xl font-bold mb-2">User not found</p>
+          <p className="text-sm text-gray-400">@{username} doesn’t exist or has no public profile.</p>
+        </div>
       </div>
-    </div>
-  );
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-black text-white animate-fade-in" data-testid="public-profile">
-      <header className="max-w-6xl mx-auto px-6 py-6 flex items-center justify-between animate-fade-in">
-        <a href="/" className="font-display font-black text-xl tracking-tight">
-          OUT<span className="text-[#2CFF05]">CLIPPED</span>
-        </a>
-        <a href="/" className="font-mono text-xs tracking-[0.2em] text-[#2D2D2D] hover:text-[#2CFF05]" data-testid="public-back">
-          ← BACK TO OUTCLIPPED
-        </a>
-      </header>
-      <div className="max-w-6xl mx-auto px-6 pb-20 animate-fade-in">
+    <div className="min-h-screen bg-black text-white">
+      <div className="max-w-6xl mx-auto px-6 py-12">
         <ProfileView data={data} editable={false} theme="dark" />
       </div>
     </div>
@@ -158,23 +141,18 @@ export default function Profile() {
   const { user, setUser } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
   
-  const timer300 = useRef(null);
   const timer5000 = useRef(null);
 
   const load = () => {
-    if (timer300.current) clearTimeout(timer300.current);
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
-    setShowSkeleton(false);
     setShowTimeout(false);
     setError(null);
 
-    timer300.current = setTimeout(() => setShowSkeleton(true), 300);
     timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
 
     getMyFullProfile()
@@ -184,7 +162,6 @@ export default function Profile() {
         setError("Failed to load profile. Please try again.");
       })
       .finally(() => {
-        if (timer300.current) clearTimeout(timer300.current);
         if (timer5000.current) clearTimeout(timer5000.current);
         setLoading(false);
       });
@@ -193,7 +170,6 @@ export default function Profile() {
   useEffect(() => {
     load();
     return () => {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
     };
   }, []);
@@ -208,22 +184,19 @@ export default function Profile() {
         </div>
       );
     }
-    if (showSkeleton) {
-      return (
-        <div className="space-y-8 animate-pulse p-6 max-w-6xl mx-auto animate-fade-in" data-testid="profile-skeleton">
-          <div className="h-10 bg-gray-200 rounded w-1/4" />
-          <div className="flex flex-col md:flex-row gap-8 items-start animate-fade-in">
-            <div className="w-32 h-32 rounded-full bg-gray-200" />
-            <div className="flex-1 space-y-3 w-full">
-              <div className="h-6 bg-gray-200 rounded w-1/3" />
-              <div className="h-4 bg-gray-200 rounded w-1/4" />
-              <div className="h-12 bg-gray-200 rounded w-full" />
-            </div>
+    return (
+      <div className="space-y-8 animate-pulse p-6 max-w-6xl mx-auto animate-fade-in" data-testid="profile-skeleton">
+        <div className="h-10 bg-gray-200 rounded w-1/4" />
+        <div className="flex flex-col md:flex-row gap-8 items-start animate-fade-in">
+          <div className="w-32 h-32 rounded-full bg-gray-200" />
+          <div className="flex-1 space-y-3 w-full">
+            <div className="h-6 bg-gray-200 rounded w-1/3" />
+            <div className="h-4 bg-gray-200 rounded w-1/4" />
+            <div className="h-12 bg-gray-200 rounded w-full" />
           </div>
         </div>
-      );
-    }
-    return <div className="h-96" />; // spacer
+      </div>
+    );
   }
 
   if (error) {

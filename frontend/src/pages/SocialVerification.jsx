@@ -223,27 +223,19 @@ export default function SocialVerification() {
   const navigate = useNavigate();
   const [channels, setChannels] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [removingId, setRemovingId] = useState(null);
 
-  const timer300 = useRef(null);
   const timer5000 = useRef(null);
 
   const load = async () => {
-    if (timer300.current) clearTimeout(timer300.current);
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
-    setShowSkeleton(false);
     setShowTimeout(false);
     setError(null);
-
-    timer300.current = setTimeout(() => {
-      setShowSkeleton(true);
-    }, 300);
 
     timer5000.current = setTimeout(() => {
       setShowTimeout(true);
@@ -256,7 +248,6 @@ export default function SocialVerification() {
       console.error(e);
       setError("Failed to load verified channels. Please try again.");
     } finally {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
       setLoading(false);
     }
@@ -265,7 +256,6 @@ export default function SocialVerification() {
   useEffect(() => {
     load();
     return () => {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
     };
   }, []);
@@ -323,7 +313,7 @@ export default function SocialVerification() {
                   <p className="font-display text-sm font-black text-black">Still loading... This is taking longer than expected.</p>
                   <button onClick={load} className="oc-btn oc-btn-primary text-xs mt-2">Retry</button>
                 </div>
-              ) : showSkeleton ? (
+              ) : (
                 <div className="space-y-3 animate-fade-in" data-testid="yt-skeleton">
                   {[1, 2].map(i => (
                     <div key={i} className="flex items-center gap-4 p-3 rounded-xl border-2 border-dashed border-gray-200 bg-[#F9F9F9]">
@@ -335,8 +325,6 @@ export default function SocialVerification() {
                     </div>
                   ))}
                 </div>
-              ) : (
-                <div className="h-20" /> // spacer
               )
             ) : error ? (
               <div className="py-4 text-center border-2 border-black rounded-xl p-4 text-[#FF0000]" data-testid="yt-error">

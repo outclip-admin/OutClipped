@@ -11,27 +11,18 @@ export default function Leaderboard() {
   
   // Timing / loading states
   const [loading, setLoading] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
   
-  const timer300 = useRef(null);
   const timer5000 = useRef(null);
 
   const load = () => {
     // Clear existing timers
-    if (timer300.current) clearTimeout(timer300.current);
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
-    setShowSkeleton(false);
     setShowTimeout(false);
     setError(null);
-
-    // Start 300ms delayed skeleton loader
-    timer300.current = setTimeout(() => {
-      setShowSkeleton(true);
-    }, 300);
 
     // Start 5000ms delayed timeout loader
     timer5000.current = setTimeout(() => {
@@ -54,7 +45,6 @@ export default function Leaderboard() {
         setError("Failed to load rankings. Please try again.");
       })
       .finally(() => {
-        if (timer300.current) clearTimeout(timer300.current);
         if (timer5000.current) clearTimeout(timer5000.current);
         setLoading(false);
       });
@@ -63,7 +53,6 @@ export default function Leaderboard() {
   useEffect(() => {
     load();
     return () => {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
     };
   }, [tab]);
@@ -94,7 +83,7 @@ export default function Leaderboard() {
             <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
             <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
           </div>
-        ) : showSkeleton ? (
+        ) : (
           <div data-testid="leaderboard-skeleton">
             {/* Podium Skeletons */}
             <div className="grid md:grid-cols-3 gap-5 mb-8">
@@ -126,8 +115,6 @@ export default function Leaderboard() {
               ))}
             </div>
           </div>
-        ) : (
-          <div className="h-96" /> // spacer for under 300ms
         )
       ) : error ? (
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="lb-error">

@@ -16,23 +16,18 @@ export default function CreatorCampaigns() {
   const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
 
-  const timer300 = useRef(null);
   const timer5000 = useRef(null);
 
   const load = () => {
-    if (timer300.current) clearTimeout(timer300.current);
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
-    setShowSkeleton(false);
     setShowTimeout(false);
     setError(null);
 
-    timer300.current = setTimeout(() => setShowSkeleton(true), 300);
     timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
 
     listCampaigns({ mine: true })
@@ -42,7 +37,6 @@ export default function CreatorCampaigns() {
         setError("Failed to load campaigns. Please try again.");
       })
       .finally(() => {
-        if (timer300.current) clearTimeout(timer300.current);
         if (timer5000.current) clearTimeout(timer5000.current);
         setLoading(false);
       });
@@ -51,7 +45,6 @@ export default function CreatorCampaigns() {
   useEffect(() => {
     load();
     return () => {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
     };
   }, []);
@@ -76,13 +69,12 @@ export default function CreatorCampaigns() {
         </div>
       );
     }
-    if (showSkeleton) {
-      return (
-        <div className="space-y-8 animate-pulse animate-fade-in p-6" data-testid="creator-campaigns-skeleton">
-          <div className="h-10 bg-gray-200 rounded w-1/4" />
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 animate-fade-in">
-            {[1, 2, 3, 4].map(i => (
-              <div key={i} className="oc-card h-20 bg-gray-100 border border-gray-200" />
+    return (
+      <div className="space-y-8 animate-pulse animate-fade-in p-6" data-testid="creator-campaigns-skeleton">
+        <div className="h-10 bg-gray-200 rounded w-1/4" />
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 animate-fade-in">
+          {[1, 2, 3, 4].map(i => (
+            <div key={i} className="oc-card h-20 bg-gray-100 border border-gray-200" />
             ))}
           </div>
           <div className="space-y-3">
@@ -92,8 +84,6 @@ export default function CreatorCampaigns() {
           </div>
         </div>
       );
-    }
-    return <div className="h-96" />; // spacer
   }
 
   if (error) {

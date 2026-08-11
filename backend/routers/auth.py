@@ -9,7 +9,8 @@ from fastapi import APIRouter, Request, Response, HTTPException, Cookie, Header
 
 from deps import (
     supabase, logger, get_current_user, clean_doc, new_id, now_iso,
-    EMERGENT_AUTH_SESSION_URL, SetRoleIn, UpdateProfileIn, FeaturedClipIn, IS_DEV
+    EMERGENT_AUTH_SESSION_URL, SetRoleIn, UpdateProfileIn, FeaturedClipIn, IS_DEV,
+    invalidate_user_session_cache
 )
 
 router = APIRouter(prefix="/api", tags=["auth"])
@@ -23,23 +24,25 @@ BADGES = [
     {"id": "midnight",    "name": "Midnight Grinder","icon":"🌙","description": "Submitted a clip between 12am–4am"},
 ]
 
-async def compute_badges(user_id: str):
-    clips_resp = (
-        supabase.table("clips")
-        .select("*")
-        .eq("editor_id", user_id)
-        .eq("is_deleted", False)
-        .execute()
-    )
-    clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+async def compute_badges(user_id: str, clips: Optional[list] = None, parts: Optional[list] = None):
+    if clips is None:
+        clips_resp = (
+            supabase.table("clips")
+            .select("*")
+            .eq("editor_id", user_id)
+            .eq("is_deleted", False)
+            .execute()
+        )
+        clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
 
-    parts_resp = (
-        supabase.table("participations")
-        .select("*")
-        .eq("editor_id", user_id)
-        .execute()
-    )
-    parts = parts_resp.data if hasattr(parts_resp, "data") else parts_resp.get("data", [])
+    if parts is None:
+        parts_resp = (
+            supabase.table("participations")
+            .select("*")
+            .eq("editor_id", user_id)
+            .execute()
+        )
+        parts = parts_resp.data if hasattr(parts_resp, "data") else parts_resp.get("data", [])
 
     earned = set()
     if clips:
@@ -77,7 +80,7 @@ async def build_public_profile(user: dict) -> dict:
     parts_resp = supabase.table("participations").select("*, campaign:campaigns(*)").eq("editor_id", user_id).execute()
     parts = parts_resp.data or []
 
-    badges = await compute_badges(user_id)
+    badges = await compute_badges(user_id, clips=clips, parts=parts)
     doc = clean_doc(dict(user))
     doc["badges"] = badges
     doc["total_clips"] = len(clips)
@@ -186,6 +189,7 @@ async def set_role(
     if payload.role not in ("EDITOR", "CREATOR"):
         raise HTTPException(400, "Invalid role. Must be EDITOR or CREATOR.")
     supabase.table("users").update({"role": payload.role}).eq("user_id", user["user_id"]).execute()
+    invalidate_user_session_cache(user_id=user["user_id"])
     user["role"] = payload.role
     return clean_doc(user)
 
@@ -206,6 +210,7 @@ async def update_profile(
         raise HTTPException(400, "Bio too long (max 160)")
     if upd:
         supabase.table("users").update(upd).eq("user_id", user["user_id"]).execute()
+        invalidate_user_session_cache(user_id=user["user_id"])
     user2_resp = supabase.table("users").select("*").eq("user_id", user["user_id"]).execute()
     user2 = user2_resp.data[0] if user2_resp.data else {}
     return clean_doc(user2)

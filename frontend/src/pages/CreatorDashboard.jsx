@@ -21,23 +21,18 @@ const TIER_COLORS = {
 export default function CreatorDashboard() {
   const [d, setD] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
 
-  const timer300 = useRef(null);
   const timer5000 = useRef(null);
 
   const load = () => {
-    if (timer300.current) clearTimeout(timer300.current);
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
-    setShowSkeleton(false);
     setShowTimeout(false);
     setError(null);
 
-    timer300.current = setTimeout(() => setShowSkeleton(true), 300);
     timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
 
     creatorDashboard()
@@ -47,7 +42,6 @@ export default function CreatorDashboard() {
         setError("Failed to load creator dashboard. Please try again.");
       })
       .finally(() => {
-        if (timer300.current) clearTimeout(timer300.current);
         if (timer5000.current) clearTimeout(timer5000.current);
         setLoading(false);
       });
@@ -56,7 +50,6 @@ export default function CreatorDashboard() {
   useEffect(() => {
     load();
     return () => {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
     };
   }, []);
@@ -71,23 +64,20 @@ export default function CreatorDashboard() {
         </div>
       );
     }
-    if (showSkeleton) {
-      return (
-        <div className="space-y-8 animate-pulse animate-fade-in p-6" data-testid="creator-dashboard-skeleton">
-          <div className="h-10 bg-gray-200 rounded w-1/4" />
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 animate-fade-in">
-            {[1, 2, 3, 4, 5].map(i => (
-              <div key={i} className="oc-card h-24 bg-gray-100 border border-gray-200" />
-            ))}
-          </div>
-          <div className="grid lg:grid-cols-3 gap-8 animate-fade-in">
-            <div className="lg:col-span-2 h-80 bg-gray-100 rounded-2xl border border-gray-200" />
-            <div className="h-80 bg-gray-100 rounded-2xl border border-gray-200" />
-          </div>
+    return (
+      <div className="space-y-8 animate-pulse animate-fade-in p-6" data-testid="creator-dashboard-skeleton">
+        <div className="h-10 bg-gray-200 rounded w-1/4" />
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 animate-fade-in">
+          {[1, 2, 3, 4, 5].map(i => (
+            <div key={i} className="oc-card h-24 bg-gray-100 border border-gray-200" />
+          ))}
         </div>
-      );
-    }
-    return <div className="h-96" />; // spacer
+        <div className="grid lg:grid-cols-3 gap-8 animate-fade-in">
+          <div className="lg:col-span-2 h-80 bg-gray-100 rounded-2xl border border-gray-200" />
+          <div className="h-80 bg-gray-100 rounded-2xl border border-gray-200" />
+        </div>
+      </div>
+    );
   }
 
   if (error) {

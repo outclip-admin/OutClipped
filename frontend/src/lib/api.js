@@ -16,19 +16,74 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// ── In-Memory Fast Cache & Deduplication ─────────────────────────────────────
+const _CACHE = new Map();
+const _IN_FLIGHT = new Map();
+const DEFAULT_TTL_MS = 25_000; // 25 seconds fast cache
+
+export function clearApiCache(prefix = "") {
+  if (!prefix) {
+    _CACHE.clear();
+  } else {
+    for (const key of _CACHE.keys()) {
+      if (key.startsWith(prefix) || key.includes(prefix)) {
+        _CACHE.delete(key);
+      }
+    }
+  }
+}
+
+// Invalidate on mutations
+api.interceptors.response.use((response) => {
+  const method = response.config?.method?.toLowerCase();
+  if (["post", "put", "patch", "delete"].includes(method)) {
+    clearApiCache();
+  }
+  return response;
+});
+
+export async function cachedGet(url, config = {}, ttlMs = DEFAULT_TTL_MS) {
+  const cacheKey = `${url}?${JSON.stringify(config.params || {})}`;
+  const now = Date.now();
+
+  const cached = _CACHE.get(cacheKey);
+  if (cached && now - cached.timestamp < ttlMs) {
+    return cached.data;
+  }
+
+  if (_IN_FLIGHT.has(cacheKey)) {
+    return _IN_FLIGHT.get(cacheKey);
+  }
+
+  const promise = api
+    .get(url, config)
+    .then((r) => {
+      _CACHE.set(cacheKey, { data: r.data, timestamp: Date.now() });
+      _IN_FLIGHT.delete(cacheKey);
+      return r.data;
+    })
+    .catch((err) => {
+      _IN_FLIGHT.delete(cacheKey);
+      throw err;
+    });
+
+  _IN_FLIGHT.set(cacheKey, promise);
+  return promise;
+}
+
 // Auth
-export const authMe = () => api.get("/auth/me").then(r => r.data);
+export const authMe = () => cachedGet("/auth/me", {}, 5000);
 export const authSession = (session_id) => api.post("/auth/session", { session_id }).then(r => r.data);
 export const authLogout = () => api.post("/auth/logout").then(r => r.data);
 export const setRole = (role) => api.post("/auth/set-role", { role }).then(r => r.data);
 export const updateProfile = (data) => api.put("/auth/profile", data).then(r => r.data);
 
 // Dashboard
-export const getDashboard = (limit = 20, offset = 0) => api.get(`/dashboard?limit=${limit}&offset=${offset}`).then(r => r.data);
+export const getDashboard = (limit = 20, offset = 0) => cachedGet(`/dashboard?limit=${limit}&offset=${offset}`, {}, 15000);
 
 // Campaigns
-export const listCampaigns = (params = {}) => api.get("/campaigns", { params }).then(r => r.data);
-export const getCampaign = (id) => api.get(`/campaigns/${id}`).then(r => r.data);
+export const listCampaigns = (params = {}) => cachedGet("/campaigns", { params }, 15000);
+export const getCampaign = (id) => cachedGet(`/campaigns/${id}`, {}, 15000);
 export const createCampaign = (data) => api.post("/campaigns", data).then(r => r.data);
 export const updateCampaign = (id, data) => api.patch(`/campaigns/${id}`, data).then(r => r.data);
 export const publishCampaign = (id) => api.post(`/campaigns/${id}/publish`).then(r => r.data);
@@ -37,10 +92,10 @@ export const adminSetCampaignStatus = (id, status) => api.post(`/admin/campaigns
 export const adminVerifyFunding = (id) => api.post(`/admin/campaigns/${id}/verify-funding`).then(r => r.data);
 export const adminStartSettlement = (id) => api.post(`/admin/campaigns/${id}/start-settlement`).then(r => r.data);
 export const adminPayEditor = (partId, payment_reference) => api.post(`/admin/participations/${partId}/pay`, { payment_reference }).then(r => r.data);
-export const adminGetPendingCampaigns = () => api.get("/admin/pending-campaigns").then(r => r.data);
+export const adminGetPendingCampaigns = () => cachedGet("/admin/pending-campaigns", {}, 10000);
 export const adminApprovalDecision = (id, decision) => api.post(`/admin/campaigns/${id}/approval-decision`, { decision }).then(r => r.data);
 export const saveBankDetails = (data) => api.post("/profile/bank-details", data).then(r => r.data);
-export const getEarnings = () => api.get("/earnings").then(r => r.data);
+export const getEarnings = () => cachedGet("/earnings", {}, 15000);
 export const joinCampaign = (id, youtube_channel) => api.post(`/campaigns/${id}/join`, { youtube_channel }).then(r => r.data);
 export const submitShort = (id, short_url) => api.post(`/campaigns/${id}/submit-short`, { short_url }).then(r => r.data);
 export const syncCampaignMetrics = (id) => api.post(`/campaigns/${id}/sync-metrics`).then(r => r.data);
@@ -48,21 +103,21 @@ export const syncCampaignMetrics = (id) => api.post(`/campaigns/${id}/sync-metri
 
 // Clips
 export const submitClip = (data) => api.post("/clips", data).then(r => r.data);
-export const listClips = (params) => api.get("/clips", { params }).then(r => r.data);
+export const listClips = (params = {}) => cachedGet("/clips", { params }, 15000);
 export const deleteClip = (clipId) => api.delete(`/clips/${clipId}`).then(r => r.data);
 export const ytFetch = (clip_url) => api.post("/youtube/fetch", { clip_url }).then(r => r.data);
 
 
 // Leaderboard
-export const lbCampaign = (id) => api.get(`/leaderboard/campaign/${id}`).then(r => r.data);
-export const lbLifetime = () => api.get("/leaderboard/lifetime").then(r => r.data);
-export const lbMonthly = () => api.get("/leaderboard/monthly").then(r => r.data);
+export const lbCampaign = (id) => cachedGet(`/leaderboard/campaign/${id}`, {}, 15000);
+export const lbLifetime = () => cachedGet("/leaderboard/lifetime", {}, 20000);
+export const lbMonthly = () => cachedGet("/leaderboard/monthly", {}, 20000);
 
 // Resources / profile
-export const listResources = () => api.get("/resources").then(r => r.data);
-export const getUser = (id) => api.get(`/users/${id}`).then(r => r.data);
-export const getMyFullProfile = () => api.get("/profile/me/full").then(r => r.data);
-export const getProfileByUsername = (u) => api.get(`/profile/by-username/${u}`).then(r => r.data);
+export const listResources = () => cachedGet("/resources", {}, 30000);
+export const getUser = (id) => cachedGet(`/users/${id}`, {}, 30000);
+export const getMyFullProfile = () => cachedGet("/profile/me/full", {}, 15000);
+export const getProfileByUsername = (u) => cachedGet(`/profile/by-username/${u}`, {}, 15000);
 export const addFeaturedClip = (data) => api.post("/profile/featured-clips", data).then(r => r.data);
 export const removeFeaturedClip = (clipId) => api.delete(`/profile/featured-clips/${clipId}`).then(r => r.data);
 
@@ -77,41 +132,41 @@ export const uploadFile = (file) => {
 
 
 // Creator
-export const creatorDashboard = () => api.get("/dashboard/creator").then(r => r.data);
+export const creatorDashboard = () => cachedGet("/dashboard/creator", {}, 15000);
 export const cloneCampaign = (id) => api.post(`/campaigns/${id}/clone`).then(r => r.data);
 
 // Talent
-export const listTalent = (params = {}) => api.get("/talent", { params }).then(r => r.data);
+export const listTalent = (params = {}) => cachedGet("/talent", { params }, 20000);
 
 // Social Verification
-export const getVerifiedChannels = () => api.get("/social/verified-channels").then(r => r.data);
+export const getVerifiedChannels = () => cachedGet("/social/verified-channels", {}, 15000);
 export const startYoutubeVerification = (youtube_channel) => api.post("/social/start-youtube-verification", { youtube_channel }).then(r => r.data);
 export const verifyYoutube = (youtube_channel) => api.post("/social/verify-youtube", { youtube_channel }).then(r => r.data);
 export const removeVerifiedChannel = (channelId) => api.delete(`/social/verified-channels/${channelId}`).then(r => r.data);
-export const getVerificationStatus = () => api.get("/social/verification-status").then(r => r.data);
+export const getVerificationStatus = () => cachedGet("/social/verification-status", {}, 15000);
 
 // Wallet and Admin
 export const cashout = (data) => api.post("/wallet/cashout", data).then(r => r.data);
-export const getWithdrawals = () => api.get("/wallet/withdrawals").then(r => r.data);
+export const getWithdrawals = () => cachedGet("/wallet/withdrawals", {}, 10000);
 export const verifyAccount = () => api.post("/wallet/verify-account").then(r => r.data);
 export const calculateFees = (amount, method) => api.get("/wallet/calculate-fees", { params: { amount, method } }).then(r => r.data);
-export const adminGetOverview = () => api.get("/admin/overview").then(r => r.data);
-export const adminGetCreators = () => api.get("/admin/creators").then(r => r.data);
-export const adminGetEditors = () => api.get("/admin/editors").then(r => r.data);
+export const adminGetOverview = () => cachedGet("/admin/overview", {}, 10000);
+export const adminGetCreators = () => cachedGet("/admin/creators", {}, 10000);
+export const adminGetEditors = () => cachedGet("/admin/editors", {}, 10000);
 export const adminSuspendUser = (userId) => api.post(`/admin/users/${userId}/suspend`).then(r => r.data);
-export const adminListWithdrawalRequests = (status) => api.get("/admin/withdrawal-requests", { params: { status } }).then(r => r.data);
+export const adminListWithdrawalRequests = (status) => cachedGet("/admin/withdrawal-requests", { params: { status } }, 10000);
 export const adminSetWithdrawalStatus = (requestId, status) => api.post(`/admin/withdrawal-requests/${requestId}/status`, { status }).then(r => r.data);
-export const adminListAllCampaigns = (status) => api.get("/admin/campaigns", { params: { status } }).then(r => r.data);
+export const adminListAllCampaigns = (status) => cachedGet("/admin/campaigns", { params: { status } }, 10000);
 export const createPaymentOrder = (campaignId) => api.post("/payments/create-order", { campaign_id: campaignId }).then(r => r.data);
 export const verifyPaymentSignature = (data) => api.post("/payments/verify", data).then(r => r.data);
 export const createCampaignPaymentOrder = (campaignId) => api.post(`/campaigns/${campaignId}/create-payment-order`).then(r => r.data);
 export const verifyCampaignPayment = (campaignId, data) => api.post(`/campaigns/${campaignId}/verify-payment`, data).then(r => r.data);
-export const adminListSettlements = () => api.get("/admin/settlements").then(r => r.data);
-export const adminGetSettlementWorkspace = (campaignId) => api.get(`/admin/settlements/${campaignId}/workspace`).then(r => r.data);
+export const adminListSettlements = () => cachedGet("/admin/settlements", {}, 10000);
+export const adminGetSettlementWorkspace = (campaignId) => cachedGet(`/admin/settlements/${campaignId}/workspace`, {}, 10000);
 export const adminReviewEditor = (campaignId, editorId, status, rejectionReason) => api.post(`/admin/settlements/${campaignId}/review`, { editor_id: editorId, status, rejection_reason: rejectionReason }).then(r => r.data);
 export const adminFinalizeSettlement = (campaignId) => api.post(`/admin/settlements/${campaignId}/finalize`).then(r => r.data);
-export const adminListSettlementReports = () => api.get("/admin/settlement-reports").then(r => r.data);
-export const adminListWithdrawals = () => api.get("/admin/withdrawals").then(r => r.data);
+export const adminListSettlementReports = () => cachedGet("/admin/settlement-reports", {}, 10000);
+export const adminListWithdrawals = () => cachedGet("/admin/withdrawals", {}, 10000);
 export const adminReviewClip = (campaignId, clipId, status, rejectionReason) => api.post(`/admin/settlements/${campaignId}/clips/${clipId}/review`, { status, rejection_reason: rejectionReason }).then(r => r.data);
 
 // Notifications

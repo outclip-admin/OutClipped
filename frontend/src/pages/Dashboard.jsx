@@ -24,26 +24,18 @@ const Stat = ({ label, value, bg, color, tid }) => (
 export default function Dashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
   const navigate = useNavigate();
 
-  const timer300 = useRef(null);
   const timer5000 = useRef(null);
 
   const load = () => {
-    if (timer300.current) clearTimeout(timer300.current);
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
-    setShowSkeleton(false);
     setShowTimeout(false);
     setError(null);
-
-    timer300.current = setTimeout(() => {
-      setShowSkeleton(true);
-    }, 300);
 
     timer5000.current = setTimeout(() => {
       setShowTimeout(true);
@@ -56,7 +48,6 @@ export default function Dashboard() {
         setError("Failed to load dashboard data. Please try again.");
       })
       .finally(() => {
-        if (timer300.current) clearTimeout(timer300.current);
         if (timer5000.current) clearTimeout(timer5000.current);
         setLoading(false);
       });
@@ -65,7 +56,6 @@ export default function Dashboard() {
   useEffect(() => {
     load();
     return () => {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
     };
   }, []);
@@ -80,9 +70,8 @@ export default function Dashboard() {
         </div>
       );
     }
-    if (showSkeleton) {
-      return (
-        <div className="space-y-8 animate-fade-in" data-testid="dashboard-skeleton">
+    return (
+      <div className="space-y-8 animate-fade-in" data-testid="dashboard-skeleton">
           {/* Header skeleton */}
           <div className="h-10 bg-gray-200 rounded w-1/4 oc-pulse" />
           
@@ -120,8 +109,6 @@ export default function Dashboard() {
           </div>
         </div>
       );
-    }
-    return <div className="h-96" />; // zero layout shift spacer
   }
 
   if (error) {

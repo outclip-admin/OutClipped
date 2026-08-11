@@ -57,25 +57,17 @@ export default function CampaignDetail() {
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
 
-  const timer300 = useRef(null);
   const timer5000 = useRef(null);
 
   const refresh = async () => {
-    if (timer300.current) clearTimeout(timer300.current);
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
-    setShowSkeleton(false);
     setShowTimeout(false);
     setError(null);
-
-    timer300.current = setTimeout(() => {
-      setShowSkeleton(true);
-    }, 300);
 
     timer5000.current = setTimeout(() => {
       setShowTimeout(true);
@@ -88,7 +80,6 @@ export default function CampaignDetail() {
       console.error(err);
       setError("Failed to load campaign details. Please try again.");
     } finally {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
       setLoading(false);
     }
@@ -97,7 +88,6 @@ export default function CampaignDetail() {
   useEffect(() => {
     refresh();
     return () => {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
     };
   }, [id]);
@@ -119,15 +109,14 @@ export default function CampaignDetail() {
         </div>
       );
     }
-    if (showSkeleton) {
-      return (
-        <div className="space-y-8 animate-fade-in" data-testid="campaign-detail-skeleton">
-          {/* Back button and title skeleton */}
-          <div className="h-6 bg-gray-200 rounded w-1/6 oc-pulse" />
-          <div className="flex justify-between items-start flex-wrap gap-4">
-            <div className="space-y-2 flex-1">
-              <div className="h-10 bg-gray-200 rounded w-1/3 oc-pulse" />
-              <div className="h-4 bg-gray-200 rounded w-1/4 oc-pulse" />
+    return (
+      <div className="space-y-8 animate-fade-in" data-testid="campaign-detail-skeleton">
+        {/* Back button and title skeleton */}
+        <div className="h-6 bg-gray-200 rounded w-1/6 oc-pulse" />
+        <div className="flex justify-between items-start flex-wrap gap-4">
+          <div className="space-y-2 flex-1">
+            <div className="h-10 bg-gray-200 rounded w-1/3 oc-pulse" />
+            <div className="h-4 bg-gray-200 rounded w-1/4 oc-pulse" />
             </div>
             <div className="w-32 h-10 bg-gray-200 rounded oc-pulse" />
           </div>
@@ -170,8 +159,6 @@ export default function CampaignDetail() {
           </div>
         </div>
       );
-    }
-    return <div className="h-96" />; // zero layout shift spacer
   }
 
   if (error) {

@@ -80,25 +80,17 @@ export default function Earnings() {
   const [message, setMessage] = useState(null);
 
   const [loading, setLoading] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
 
-  const timer300 = useRef(null);
   const timer5000 = useRef(null);
 
   const load = async () => {
-    if (timer300.current) clearTimeout(timer300.current);
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
-    setShowSkeleton(false);
     setShowTimeout(false);
     setError(null);
-
-    timer300.current = setTimeout(() => {
-      setShowSkeleton(true);
-    }, 300);
 
     timer5000.current = setTimeout(() => {
       setShowTimeout(true);
@@ -127,7 +119,6 @@ export default function Earnings() {
       console.error(e);
       setError("Failed to load earnings data. Please try again.");
     } finally {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
       setLoading(false);
     }
@@ -136,7 +127,6 @@ export default function Earnings() {
   useEffect(() => {
     load();
     return () => {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
     };
   }, []);
@@ -280,9 +270,8 @@ export default function Earnings() {
         </div>
       );
     }
-    if (showSkeleton) {
-      return (
-        <div className="p-6 max-w-7xl mx-auto space-y-8 animate-fade-in" data-testid="earnings-skeleton">
+    return (
+      <div className="p-6 max-w-7xl mx-auto space-y-8 animate-fade-in" data-testid="earnings-skeleton">
           {/* Header skeleton */}
           <div className="h-10 bg-gray-200 rounded w-1/4 oc-pulse" />
 
@@ -354,8 +343,6 @@ export default function Earnings() {
           </div>
         </div>
       );
-    }
-    return <div className="h-96" />; // zero layout shift spacer
   }
 
   if (error) {

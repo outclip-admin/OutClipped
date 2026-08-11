@@ -55,13 +55,11 @@ export default function AdminDashboard() {
   
   // Loading & Busy States
   const [loading, setLoading] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(false);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
   const [actionBusyId, setActionBusyId] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   
-  const timer300 = useRef(null);
   const timer5000 = useRef(null);
 
   // Modals / Details Views
@@ -74,15 +72,12 @@ export default function AdminDashboard() {
 
   // Load everything initial or on refresh
   const loadData = async () => {
-    if (timer300.current) clearTimeout(timer300.current);
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
-    setShowSkeleton(false);
     setShowTimeout(false);
     setError(null);
 
-    timer300.current = setTimeout(() => setShowSkeleton(true), 300);
     timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
 
     try {
@@ -106,7 +101,6 @@ export default function AdminDashboard() {
       console.error("Failed to load admin data", e);
       setError("Failed to load platform control panel. Please try again.");
     } finally {
-      if (timer300.current) clearTimeout(timer300.current);
       if (timer5000.current) clearTimeout(timer5000.current);
       setLoading(false);
     }
@@ -286,7 +280,7 @@ export default function AdminDashboard() {
             <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
             <button onClick={loadData} className="oc-btn oc-btn-primary mt-4">Retry</button>
           </div>
-        ) : showSkeleton ? (
+        ) : (
           <div className="space-y-8 animate-pulse animate-fade-in p-6" data-testid="admin-skeleton">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {[1, 2, 3, 4].map(i => (
@@ -298,8 +292,6 @@ export default function AdminDashboard() {
               <div className="lg:col-span-3 h-80 bg-gray-100 rounded-xl" />
             </div>
           </div>
-        ) : (
-          <div className="h-96" /> // spacer
         )
       ) : error ? (
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="admin-error">
