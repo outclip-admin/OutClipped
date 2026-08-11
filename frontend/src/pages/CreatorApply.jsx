@@ -67,44 +67,104 @@ export default function CreatorApply() {
           <div>
             <label className="block text-xs font-mono tracking-widest text-gray-400 mb-2">FULL NAME *</label>
             <input
-  required
-  type="text"
-  className="oc-input w-full"
-  style={{
-    color: "black",
-    backgroundColor: "white",
-    WebkitTextFillColor: "black"
-  }}
-  value={form.name} onChange={e => setForm({...form, name: e.target.value})} data-testid="apply-name" />
+              required
+              type="text"
+              placeholder="Your full name"
+              className="oc-input w-full"
+              value={form.name}
+              onChange={e => setForm({...form, name: e.target.value})}
+              data-testid="apply-name"
+            />
           </div>
           <div>
             <label className="block text-xs font-mono tracking-widest text-gray-400 mb-2">EMAIL ADDRESS *</label>
-            <input required type="email" className="oc-input w-full"style={{
-  color: "black",
-  backgroundColor: "white",
-  WebkitTextFillColor: "black"
-}} value={form.email} onChange={e => setForm({...form, email: e.target.value})} data-testid="apply-email" />
+            <input
+              required
+              type="email"
+              placeholder="you@example.com"
+              className="oc-input w-full"
+              value={form.email}
+              onChange={e => setForm({...form, email: e.target.value})}
+              data-testid="apply-email"
+            />
           </div>
           <div>
             <label className="block text-xs font-mono tracking-widest text-gray-400 mb-2">CONTENT TYPE / NICHE *</label>
-            <input required type="text" className="oc-input w-full" placeholder="e.g. Gaming, Podcasts, IRL" value={form.content_type} onChange={e => setForm({...form, content_type: e.target.value})} data-testid="apply-content-type" />
+            <input
+              required
+              type="text"
+              className="oc-input w-full"
+              placeholder="e.g. Gaming, Podcasts, IRL"
+              value={form.content_type}
+              onChange={e => setForm({...form, content_type: e.target.value})}
+              data-testid="apply-content-type"
+            />
           </div>
           
           <div className="pt-4 border-t border-[#2D2D2D]">
             <label className="block text-xs font-mono tracking-widest text-gray-400 mb-4">SOCIAL LINKS (Provide at least one)</label>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <input type="url" className="oc-input w-full" placeholder="YouTube URL" value={form.youtube} onChange={e => setForm({...form, youtube: e.target.value})} data-testid="apply-youtube" />
-              <input type="url" className="oc-input w-full" placeholder="Instagram URL" value={form.instagram} onChange={e => setForm({...form, instagram: e.target.value})} data-testid="apply-instagram" />
-              <input type="url" className="oc-input w-full" placeholder="TikTok URL" value={form.tiktok} onChange={e => setForm({...form, tiktok: e.target.value})} data-testid="apply-tiktok" />
-              <input type="url" className="oc-input w-full" placeholder="Twitter/X URL" value={form.twitter} onChange={e => setForm({...form, twitter: e.target.value})} data-testid="apply-twitter" />
-              <input type="url" className="oc-input w-full" placeholder="LinkedIn URL" value={form.linkedin} onChange={e => setForm({...form, linkedin: e.target.value})} data-testid="apply-linkedin" />
-              <input type="url" className="oc-input w-full" placeholder="Personal Website" value={form.website} onChange={e => setForm({...form, website: e.target.value})} data-testid="apply-website" />
+              <input
+                type="url"
+                className="oc-input w-full"
+                placeholder="YouTube URL"
+                value={form.youtube}
+                onChange={e => setForm({...form, youtube: e.target.value})}
+                data-testid="apply-youtube"
+              />
+              <input
+                type="url"
+                className="oc-input w-full"
+                placeholder="Instagram URL"
+                value={form.instagram}
+                onChange={e => setForm({...form, instagram: e.target.value})}
+                data-testid="apply-instagram"
+              />
+              <input
+                type="url"
+                className="oc-input w-full"
+                placeholder="TikTok URL"
+                value={form.tiktok}
+                onChange={e => setForm({...form, tiktok: e.target.value})}
+                data-testid="apply-tiktok"
+              />
+              <input
+                type="url"
+                className="oc-input w-full"
+                placeholder="Twitter/X URL"
+                value={form.twitter}
+                onChange={e => setForm({...form, twitter: e.target.value})}
+                data-testid="apply-twitter"
+              />
+              <input
+                type="url"
+                className="oc-input w-full"
+                placeholder="LinkedIn URL"
+                value={form.linkedin}
+                onChange={e => setForm({...form, linkedin: e.target.value})}
+                data-testid="apply-linkedin"
+              />
+              <input
+                type="url"
+                className="oc-input w-full"
+                placeholder="Personal Website"
+                value={form.website}
+                onChange={e => setForm({...form, website: e.target.value})}
+                data-testid="apply-website"
+              />
             </div>
           </div>
 
           <div className="pt-4 border-t border-[#2D2D2D]">
             <label className="block text-xs font-mono tracking-widest text-gray-400 mb-2">HOW DID YOU HEAR ABOUT US?</label>
-            <input type="text" className="oc-input w-full" value={form.how_heard_about_us} onChange={e => setForm({...form, how_heard_about_us: e.target.value})} data-testid="apply-how-heard" />
+            <input
+              type="text"
+              placeholder="e.g. Twitter, YouTube, a friend"
+              className="oc-input w-full"
+              value={form.how_heard_about_us}
+              onChange={e => setForm({...form, how_heard_about_us: e.target.value})}
+              data-testid="apply-how-heard"
+            />
           </div>
 
           <div className="pt-4">
