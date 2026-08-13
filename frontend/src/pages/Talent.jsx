@@ -66,7 +66,7 @@ export default function Talent() {
 
   return (
     <div data-testid="talent-page">
-      <header className="mb-8">
+      <header className="mb-6 sm:mb-8">
         <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">TALENT</p>
         <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Discover editors.</h1>
         <p className="text-sm text-[#2D2D2D] mt-3 max-w-xl">

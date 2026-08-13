@@ -204,7 +204,7 @@ export default function AdminDashboard() {
 
       {/* PLATFORM OVERVIEW CARDS */}
       {overview && (
-        <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-10" data-testid="platform-overview">
+        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 mb-6 sm:mb-8" data-testid="platform-overview">
           <div className="oc-card oc-card-offset flex flex-col justify-between" style={{ minHeight: "110px" }}>
             <div className="flex items-center justify-between text-gray-500">
               <Users size={16} />

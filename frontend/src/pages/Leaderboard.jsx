@@ -62,14 +62,14 @@ export default function Leaderboard() {
 
   return (
     <div data-testid="leaderboard-page" className="relative pb-24">
-      <header className="flex items-end justify-between flex-wrap gap-4 mb-8">
+      <header className="flex items-end justify-between flex-wrap gap-4 mb-6 sm:mb-8">
         <div>
           <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">LEADERBOARD</p>
           <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Who's climbing fastest.</h1>
         </div>
       </header>
 
-      <div className="flex gap-2 mb-8">
+      <div className="flex gap-2 mb-6 sm:mb-8">
         {["LIFETIME", "MONTHLY"].map(t => (
           <button key={t} onClick={() => setTab(t)} className={`oc-tab ${tab === t ? (t === "LIFETIME" ? "green active" : "purple active") : ""}`}
             data-testid={`lb-tab-${t}`}>{t}</button>
@@ -86,7 +86,7 @@ export default function Leaderboard() {
         ) : (
           <div data-testid="leaderboard-skeleton">
             {/* Podium Skeletons */}
-            <div className="grid md:grid-cols-3 gap-5 mb-8">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5 mb-6 sm:mb-8">
               {[1, 2, 3].map(i => (
                 <div key={i} className="oc-card oc-card-offset h-44 bg-[#F9F9F9] border-2 border-dashed border-gray-300 flex flex-col justify-between animate-pulse">
                   <div className="w-12 h-8 bg-gray-200 rounded" />
@@ -130,7 +130,7 @@ export default function Leaderboard() {
       ) : (
         <>
           {top3.length > 0 && (
-            <div className="grid md:grid-cols-3 gap-5 mb-8">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5 mb-6 sm:mb-8">
               {top3.map((r, i) => {
                 const palette = [{ bg: "#2CFF05", fg: "#000" }, { bg: "#BF00FF", fg: "#fff" }, { bg: "#2D2D2D", fg: "#fff" }][i];
                 const ocv = tab === "LIFETIME" ? r.lifetime_ocv : r.monthly_ocv;
@@ -179,7 +179,7 @@ export default function Leaderboard() {
       {/* Floating sticky card for the current logged-in editor */}
       {!loading && !error && userRanking && (
         <div 
-          className="sticky bottom-4 left-0 right-0 z-20 mt-8 shadow-2xl p-4 rounded-xl border-4 border-black bg-black text-[#2CFF05] flex items-center justify-between gap-4 transition-all"
+          className="sticky bottom-4 left-0 right-0 z-20 mt-6 sm:mt-8 shadow-2xl p-4 rounded-xl border-4 border-black bg-black text-[#2CFF05] flex items-center justify-between gap-4 transition-all w-full"
           data-testid="sticky-my-rank"
         >
           <div className="flex items-center gap-4 min-w-0">

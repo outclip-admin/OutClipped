@@ -10,8 +10,8 @@ export const AppLayout = ({ children }) => {
   return (
     <div className="flex bg-white min-h-screen">
       <Sidebar />
-      <main className="flex-1 min-w-0 px-8 py-10 lg:px-12">
-        <div className="max-w-7xl mx-auto">
+      <main className="flex-1 min-w-0 px-4 sm:px-6 md:px-8 lg:px-10 py-6 sm:py-8">
+        <div className="w-full max-w-7xl mx-auto">
           {user && (
             <div className="flex justify-end items-center mb-6 space-x-4">
               <button

@@ -135,3 +135,11 @@ html, body, #root {
 textarea.oc-input {
   resize: vertical;
 }
+
+/* responsive container constraint */
+.oc-container {
+  width: 100%;
+  max-width: 80rem;
+  margin-inline: auto;
+}
+

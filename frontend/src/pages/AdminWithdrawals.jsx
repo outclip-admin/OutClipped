@@ -68,7 +68,7 @@ export default function AdminWithdrawals() {
   });
 
   return (
-    <div data-testid="admin-withdrawals-page" className="p-6 max-w-7xl mx-auto space-y-8 text-black">
+    <div data-testid="admin-withdrawals-page" className="space-y-6 sm:space-y-8 text-black">
       <header className="flex items-end justify-between flex-wrap gap-4 mb-4">
         <div>
           <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D] uppercase font-bold">ADMIN ACTIONS</p>

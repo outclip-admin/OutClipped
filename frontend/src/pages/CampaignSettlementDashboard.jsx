@@ -285,7 +285,7 @@ export default function CampaignSettlementDashboard() {
     const hasDiscrepancy = discrepancy > 0.05;
 
     return (
-      <div data-testid="settlement-workspace" className="space-y-8">
+      <div data-testid="settlement-workspace" className="space-y-6 sm:space-y-8">
         {finalizeSuccess && (
           <div className="p-6 border-4 border-black rounded-2xl bg-[#D2FFC4] flex flex-col md:flex-row items-center justify-between gap-6 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]" data-testid="finalize-success-banner">
             <div>
@@ -926,7 +926,7 @@ export default function CampaignSettlementDashboard() {
   };
 
   return (
-    <div data-testid="campaign-settlements-list" className="space-y-8">
+    <div data-testid="campaign-settlements-list" className="space-y-6 sm:space-y-8">
       <header>
         <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">ADMIN SETTLEMENTS</p>
         <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Review Settlements</h1>

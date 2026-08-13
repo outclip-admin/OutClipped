@@ -176,7 +176,7 @@ export default function CreatorApply() {
   }
 
   return (
-    <div className="min-h-screen bg-black text-white py-12 px-6" data-testid="creator-apply-page">
+    <div className="min-h-screen bg-black text-white py-8 sm:py-12 px-4 sm:px-6" data-testid="creator-apply-page">
       <div className="max-w-xl mx-auto">
         <a href="/" className="font-mono text-xs tracking-[0.2em] text-[#2D2D2D] hover:text-[#2CFF05] mb-8 inline-block" data-testid="back-to-home">
           ← BACK TO HOME

@@ -134,10 +134,10 @@ export default function CreateCampaign() {
   return (
     <div data-testid="create-campaign">
       <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">NEW CAMPAIGN</p>
-      <h1 className="font-display text-4xl md:text-5xl font-black mt-1 mb-8">Post a bounty.</h1>
+      <h1 className="font-display text-4xl md:text-5xl font-black mt-1 mb-6 sm:mb-8">Post a bounty.</h1>
 
       {/* stepper */}
-      <div className="flex items-center gap-2 mb-10 max-w-4xl overflow-x-auto">
+      <div className="flex items-center gap-2 mb-6 sm:mb-8 max-w-4xl overflow-x-auto">
         {STEPS.map((s, i) => (
           <React.Fragment key={s.id}>
             <button onClick={() => s.id < step && setStep(s.id)}

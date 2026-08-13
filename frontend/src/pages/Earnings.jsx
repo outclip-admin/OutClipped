@@ -261,7 +261,7 @@ export default function Earnings() {
   if (loading) {
     if (showTimeout) {
       return (
-        <div className="p-6 max-w-7xl mx-auto" data-testid="earnings-timeout">
+        <div data-testid="earnings-timeout">
           <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in">
             <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
             <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
@@ -271,7 +271,7 @@ export default function Earnings() {
       );
     }
     return (
-      <div className="p-6 max-w-7xl mx-auto space-y-8 animate-fade-in" data-testid="earnings-skeleton">
+      <div className="space-y-6 sm:space-y-8 animate-fade-in" data-testid="earnings-skeleton">
           {/* Header skeleton */}
           <div className="h-10 bg-gray-200 rounded w-1/4 oc-pulse" />
 
@@ -347,7 +347,7 @@ export default function Earnings() {
 
   if (error) {
     return (
-      <div className="p-6 max-w-7xl mx-auto" data-testid="earnings-error">
+      <div data-testid="earnings-error">
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center">
           <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
           <p className="font-display text-lg font-black text-black">{error}</p>
@@ -403,7 +403,7 @@ export default function Earnings() {
   const withdrawAmountVal = parseFloat(withdrawAmt) || 0;
 
   return (
-    <div data-testid="earnings-page" className="p-6 max-w-7xl mx-auto space-y-8">
+    <div data-testid="earnings-page" className="space-y-6 sm:space-y-8">
       <header className="flex items-end justify-between flex-wrap gap-4 mb-4">
         <div>
           <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">MY FINANCES</p>

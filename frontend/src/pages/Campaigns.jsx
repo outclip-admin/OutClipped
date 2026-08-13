@@ -69,7 +69,7 @@ export default function Campaigns() {
 
   return (
     <div data-testid="campaigns-page">
-      <header className="flex items-end justify-between flex-wrap gap-4 mb-8">
+      <header className="flex items-end justify-between flex-wrap gap-4 mb-6 sm:mb-8">
         <div>
           <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">CAMPAIGNS</p>
           <h1 className="font-display text-4xl md:text-5xl font-black mt-1">
@@ -89,7 +89,7 @@ export default function Campaigns() {
         )}
       </header>
 
-      <div className="flex flex-wrap items-center gap-3 mb-8">
+      <div className="flex flex-wrap items-center gap-3 mb-6 sm:mb-8">
         {isEditor ? (
           <>
             <button onClick={() => setEditorTab("ALL")}

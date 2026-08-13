@@ -133,21 +133,21 @@ const EditorDash = ({ data, onReload }) => {
   }));
   return (
     <div data-testid="editor-dashboard">
-      <header className="flex items-end justify-between flex-wrap gap-4 mb-8">
+      <header className="flex items-end justify-between flex-wrap gap-4 mb-6 sm:mb-8">
         <div>
           <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">DASHBOARD</p>
           <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Where you're climbing.</h1>
         </div>
       </header>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 mb-10">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 mb-8 sm:mb-10">
         <Stat tid="stat-paid" label="Wallet Balance" value={`₹ ${fmt(stats.wallet_balance)}`} bg="#2CFF05" color="#000" />
         <Stat tid="stat-pending" label="Pending Settlement" value={`₹ ${fmt(stats.pending_earnings)}`} bg="#BF00FF" color="#fff" />
         <Stat tid="stat-campaigns" label="Total Earnings" value={`₹ ${fmt(stats.total_earnings)}`} bg="#2D2D2D" color="#fff" />
       </div>
 
       {/* Active campaigns FIRST */}
-      <div className="mb-10">
+      <div className="mb-8 sm:mb-10">
         <h3 className="font-display text-2xl font-black mb-4">Active campaigns</h3>
         {active_campaigns.length === 0 ? (
           <div className="oc-card text-center py-12" data-testid="empty-campaigns">
@@ -155,7 +155,7 @@ const EditorDash = ({ data, onReload }) => {
             <a href="/app/campaigns" className="oc-btn oc-btn-primary mt-5">Browse campaigns</a>
           </div>
         ) : (
-          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-5">
+          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-5">
             {active_campaigns.map(({ campaign, participation, my_clips }) => (
               <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
                  className="oc-card hover:translate-y-[-2px] transition-transform border-[#2CFF05]" data-testid={`active-camp-${campaign.campaign_id}`}>
@@ -176,9 +176,9 @@ const EditorDash = ({ data, onReload }) => {
 
       {/* Pending review campaigns */}
       {pending_review_campaigns.length > 0 && (
-        <div className="mb-10 animate-fade-in">
+        <div className="mb-8 sm:mb-10 animate-fade-in">
           <h3 className="font-display text-2xl font-black mb-4">Pending review campaigns</h3>
-          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-5">
+          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-5">
             {pending_review_campaigns.map(({ campaign, participation, my_clips }) => (
               <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
                  className="oc-card hover:translate-y-[-2px] transition-transform border-[#E5A93C]" data-testid={`pending-camp-${campaign.campaign_id}`}>
@@ -199,9 +199,9 @@ const EditorDash = ({ data, onReload }) => {
 
       {/* Completed campaigns */}
       {completed_campaigns.length > 0 && (
-        <div className="mb-10 animate-fade-in">
+        <div className="mb-8 sm:mb-10 animate-fade-in">
           <h3 className="font-display text-2xl font-black mb-4">Completed campaigns</h3>
-          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-5">
+          <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-5">
             {completed_campaigns.map(({ campaign, participation, my_clips }) => (
               <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
                  className="oc-card hover:translate-y-[-2px] transition-transform border-black" data-testid={`completed-camp-${campaign.campaign_id}`}>
@@ -234,7 +234,7 @@ const EditorDash = ({ data, onReload }) => {
               <XAxis dataKey="name" stroke="#000" fontFamily="JetBrains Mono" fontSize={11} />
               <YAxis stroke="#000" fontFamily="JetBrains Mono" fontSize={11} />
               <Tooltip contentStyle={{ background: "#000", border: "2px solid #2CFF05", color: "#fff", borderRadius: 8 }} />
-              <Bar dataKey="ocv" name="OCV" radius={[6, 6, 0, 0]}>
+              <Bar dataKey="ocv" name="OCV" radius={[6, 6, 0, 0]} maxBarSize={48}>
                 {chartData.map((_, i) => <Cell key={i} fill={i % 2 === 0 ? "#2CFF05" : "#BF00FF"} />)}
               </Bar>
             </BarChart>
@@ -249,7 +249,7 @@ const CreatorDash = ({ data, navigate }) => {
   const { stats, my_campaigns, top_editors } = data;
   return (
     <div data-testid="creator-dashboard">
-      <header className="flex items-end justify-between flex-wrap gap-4 mb-8">
+      <header className="flex items-end justify-between flex-wrap gap-4 mb-6 sm:mb-8">
         <div>
           <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">DASHBOARD · CREATOR</p>
           <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Your campaigns at a glance.</h1>
@@ -258,7 +258,7 @@ const CreatorDash = ({ data, navigate }) => {
           <Plus size={16}/> New campaign
         </button>
       </header>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-5 mb-10">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-5 mb-8 sm:mb-10">
         <Stat tid="stat-camps" label="Campaigns Posted" value={stats.campaigns_posted} bg="#2CFF05" color="#000" />
         <Stat tid="stat-clips" label="Total Clips Received" value={fmt(stats.total_clips)} bg="#BF00FF" color="#fff" />
         <Stat tid="stat-paid" label="Total Paid Out" value={`₹ ${fmt(stats.total_paid_out)}`} bg="#2D2D2D" color="#fff" />

@@ -129,7 +129,7 @@ export function PublicProfile() {
 
   return (
     <div className="min-h-screen bg-black text-white">
-      <div className="max-w-6xl mx-auto px-6 py-12">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
         <ProfileView data={data} editable={false} theme="dark" />
       </div>
     </div>
@@ -185,7 +185,7 @@ export default function Profile() {
       );
     }
     return (
-      <div className="space-y-8 animate-pulse p-6 max-w-6xl mx-auto animate-fade-in" data-testid="profile-skeleton">
+      <div className="space-y-6 sm:space-y-8 animate-pulse animate-fade-in" data-testid="profile-skeleton">
         <div className="h-10 bg-gray-200 rounded w-1/4" />
         <div className="flex flex-col md:flex-row gap-8 items-start animate-fade-in">
           <div className="w-32 h-32 rounded-full bg-gray-200" />
@@ -295,8 +295,8 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
 
   return (
     <div
-  className="max-w-7xl mx-auto space-y-12"
-  data-testid={editable ? "profile-edit" : "profile-view"}
+      className="w-full space-y-8 sm:space-y-10"
+      data-testid={editable ? "profile-edit" : "profile-view"}
     >   
       {toast && (
         <div className="fixed top-6 right-6 z-50 px-5 py-3 rounded-full font-bold text-sm"
@@ -306,7 +306,7 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
       )}
 
       {/* HERO */}
-      <section className={`${t.card} mb-12`} data-testid="hero">
+      <section className={`${t.card} mb-8 sm:mb-10`} data-testid="hero">
         <div className="flex flex-col md:flex-row items-start gap-10 md:gap-14">
           <div className="relative flex-shrink-0">
             <img src={data.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${data.display_name || data.name}`}
