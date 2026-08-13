@@ -1,8 +1,9 @@
 import React, { useEffect, useState, useRef } from "react";
-import { listCampaigns } from "@/lib/api";
+import { listCampaigns, lbLifetime } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
 import { Users, Plus, AlertCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import AuthModal from "@/components/AuthModal";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const EDITOR_STATUSES = ["ALL", "ACTIVE", "PENDING_REVIEW", "COMPLETED"];
@@ -11,7 +12,7 @@ const CREATOR_STATUSES = ["ALL", "DRAFT", "ACTIVE", "COMPLETED", "CANCELLED"];
 export default function Campaigns() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const isEditor = user?.role === "EDITOR";
+  const isEditor = !user || user.role === "EDITOR";
 
   // Editor filters
   const [editorTab, setEditorTab] = useState("ALL"); // ALL | ENROLLED
@@ -24,6 +25,15 @@ export default function Campaigns() {
   const [loading, setLoading] = useState(true);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
+
+  const [showAuthModal, setShowAuthModal] = useState(false);
+
+  // Platform proof stats state
+  const [platformStats, setPlatformStats] = useState({
+    totalPayouts: 0,
+    activeBountyPools: 0,
+    topEarners: [],
+  });
 
   const timer5000 = useRef(null);
 
@@ -67,6 +77,37 @@ export default function Campaigns() {
     };
   }, [editorTab, status, sort, mine, isEditor]);
 
+  // Fetch transparency stats once on mount
+  useEffect(() => {
+    listCampaigns({ status: "ACTIVE" })
+      .then(camps => {
+        const poolSum = (camps || []).reduce((acc, c) => acc + Number(c.bounty_pool || 0), 0);
+        setPlatformStats(prev => ({ ...prev, activeBountyPools: poolSum }));
+      })
+      .catch(console.error);
+
+    lbLifetime()
+      .then(data => {
+        const rankings = data?.rankings || data || [];
+        const payoutsSum = rankings.reduce((acc, r) => acc + Number(r.total_earnings || 0), 0);
+        const top3 = rankings.slice(0, 3).map(r => ({
+          username: r.editor?.username || r.editor?.name,
+          ocv: r.lifetime_ocv || 0,
+          rank: r.rank,
+        }));
+        setPlatformStats(prev => ({ ...prev, totalPayouts: payoutsSum, topEarners: top3 }));
+      })
+      .catch(console.error);
+  }, []);
+
+  const handleEditorTabChange = (tab) => {
+    if (tab === "ENROLLED" && !user) {
+      setShowAuthModal(true);
+      return;
+    }
+    setEditorTab(tab);
+  };
+
   return (
     <div data-testid="campaigns-page">
       <header className="flex items-end justify-between flex-wrap gap-4 mb-6 sm:mb-8">
@@ -89,14 +130,44 @@ export default function Campaigns() {
         )}
       </header>
 
+      {/* Platform Proof Banner */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8 animate-fade-in" data-testid="platform-proof-banner">
+        {/* Metric 1 */}
+        <div className="oc-card bg-gradient-to-br from-[#00F0FF] to-[#00A3FF] border-2 border-black rounded-2xl p-5 text-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] flex flex-col justify-between">
+          <span className="font-mono text-[9px] tracking-[0.25em] uppercase font-bold text-black/80">TOTAL PAYOUTS DISTRIBUTED</span>
+          <h2 className="font-display text-3xl font-black mt-2">₹ {fmt(platformStats.totalPayouts)}</h2>
+        </div>
+        {/* Metric 2 */}
+        <div className="oc-card bg-gradient-to-br from-[#2CFF05] to-[#1ED700] border-2 border-black rounded-2xl p-5 text-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] flex flex-col justify-between">
+          <span className="font-mono text-[9px] tracking-[0.25em] uppercase font-bold text-black/80">ACTIVE BOUNTY POOLS</span>
+          <h2 className="font-display text-3xl font-black mt-2">₹ {fmt(platformStats.activeBountyPools)}</h2>
+        </div>
+        {/* Metric 3 */}
+        <div className="oc-card bg-gradient-to-br from-[#BF00FF] to-[#9900CC] border-2 border-black rounded-2xl p-5 text-white shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] flex flex-col justify-between">
+          <span className="font-mono text-[9px] tracking-[0.25em] uppercase font-bold text-white/80">TOP EARNERS (LIFETIME)</span>
+          <div className="mt-2 space-y-1">
+            {platformStats.topEarners.length > 0 ? (
+              platformStats.topEarners.map((e, idx) => (
+                <div key={idx} className="flex items-center justify-between text-xs font-mono">
+                  <span className="truncate max-w-[150px]">#{e.rank} @{e.username}</span>
+                  <span className="font-bold text-[#2CFF05]">{Number(e.ocv).toFixed(1)} OCV</span>
+                </div>
+              ))
+            ) : (
+              <p className="text-xs font-mono opacity-80">Loading top clippers...</p>
+            )}
+          </div>
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center gap-3 mb-6 sm:mb-8">
         {isEditor ? (
           <>
-            <button onClick={() => setEditorTab("ALL")}
+            <button onClick={() => handleEditorTabChange("ALL")}
               className={`oc-tab ${editorTab === "ALL" ? "green active" : ""}`} data-testid="editor-tab-all">
               All
             </button>
-            <button onClick={() => setEditorTab("ENROLLED")}
+            <button onClick={() => handleEditorTabChange("ENROLLED")}
               className={`oc-tab ${editorTab === "ENROLLED" ? "purple active" : ""}`} data-testid="editor-tab-enrolled">
               Enrolled
             </button>
@@ -190,6 +261,13 @@ export default function Campaigns() {
           {items.map(c => <CampaignCard key={c.campaign_id} c={c} />)}
         </div>
       )}
+
+      {/* Guest Auth Trigger Modal */}
+      <AuthModal 
+        isOpen={showAuthModal} 
+        onClose={() => setShowAuthModal(false)} 
+        campaignId={null}
+      />
     </div>
   );
 }
@@ -208,41 +286,55 @@ const CampaignCard = ({ c }) => {
   const progress = c.progress_percentage !== undefined ? c.progress_percentage : 0;
 
   return (
-    <a href={`/app/campaigns/${c.campaign_id}`} className="oc-card hover:translate-y-[-3px] transition-all block w-full max-w-full overflow-hidden" data-testid={`camp-card-${c.campaign_id}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <span className="oc-chip" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
-        <span className="oc-chip" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
-      </div>
-      
-      <h3 className="font-display text-2xl font-black leading-tight break-words">{c.title}</h3>
-      
-      {c.creator && (
-        <div className="flex items-center gap-2 mt-3 min-w-0">
-          <img src={c.creator.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${c.creator.name}`}
-               className="w-6 h-6 rounded-full border border-black shrink-0" alt="" />
-          <p className="text-sm text-[#2D2D2D] truncate">{c.creator.name || c.creator.username}</p>
-        </div>
-      )}
-      
-      <div className="mt-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="shrink-0">
-          <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">BOUNTY POOL</p>
-          <p className="font-display text-3xl font-black leading-none mt-1">₹{fmt(c.bounty_pool)}</p>
+    <a href={`/campaigns/${c.campaign_id}`} className="oc-card hover:translate-y-[-3px] transition-all block w-full max-w-full overflow-hidden flex flex-col justify-between h-full" data-testid={`camp-card-${c.campaign_id}`}>
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <span className="oc-chip" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
+          <span className="oc-chip" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
         </div>
         
-        <div className="flex-1 w-full min-w-[120px]">
-          <div className="flex items-center justify-between mb-1 text-[10px] font-mono text-[#2D2D2D]">
-            <span>PROGRESS</span>
-            <span className="font-bold">{progress.toFixed(0)}%</span>
+        <h3 className="font-display text-2xl font-black leading-tight break-words">{c.title}</h3>
+        
+        {c.creator && (
+          <div className="flex items-center gap-2 mt-3 min-w-0">
+            <img src={c.creator.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${c.creator.name}`}
+                 className="w-6 h-6 rounded-full border border-black shrink-0" alt="" />
+            <p className="text-sm text-[#2D2D2D] truncate">{c.creator.name || c.creator.username}</p>
           </div>
-          <div className="h-2 bg-[#F0F0F0] rounded-full overflow-hidden border border-black w-full">
-            <div className="h-full transition-all" style={{ width: `${progress}%`, background: "linear-gradient(90deg, #2CFF05, #BF00FF)" }} />
+        )}
+        
+        <div className="mt-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="shrink-0">
+            <p className="font-mono text-[9px] tracking-[0.2em] text-[#2D2D2D]">BOUNTY POOL</p>
+            <p className="font-display text-3xl font-black leading-none mt-1">₹{fmt(c.bounty_pool)}</p>
+          </div>
+          
+          <div className="flex-1 w-full min-w-[120px]">
+            <div className="flex items-center justify-between mb-1 text-[9px] font-mono text-[#2D2D2D]">
+              <span>PROGRESS</span>
+              <span className="font-bold">{progress.toFixed(0)}%</span>
+            </div>
+            <div className="h-2 bg-[#F0F0F0] rounded-full overflow-hidden border border-black w-full">
+              <div className="h-full transition-all" style={{ width: `${progress}%`, background: "linear-gradient(90deg, #2CFF05, #BF00FF)" }} />
+            </div>
+          </div>
+        </div>
+
+        {/* Live campaign details (OCV Rate and Target OCV / Views) */}
+        <div className="mt-4 pt-3 border-t border-dashed border-gray-300 grid grid-cols-2 gap-3 text-[11px] font-mono">
+          <div>
+            <span className="text-gray-500 block text-[9px] tracking-wider uppercase">OCV RATE</span>
+            <span className="font-bold text-black">₹{(c.ocv_value || 0.10).toFixed(2)} / OCV</span>
+          </div>
+          <div>
+            <span className="text-gray-500 block text-[9px] tracking-wider uppercase">TARGET OCV</span>
+            <span className="font-bold text-black">{fmt(c.target_ocv || (c.bounty_pool * 10))}</span>
           </div>
         </div>
       </div>
       
       <div className="mt-4 pt-4 border-t-2 border-black flex items-center justify-between text-xs font-mono gap-2">
-        <span className="flex items-center gap-1 min-w-0"><Users size={12} className="shrink-0"/> <span className="truncate">{c.participant_count || 0} editors</span></span>
+        <span className="flex items-center gap-1 min-w-0"><Users size={12} className="shrink-0"/> <span className="truncate">{c.participant_count || 0} clippers</span></span>
         <span className="text-[#BF00FF] shrink-0 font-bold">VIEW →</span>
       </div>
     </a>

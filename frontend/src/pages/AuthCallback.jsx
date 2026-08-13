@@ -59,7 +59,13 @@ export default function AuthCallback() {
           }
         }
 
-        navigate("/app/dashboard", { replace: true });
+        const savedCampaignId = sessionStorage.getItem("redirect_to_campaign");
+        if (savedCampaignId) {
+          sessionStorage.removeItem("redirect_to_campaign");
+          navigate(`/campaigns/${savedCampaignId}`, { replace: true });
+        } else {
+          navigate("/app/dashboard", { replace: true });
+        }
       } catch (e) {
         console.error("AuthCallback: Session exchange failed:", e);
         const errMsg = e.response?.data?.detail || e.message || "Authentication failed. Please try again.";

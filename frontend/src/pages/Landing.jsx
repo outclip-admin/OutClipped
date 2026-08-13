@@ -109,7 +109,7 @@ const ticker = (() => {
             That's it.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <button onClick={() => navigate("/app/campaigns")} className="oc-btn oc-btn-primary" data-testid="hero-login-btn">
+            <button onClick={() => navigate("/campaigns")} className="oc-btn oc-btn-primary" data-testid="hero-login-btn">
               Start earning <ArrowRight size={16} />
             </button>
             <button onClick={() => navigate("/creator-apply")} className="oc-btn oc-btn-secondary" data-testid="hero-creator-btn">
@@ -166,7 +166,7 @@ const ticker = (() => {
           Start <span className="text-[#2CFF05]">Outclipping</span> Today
         </h2>
         <p className="text-gray-400 mt-4 max-w-xl mx-auto px-4 text-sm sm:text-base">No favouritism. No gatekeepers. Just throughput.</p>
-        <button onClick={login} className="oc-btn oc-btn-primary mt-8" data-testid="footer-login-btn">
+        <button onClick={() => navigate("/campaigns")} className="oc-btn oc-btn-primary mt-8" data-testid="footer-login-btn">
           Get in <ArrowRight size={16} />
         </button>
       </section>

@@ -44,6 +44,9 @@ function Router() {
       <Route path="/creator-apply" element={<CreatorApply />} />
       
       {/* Public App Routes */}
+      <Route path="/campaigns"         element={<AppLayout><CampaignsRouter /></AppLayout>} />
+      <Route path="/campaigns/:id"     element={<AppLayout><CampaignDetail /></AppLayout>} />
+      <Route path="/campaigns/:id/submissions" element={<AppLayout><CampaignSubmissions /></AppLayout>} />
       <Route path="/app/campaigns"     element={<AppLayout><CampaignsRouter /></AppLayout>} />
       <Route path="/app/campaigns/:id" element={<AppLayout><CampaignDetail /></AppLayout>} />
       <Route path="/app/campaigns/:id/submissions" element={<AppLayout><CampaignSubmissions /></AppLayout>} />

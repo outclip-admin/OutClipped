@@ -18,11 +18,13 @@ import {
   getVerificationStatus,
   createPaymentOrder,
   verifyPaymentSignature,
-  redirectToGoogleLogin
+  redirectToGoogleLogin,
+  openGoogleLoginPopup
 } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { ArrowLeft, Upload, Play, Trophy, Youtube, Check, AlertCircle } from "lucide-react";
 import CelebrationAnimation from "@/components/CelebrationAnimation";
+import AuthModal from "@/components/AuthModal";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtOcv = (n) => n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00";
@@ -40,7 +42,7 @@ export default function CampaignDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, setUser, refresh: refreshUser } = useAuth();
   const [c, setC] = useState(null);
   const [clips, setClips] = useState([]);
   const [lb, setLb] = useState([]);
@@ -48,6 +50,7 @@ export default function CampaignDetail() {
   const [showSubmit, setShowSubmit] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const [showVerifyPrompt, setShowVerifyPrompt] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
   const [showShortModal, setShowShortModal] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
@@ -191,10 +194,20 @@ export default function CampaignDetail() {
   };
 
   const handleJoinClick = async () => {
-  if (!user) {
-    redirectToGoogleLogin();
-    return;
-  }
+    if (!user) {
+      openGoogleLoginPopup(
+        async (loggedInUser) => {
+          setUser(loggedInUser);
+          await refreshUser();
+          // Redirect to the authenticated version of this page
+          navigate(`/app/campaigns/${id}`, { replace: true });
+        },
+        (err) => {
+          console.error("Login popup failed:", err);
+        }
+      );
+      return;
+    }
   // If user already has verified YouTube channels, join directly using the first one
   const verifiedChannels = user?.verified_yt_channels || [];
   if (verifiedChannels.length > 0) {
@@ -238,9 +251,16 @@ export default function CampaignDetail() {
 
   return (
     <div data-testid="campaign-detail">
-      <button onClick={() => navigate(-1)} className="font-mono text-xs tracking-[0.2em] flex items-center gap-1 mb-6" data-testid="back-btn">
-        <ArrowLeft size={14}/> BACK
-      </button>
+      <div className="flex items-center justify-between gap-4 mb-6 flex-wrap">
+        <button onClick={() => navigate(-1)} className="font-mono text-xs tracking-[0.2em] flex items-center gap-1" data-testid="back-btn">
+          <ArrowLeft size={14}/> BACK
+        </button>
+        {(!user || (isEditor && acceptingClips && !joined)) && (
+          <button onClick={handleJoinClick} disabled={busy} className="oc-btn oc-btn-primary shrink-0" data-testid="header-join-btn">
+            {busy ? "Joining…" : (!user ? "Participate" : "Join campaign")}
+          </button>
+        )}
+      </div>
 
       <div className="grid lg:grid-cols-3 gap-6 mb-8">
         <div className="lg:col-span-2 oc-card">
@@ -357,11 +377,6 @@ export default function CampaignDetail() {
         </div>
 
         <div className="space-y-4">
-          {(!user || isEditor) && acceptingClips && !joined && (
-            <button onClick={handleJoinClick} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="join-btn">
-              {busy ? "Joining…" : "Join campaign"}
-            </button>
-          )}
           {/* Indicator for verified YouTube channel */}
           {user && user.verified_yt_channels && user.verified_yt_channels.length > 0 && (
             <div className="flex items-center gap-2 mt-2" data-testid="verified-yt-indicator">
@@ -494,6 +509,13 @@ export default function CampaignDetail() {
           {toast}
         </div>
       )}
+      
+      {/* Google Sign-in Gate Modal */}
+      <AuthModal
+        isOpen={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        campaignId={id}
+      />
     </div>
   );
 }
