@@ -6,20 +6,13 @@ import { useAuth } from "@/contexts/AuthContext";
 import AuthModal from "@/components/AuthModal";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
-const EDITOR_STATUSES = ["ALL", "ACTIVE", "PENDING_REVIEW", "COMPLETED"];
-const CREATOR_STATUSES = ["ALL", "DRAFT", "ACTIVE", "COMPLETED", "CANCELLED"];
 
 export default function Campaigns() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const isEditor = !user || user.role === "EDITOR";
 
-  // Editor filters
+  // Filters: only ALL and ENROLLED
   const [editorTab, setEditorTab] = useState("ALL"); // ALL | ENROLLED
-  // Creator & general filters
-  const [status, setStatus] = useState("ALL");
-  const [sort, setSort] = useState("bounty_desc");
-  const [mine, setMine] = useState(false);
 
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -49,15 +42,8 @@ export default function Campaigns() {
     }, 5000);
 
     const params = {};
-    if (isEditor) {
-      if (editorTab === "ENROLLED") params.enrolled = true;
-      if (status !== "ALL") params.status = status;
-      params.sort_by = sort;
-    } else {
-      params.sort_by = sort;
-      if (status !== "ALL") params.status = status;
-      if (mine) params.mine = true;
-    }
+    if (editorTab === "ENROLLED") params.enrolled = true;
+
     listCampaigns(params)
       .then(setItems)
       .catch(err => {
@@ -75,7 +61,7 @@ export default function Campaigns() {
     return () => {
       if (timer5000.current) clearTimeout(timer5000.current);
     };
-  }, [editorTab, status, sort, mine, isEditor]);
+  }, [editorTab]);
 
   // Fetch transparency stats once on mount
   useEffect(() => {
@@ -114,9 +100,7 @@ export default function Campaigns() {
         <div>
           <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">CAMPAIGNS</p>
           <h1 className="font-display text-4xl md:text-5xl font-black mt-1">
-            {isEditor
-              ? (editorTab === "ENROLLED" ? "Your enrolled campaigns." : "Bounties open right now.")
-              : (mine ? "My campaigns." : "Bounties open right now.")}
+            {editorTab === "ENROLLED" ? "Your enrolled campaigns." : "Bounties open right now."}
           </h1>
         </div>
         {user?.role === "CREATOR" ? (
@@ -161,54 +145,14 @@ export default function Campaigns() {
       </div>
 
       <div className="flex flex-wrap items-center gap-3 mb-6 sm:mb-8">
-        {isEditor ? (
-          <>
-            <button onClick={() => handleEditorTabChange("ALL")}
-              className={`oc-tab ${editorTab === "ALL" ? "green active" : ""}`} data-testid="editor-tab-all">
-              All
-            </button>
-            <button onClick={() => handleEditorTabChange("ENROLLED")}
-              className={`oc-tab ${editorTab === "ENROLLED" ? "purple active" : ""}`} data-testid="editor-tab-enrolled">
-              Enrolled
-            </button>
-            <div className="h-6 w-px bg-gray-300 mx-1 hidden sm:block" />
-            {EDITOR_STATUSES.map(s => (
-              <button key={s} onClick={() => setStatus(s)}
-                className={`oc-tab ${status === s ? (s === "ACTIVE" ? "green active" : "active") : ""}`}
-                data-testid={`editor-status-${s}`}>
-                {s === "ALL" ? "All Statuses" : s.replace("_", " ")}
-              </button>
-            ))}
-            <select value={sort} onChange={e => setSort(e.target.value)} data-testid="sort-by"
-              className="oc-tab cursor-pointer">
-              <option value="bounty_desc">Highest bounty</option>
-              <option value="ending_soon">Ending soon</option>
-              <option value="newest">Newest</option>
-            </select>
-          </>
-        ) : (
-          <>
-            {CREATOR_STATUSES.map(s => (
-              <button key={s} onClick={() => setStatus(s)}
-                className={`oc-tab ${status === s ? (s === "ACTIVE" ? "green active" : "active") : ""}`}
-                data-testid={`status-${s}`}>
-                {s === "ALL" ? "All Statuses" : s.replace("_", " ")}
-              </button>
-            ))}
-            <select value={sort} onChange={e => setSort(e.target.value)} data-testid="sort-by"
-              className="oc-tab cursor-pointer">
-              <option value="bounty_desc">Highest bounty</option>
-              <option value="ending_soon">Ending soon</option>
-              <option value="newest">Newest</option>
-            </select>
-            {user && (
-              <button onClick={() => setMine(!mine)}
-                className={`oc-tab ${mine ? "purple active" : ""}`} data-testid="mine-toggle">
-                {mine ? "Showing mine" : "Show mine"}
-              </button>
-            )}
-          </>
-        )}
+        <button onClick={() => handleEditorTabChange("ALL")}
+          className={`oc-tab ${editorTab === "ALL" ? "green active" : ""}`} data-testid="editor-tab-all">
+          All
+        </button>
+        <button onClick={() => handleEditorTabChange("ENROLLED")}
+          className={`oc-tab ${editorTab === "ENROLLED" ? "purple active" : ""}`} data-testid="editor-tab-enrolled">
+          Enrolled
+        </button>
       </div>
 
       {loading ? (
@@ -253,7 +197,7 @@ export default function Campaigns() {
       ) : items.length === 0 ? (
         <div className="oc-card text-center py-16" data-testid="empty-state">
           <p className="font-mono text-xs tracking-[0.2em]">
-            {isEditor && editorTab === "ENROLLED" ? "YOU HAVEN'T ENROLLED IN ANY CAMPAIGNS" : "NO CAMPAIGNS FOUND"}
+            {editorTab === "ENROLLED" ? "YOU HAVEN'T ENROLLED IN ANY CAMPAIGNS" : "NO CAMPAIGNS FOUND"}
           </p>
         </div>
       ) : (
