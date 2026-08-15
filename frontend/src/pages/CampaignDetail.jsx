@@ -38,6 +38,51 @@ const statusColor = (status) => ({
   CANCELLED: { bg: "#FF0000", fg: "#fff" },
 })[status] || { bg: "#2D2D2D", fg: "#fff" };
 
+const getPlatformName = (url) => {
+  try {
+    let hostname = "";
+    if (url.includes("://")) {
+      hostname = new URL(url).hostname;
+    } else {
+      hostname = new URL("https://" + url).hostname;
+    }
+    // Remove 'www.' if present
+    hostname = hostname.replace(/^www\./i, "");
+    
+    // Specific mapping for well-known platforms
+    if (hostname.includes("drive.google.com")) {
+      return "drive";
+    }
+    if (hostname.includes("dropbox.com")) {
+      return "dropbox";
+    }
+    if (hostname.includes("youtube.com") || hostname.includes("youtu.be")) {
+      return "youtube";
+    }
+    if (hostname.includes("vimeo.com")) {
+      return "vimeo";
+    }
+    if (hostname.includes("onedrive.live.com") || hostname.includes("onedrive")) {
+      return "onedrive";
+    }
+
+    const parts = hostname.split(".");
+    if (parts.length >= 2) {
+      if (parts[0] === "drive") {
+        return "drive";
+      }
+      if (["www", "app", "assets", "dl"].includes(parts[0]) && parts.length > 2) {
+        return parts[1];
+      }
+      return parts[0];
+    }
+    return hostname || "link";
+  } catch (e) {
+    return "link";
+  }
+};
+
+
 export default function CampaignDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -368,7 +413,7 @@ export default function CampaignDetail() {
                 <ul className="space-y-2">
                   {c.source_video_urls.map((u, i) => (
                     <li key={i}><a href={u} target="_blank" rel="noreferrer"
-                      className="oc-link font-mono text-sm break-all" data-testid={`source-${i}`}>{u}</a></li>
+                      className="font-mono text-sm break-all text-blue-600 underline hover:text-blue-800" data-testid={`source-${i}`}>{getPlatformName(u)}</a></li>
                   ))}
                 </ul>
               </>
@@ -660,7 +705,9 @@ const AssetsView = ({ assets, sourceUrls }) => (
         <ul className="space-y-1.5">
           {sourceUrls.map((u, i) => (
             <li key={i}>
-              <a href={u} target="_blank" rel="noreferrer" className="oc-link font-mono text-sm break-all text-[#BF00FF]">{u}</a>
+              <a href={u} target="_blank" rel="noreferrer" className="font-mono text-sm break-all text-blue-600 underline hover:text-blue-800">
+                {getPlatformName(u)}
+              </a>
             </li>
           ))}
         </ul>
