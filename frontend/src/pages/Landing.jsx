@@ -3,6 +3,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Logo } from "@/components/Logo";
 import { ArrowRight, Coins, Sparkles, Megaphone, Instagram, AlertTriangle } from "lucide-react";
 import { listCampaigns, redirectToGoogleLogin } from "@/lib/api";
+import { useAuth } from "@/contexts/AuthContext";
+
 
 const DiscordIcon = ({ size = 22, className = "" }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className}>
@@ -28,6 +30,8 @@ const SOCIALS = [
 ];
 
 export default function Landing() {
+  const { user } = useAuth();
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -38,40 +42,73 @@ export default function Landing() {
     redirectToGoogleLogin();
   };
 
+  const handleStartEarning = () => {
+    if (user) {
+      setIsSigningIn(true);
+      setTimeout(() => {
+        navigate("/app/dashboard");
+      }, 2000);
+    } else {
+      redirectToGoogleLogin();
+    }
+  };
+
+  const handleCreateCampaign = () => {
+    if (user) {
+      setIsSigningIn(true);
+      setTimeout(() => {
+        navigate("/app/dashboard");
+      }, 2000);
+    } else {
+      redirectToGoogleLogin();
+    }
+  };
+
   const [liveCampaigns, setLiveCampaigns] = useState([]);
 
-useEffect(() => {
-  // Fetch active campaigns (status = ACTIVE)
-  listCampaigns({ status: "ACTIVE" }).then((data) => {
-    // Ensure we have an array
-    const campaigns = Array.isArray(data) ? data : [];
-    setLiveCampaigns(campaigns);
-  });
-}, []);
+  useEffect(() => {
+    // Fetch active campaigns (status = ACTIVE)
+    listCampaigns({ status: "ACTIVE" }).then((data) => {
+      // Ensure we have an array
+      const campaigns = Array.isArray(data) ? data : [];
+      setLiveCampaigns(campaigns);
+    });
+  }, []);
 
-// Build ticker items based on the number of active campaigns
-const ticker = (() => {
-  const count = liveCampaigns.length;
-  if (count === 0) {
-    return [{ name: "Campaigns launching soon.", bounty: 0 }];
+  // Build ticker items based on the number of active campaigns
+  const ticker = (() => {
+    const count = liveCampaigns.length;
+    if (count === 0) {
+      return [{ name: "Campaigns launching soon.", bounty: 0 }];
+    }
+    if (count === 1) {
+      return [
+        { name: liveCampaigns[0].title, bounty: liveCampaigns[0].bounty_pool },
+        { name: "More campaigns coming soon.", bounty: 0 },
+        { name: "More campaigns coming soon.", bounty: 0 },
+      ];
+    }
+    if (count === 2) {
+      return [
+        { name: liveCampaigns[0].title, bounty: liveCampaigns[0].bounty_pool },
+        { name: liveCampaigns[1].title, bounty: liveCampaigns[1].bounty_pool },
+        { name: "More campaigns coming soon.", bounty: 0 },
+      ];
+    }
+    // 3 or more
+    return liveCampaigns.slice(0, 3).map(c => ({ name: c.title, bounty: c.bounty_pool }));
+  })();
+
+  if (isSigningIn) {
+    return (
+      <div className="min-h-screen bg-black flex items-center justify-center z-[9999]" data-testid="auth-callback">
+        <div className="text-center animate-in fade-in duration-200">
+          <Logo size={80} />
+          <p className="mt-8 font-mono text-sm tracking-[0.3em] text-[#2CFF05] oc-pulse">SIGNING YOU IN…</p>
+        </div>
+      </div>
+    );
   }
-  if (count === 1) {
-    return [
-      { name: liveCampaigns[0].title, bounty: liveCampaigns[0].bounty_pool },
-      { name: "More campaigns coming soon.", bounty: 0 },
-      { name: "More campaigns coming soon.", bounty: 0 },
-    ];
-  }
-  if (count === 2) {
-    return [
-      { name: liveCampaigns[0].title, bounty: liveCampaigns[0].bounty_pool },
-      { name: liveCampaigns[1].title, bounty: liveCampaigns[1].bounty_pool },
-      { name: "More campaigns coming soon.", bounty: 0 },
-    ];
-  }
-  // 3 or more
-  return liveCampaigns.slice(0, 3).map(c => ({ name: c.title, bounty: c.bounty_pool }));
-})();
 
   return (
     <div className="min-h-screen bg-black text-white overflow-x-hidden" data-testid="landing-page">
@@ -109,10 +146,10 @@ const ticker = (() => {
             That's it.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <button onClick={() => navigate("/campaigns")} className="oc-btn oc-btn-primary" data-testid="hero-login-btn">
+            <button onClick={handleStartEarning} className="oc-btn oc-btn-primary" data-testid="hero-login-btn">
               Start earning <ArrowRight size={16} />
             </button>
-            <button onClick={() => navigate("/creator-apply")} className="oc-btn oc-btn-secondary" data-testid="hero-creator-btn">
+            <button onClick={handleCreateCampaign} className="oc-btn oc-btn-secondary" data-testid="hero-creator-btn">
               Create Campaign
             </button>
           </div>
@@ -166,7 +203,7 @@ const ticker = (() => {
           Start <span className="text-[#2CFF05]">Outclipping</span> Today
         </h2>
         <p className="text-gray-400 mt-4 max-w-xl mx-auto px-4 text-sm sm:text-base">No favouritism. No gatekeepers. Just throughput.</p>
-        <button onClick={() => navigate("/campaigns")} className="oc-btn oc-btn-primary mt-8" data-testid="footer-login-btn">
+        <button onClick={handleStartEarning} className="oc-btn oc-btn-primary mt-8" data-testid="footer-login-btn">
           Get in <ArrowRight size={16} />
         </button>
       </section>

@@ -260,8 +260,16 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
   const [showAddClip, setShowAddClip] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
 
+  const socialsRef = useRef(null);
+
   useEffect(() => {
     setDraft({ display_name: data.display_name, bio: data.bio, socials: { ...(data.socials || {}) } });
+    if (data && socialsRef.current) {
+      const timer = setTimeout(() => {
+        socialsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 350);
+      return () => clearTimeout(timer);
+    }
   }, [data]);
 
   const flash = (msg) => { setToast(msg); setTimeout(() => setToast(null), 1800); };
@@ -385,10 +393,11 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
             {/* SOCIAL LINKS (shown on both, website too) */}
             <div className="mt-4 flex items-center gap-4 text-gray-400">
               {PLATFORMS.map(({ key, Icon }) => {
-                const url = (data.socials || {})[key];
-                if (!url) return null;
+                const rawUrl = (data.socials || {})[key];
+                if (!rawUrl) return null;
+                const href = normalizeSocialUrl(key, rawUrl);
                 return (
-                  <a key={key} href={url} target="_blank" rel="noreferrer" className="hover:text-[#2CFF05] transition-colors" title={key.toUpperCase()}>
+                  <a key={key} href={href} target="_blank" rel="noopener noreferrer" className="hover:text-[#2CFF05] transition-colors" title={key.toUpperCase()}>
                     <Icon size={20} />
                   </a>
                 );
@@ -496,9 +505,9 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
 
           {/* SOCIALS EDITING FOR CREATORS (editable only) */}
           {editable && (
-            <section className={`${t.card} mb-12`} data-testid="socials">
+            <section ref={socialsRef} className={`${t.card} mb-12`} data-testid="socials">
               <h3 className={`font-display text-2xl font-black ${t.textPri} mb-5`}>Manage Social & Website Links</h3>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {PLATFORMS.map(({ key, label, Icon, color }) => {
                   const url = (data.socials || {})[key];
                   return (
@@ -532,9 +541,9 @@ const ProfileView = ({ data, editable, theme = "light", onReload, setUser }) => 
           </section>
 
           {/* SOCIALS */}
-          <section className={`${t.card} mb-12`} data-testid="socials">
+          <section ref={socialsRef} className={`${t.card} mb-12`} data-testid="socials">
             <h3 className={`font-display text-2xl font-black ${t.textPri} mb-5`}>Socials</h3>
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {PLATFORMS.map(({ key, label, Icon, color }) => {
                 const url = (data.socials || {})[key];
                 if (!editable && !url) return null;
@@ -681,48 +690,257 @@ const FeaturedClipCard = ({ clip, editable, theme, t, onRemove }) => {
   );
 };
 
+// ===== Helper to normalize handles & URLs to active clickable links =====
+export const normalizeSocialUrl = (platformKey, input) => {
+  if (!input) return "";
+  let str = input.trim();
+  if (!str) return "";
+
+  if (/^https?:\/\//i.test(str)) {
+    return str;
+  }
+
+  if (/^(www\.)?[a-zA-Z0-9-]+\.[a-zA-Z]{2,}/i.test(str)) {
+    return `https://${str}`;
+  }
+
+  const cleanHandle = str.startsWith("@") ? str.slice(1) : str;
+
+  switch (platformKey) {
+    case "youtube":
+      return `https://youtube.com/@${cleanHandle}`;
+    case "instagram":
+      return `https://instagram.com/${cleanHandle}`;
+    case "tiktok":
+      return `https://tiktok.com/@${cleanHandle}`;
+    case "twitter":
+      return `https://x.com/${cleanHandle}`;
+    case "discord":
+      return cleanHandle.startsWith("discord.gg/") || cleanHandle.startsWith("discord.com/")
+        ? `https://${cleanHandle}`
+        : `https://discord.gg/${cleanHandle}`;
+    case "website":
+    default:
+      return `https://${cleanHandle}`;
+  }
+};
+
+// ===== Helper to extract display username from full URL or handle =====
+export const extractUsernameFromUrl = (platformKey, input) => {
+  if (!input) return "";
+  let str = input.trim();
+  if (!str) return "";
+
+  if (!str.includes("/") && !str.includes(".")) {
+    if (platformKey === "website") return str;
+    return str.startsWith("@") ? str : `@${str}`;
+  }
+
+  const cleanStr = str.replace(/[?#].*$/, "").replace(/\/+$/, "");
+
+  try {
+    const urlObj = new URL(cleanStr.startsWith("http") ? cleanStr : `https://${cleanStr}`);
+    const pathname = urlObj.pathname;
+    const parts = pathname.split("/").filter(Boolean);
+
+    if (platformKey === "website") {
+      return urlObj.hostname.replace(/^www\./, "");
+    }
+
+    if (parts.length > 0) {
+      let handle = parts[parts.length - 1];
+      if (parts[0] === "c" || parts[0] === "user" || parts[0] === "channel") {
+        handle = parts[1] || handle;
+      }
+      return handle.startsWith("@") ? handle : `@${handle}`;
+    }
+
+    return urlObj.hostname.replace(/^www\./, "");
+  } catch (e) {
+    const clean = cleanStr.replace(/^https?:\/\/(www\.)?/, "");
+    const parts = clean.split("/").filter(Boolean);
+    if (parts.length > 1) {
+      const last = parts[parts.length - 1];
+      return last.startsWith("@") ? last : `@${last}`;
+    }
+    return cleanStr;
+  }
+};
+
+// ===== Platform Config for Pill UI =====
+const PLATFORM_CONFIG = {
+  youtube: {
+    label: "YouTube",
+    circleBg: "bg-[#FF0000]",
+    borderColor: "border-[#FF0000]",
+    placeholder: "Paste YouTube link (e.g. youtube.com/@username)",
+  },
+  instagram: {
+    label: "Instagram",
+    circleBg: "bg-gradient-to-tr from-[#FFB703] via-[#E1306C] to-[#9E00FF]",
+    borderColor: "border-[#E1306C]",
+    placeholder: "Paste Instagram link (e.g. instagram.com/username)",
+  },
+  tiktok: {
+    label: "TikTok",
+    circleBg: "bg-black",
+    borderColor: "border-black",
+    placeholder: "Paste TikTok link (e.g. tiktok.com/@username)",
+  },
+  twitter: {
+    label: "Twitter/X",
+    circleBg: "bg-[#1DA1F2]",
+    borderColor: "border-[#1DA1F2]",
+    placeholder: "Paste X/Twitter link (e.g. x.com/username)",
+  },
+  discord: {
+    label: "Discord",
+    circleBg: "bg-[#5865F2]",
+    borderColor: "border-[#5865F2]",
+    placeholder: "Paste Discord link (e.g. discord.gg/invite)",
+  },
+  website: {
+    label: "Website",
+    circleBg: "bg-[#10B981]",
+    borderColor: "border-[#10B981]",
+    placeholder: "Paste Website link (e.g. https://website.com)",
+  },
+};
+
 // ===== Social item =====
 const SocialItem = ({ editable, theme, platformKey, label, Icon, color, url, onSave }) => {
-  const t = TH[theme];
-  const [open, setOpen] = useState(false);
   const [val, setVal] = useState(url || "");
-  const active = !!url;
+  const [isEditing, setIsEditing] = useState(!url);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setVal(url || "");
+    if (!url) {
+      setIsEditing(true);
+    }
+  }, [url]);
+
+  const cfg = PLATFORM_CONFIG[platformKey] || {
+    label: label,
+    circleBg: "bg-black",
+    borderColor: "border-black",
+    placeholder: `Paste ${label} link (e.g. https://${platformKey}.com/username)`,
+  };
+
+  const handleSave = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const trimmed = val.trim();
+      await onSave(trimmed);
+      setSaved(true);
+      if (trimmed) {
+        setIsEditing(false);
+      }
+      setTimeout(() => setSaved(false), 2000);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const extractedUsername = extractUsernameFromUrl(platformKey, url);
+  const normalizedHref = normalizeSocialUrl(platformKey, url);
+
+  // PUBLIC VISITOR VIEW (read-only)
   if (!editable) {
+    if (!url) return null;
     return (
-      <a href={url} target="_blank" rel="noreferrer"
-         className={`${t.card} hover:border-[#2CFF05] flex items-center gap-3 transition-colors`}
+      <a href={normalizedHref}
+         target="_blank"
+         rel="noopener noreferrer"
+         className={`border-2 ${cfg.borderColor} rounded-full p-1.5 flex items-center gap-2.5 bg-white hover:shadow-md hover:scale-105 transition-all ease-out cursor-pointer group w-full`}
          data-testid={`social-${platformKey}-public`}>
-        <Icon size={20} style={{ color }} />
-        <span className={`font-mono text-xs tracking-[0.1em] ${t.textPri}`}>{label.toUpperCase()}</span>
+        <div className={`w-9 h-9 rounded-full ${cfg.circleBg} flex items-center justify-center text-white shrink-0 shadow-inner`}>
+          <Icon size={18} />
+        </div>
+        <div className="flex-1 min-w-0 pr-1">
+          <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-gray-400">{cfg.label}</p>
+          <p className="font-mono text-xs font-bold text-black truncate">{extractedUsername || url}</p>
+        </div>
+        <ExternalLink size={14} className="mr-2.5 text-gray-400 group-hover:text-black group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
       </a>
     );
   }
-  return (
-    <div>
-      {!open ? (
-        <button onClick={() => setOpen(true)}
-                className={`${t.card} w-full flex items-center gap-3 transition-colors`}
-                style={{ borderColor: active ? "#2CFF05" : undefined }}
-                data-testid={`social-${platformKey}`}>
-          <Icon size={20} style={{ color: active ? "#2CFF05" : color }} />
-          <span className={`font-mono text-xs tracking-[0.1em] ${t.textPri} truncate`}>{label.toUpperCase()}</span>
-          {active && <Check size={14} className="ml-auto text-[#2CFF05]" />}
+
+  // OWNER VIEW (set & clickable vs. editing)
+  if (!isEditing && url) {
+    return (
+      <div className={`border-2 ${cfg.borderColor} rounded-full p-1.5 flex items-center gap-2 bg-white shadow-sm hover:shadow-md transition-all relative w-full group`}
+           data-testid={`social-${platformKey}-saved`}>
+        <a href={normalizedHref}
+           target="_blank"
+           rel="noopener noreferrer"
+           className="flex items-center gap-2.5 flex-1 min-w-0"
+           title={`Visit ${cfg.label}: ${normalizedHref}`}>
+          <div className={`w-9 h-9 rounded-full ${cfg.circleBg} flex items-center justify-center text-white shrink-0 shadow-inner`}>
+            <Icon size={18} />
+          </div>
+          <div className="flex-1 min-w-0 pr-1">
+            <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-gray-400">{cfg.label}</p>
+            <p className="font-mono text-xs font-bold text-black truncate hover:underline">{extractedUsername || url}</p>
+          </div>
+          <ExternalLink size={14} className="text-gray-400 group-hover:text-black transition-colors shrink-0" />
+        </a>
+        <button
+          type="button"
+          onClick={() => setIsEditing(true)}
+          className="p-2 rounded-full hover:bg-gray-100 text-gray-500 hover:text-black transition-colors shrink-0 mr-1"
+          title="Edit link"
+          data-testid={`social-${platformKey}-edit`}
+        >
+          <Pencil size={14} />
         </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`border-2 ${cfg.borderColor} rounded-full p-1.5 flex items-center gap-2 bg-white shadow-sm transition-all focus-within:ring-2 focus-within:ring-black relative w-full`}
+         data-testid={`social-${platformKey}`}>
+      <div className={`w-9 h-9 rounded-full ${cfg.circleBg} flex items-center justify-center text-white shrink-0 shadow-inner`}>
+        <Icon size={18} />
+      </div>
+      <input
+        type="text"
+        value={val}
+        onChange={e => setVal(e.target.value)}
+        placeholder={cfg.placeholder}
+        onKeyDown={e => { if (e.key === "Enter") handleSave(); }}
+        className="bg-transparent font-mono text-xs text-black outline-none px-1 flex-1 min-w-0 font-medium placeholder:text-gray-400"
+        data-testid={`social-${platformKey}-input`}
+      />
+      {saved ? (
+        <span className="mr-1.5 p-1 rounded-full bg-[#2CFF05] text-black border border-black shrink-0">
+          <Check size={12} />
+        </span>
       ) : (
-        <div className={t.card}>
-          <div className="flex items-center gap-2 mb-2">
-            <Icon size={18} style={{ color }} />
-            <span className={`font-mono text-[10px] tracking-[0.2em] ${t.textHint}`}>{label.toUpperCase()} URL</span>
-          </div>
-          <input value={val} onChange={e => setVal(e.target.value)}
-                 placeholder={`https://${platformKey}.com/...`}
-                 className={`${t.inputBase} text-sm`}
-                 data-testid={`social-${platformKey}-input`} />
-          <div className="flex gap-2 mt-2 justify-end">
-            <button onClick={() => { setOpen(false); setVal(url || ""); }} className={`font-mono text-xs ${t.textHint}`}>CANCEL</button>
-            <button onClick={async () => { await onSave(val.trim()); setOpen(false); }}
-                    className="font-mono text-xs text-[#2CFF05]" data-testid={`social-${platformKey}-save`}>SAVE</button>
-          </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {url && (
+            <button
+              type="button"
+              onClick={() => { setVal(url); setIsEditing(false); }}
+              className="px-2 py-1 font-mono text-[10px] text-gray-500 hover:text-black"
+            >
+              Cancel
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving}
+            className="mr-1 px-3 py-1 rounded-full bg-black text-white font-mono text-[11px] font-bold hover:bg-[#2CFF05] hover:text-black transition-all shrink-0 border border-black"
+            data-testid={`social-${platformKey}-save`}
+          >
+            {saving ? "..." : "Save"}
+          </button>
         </div>
       )}
     </div>

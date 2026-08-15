@@ -58,6 +58,7 @@ const OcvModal = ({ onClose }) => {
   const retMult = 1.0;
   const calculatedOcv = Math.round(v * retMult * engMult);
   const projectedInr = Math.floor(calculatedOcv / 10);
+  const isEligibleForPayout = v >= 5000;
 
   return (
     <div className="fixed inset-0 flex items-center justify-center bg-black/60 backdrop-blur-sm z-50 p-4 overflow-y-auto" onClick={onClose}>
@@ -89,6 +90,10 @@ const OcvModal = ({ onClose }) => {
               <span className="font-bold text-black font-mono">Estimated Earnings (₹) = OCV ÷ 10</span>
               <span className="block text-[11px] text-gray-600 mt-0.5">(Simply divide your total OCV by 10 to get your earnings in ₹)</span>
             </p>
+            <div className="mt-2.5 pt-2 border-t border-[#BF00FF]/30 font-mono text-[11px] font-bold text-black flex items-center gap-2">
+              <span className="px-1.5 py-0.5 bg-[#BF00FF] text-white rounded text-[10px] font-black uppercase">NOTE</span>
+              <span>Payout starts from 5,000 views.</span>
+            </div>
           </div>
 
           {/* OCV Calculation Formula */}
@@ -172,7 +177,9 @@ const OcvModal = ({ onClose }) => {
               </div>
               <div className="bg-[#BF00FF]/20 p-2 rounded-lg border border-black">
                 <span className="text-[10px] text-black block uppercase font-bold">Est. Earnings</span>
-                <span className="font-black text-xs text-[#BF00FF]">₹{projectedInr.toLocaleString()}</span>
+                <span className="font-black text-xs text-[#BF00FF]">
+                  {isEligibleForPayout ? `₹${projectedInr.toLocaleString()}` : "₹0 (Min. 5k views)"}
+                </span>
               </div>
             </div>
           </div>

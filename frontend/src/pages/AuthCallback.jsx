@@ -38,6 +38,7 @@ export default function AuthCallback() {
 
     (async () => {
       try {
+        const startTime = Date.now();
         const user = await authSession(sid);
         if (user?.session_token) {
           localStorage.setItem("session_token", user.session_token);
@@ -47,6 +48,13 @@ export default function AuthCallback() {
         // Clear hash and query params from URL history
         window.history.replaceState({}, "", window.location.pathname);
         await refresh();
+
+        // Delay to ensure the "signing in" animation runs for at least 2 seconds
+        const elapsed = Date.now() - startTime;
+        const remaining = 2000 - elapsed;
+        if (remaining > 0) {
+          await new Promise((resolve) => setTimeout(resolve, remaining));
+        }
 
         // If this window was opened as a popup (e.g. from CreatorApply or login popup)
         if (window.opener && !window.opener.closed) {
