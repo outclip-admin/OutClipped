@@ -1,9 +1,10 @@
 import React, { useEffect, useState, useRef } from "react";
-import { getDashboard } from "@/lib/api";
+import { getDashboard, getMyFullProfile, listClips } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Cell } from "recharts";
 import { ArrowUpRight, Plus, Wallet as WalletIcon, Receipt, CheckCircle2, X, AlertCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { ProfileView, SubmissionHeatmap } from "@/pages/Profile";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtOcv = (n) => n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00";
@@ -14,10 +15,13 @@ const fmtDate = (iso) => {
          d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
 };
 
-const Stat = ({ label, value, bg, color, tid }) => (
-  <div className="oc-card oc-card-offset" style={{ background: bg, color, borderColor: "#000" }} data-testid={tid}>
-    <p className="font-mono text-[10px] tracking-[0.25em] uppercase opacity-80">{label}</p>
-    <p className="font-display text-4xl md:text-5xl font-black mt-2">{value}</p>
+const Stat = ({ label, value, bg, color, tid, children, className = "" }) => (
+  <div className={`oc-card oc-card-offset relative overflow-visible ${className}`} style={{ background: bg, color, borderColor: "#000" }} data-testid={tid}>
+    <div className="relative z-10">
+      <p className="font-mono text-[10px] tracking-[0.25em] uppercase opacity-80">{label}</p>
+      <p className="font-display text-4xl md:text-5xl font-black mt-2">{value}</p>
+    </div>
+    {children}
   </div>
 );
 
@@ -27,6 +31,7 @@ export default function Dashboard() {
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
   const navigate = useNavigate();
+  const { user, setUser } = useAuth();
 
   const timer5000 = useRef(null);
 
@@ -41,8 +46,19 @@ export default function Dashboard() {
       setShowTimeout(true);
     }, 5000);
 
-    getDashboard()
-      .then(setData)
+    getMyFullProfile()
+      .then(async (profileData) => {
+        try {
+          const [dashData, clipsData] = await Promise.all([
+            getDashboard(),
+            listClips({ editor_id: profileData?.user_id })
+          ]);
+          setData({ ...profileData, ...dashData, dashboard: dashData, all_clips: clipsData });
+        } catch (e) {
+          console.error(e);
+          setError("Failed to load dashboard data. Please try again.");
+        }
+      })
       .catch(err => {
         console.error(err);
         setError("Failed to load dashboard data. Please try again.");
@@ -121,10 +137,23 @@ export default function Dashboard() {
     );
   }
 
-  if (data?.role === "EDITOR") return <EditorDash data={data} onReload={load} />;
+  if (data?.role === "EDITOR") {
+    return <EditorDash data={data} onReload={load} />;
+  }
   return <CreatorDash data={data} navigate={navigate} />;
 }
 
+
+const ClockOverlay = () => (
+  <div className="absolute right-[-10px] top-1/2 -translate-y-1/2 pointer-events-none select-none z-0">
+    <svg className="w-24 h-24 sm:w-28 sm:h-28 overflow-visible" viewBox="0 0 100 100">
+      <circle cx="53" cy="53" r="44" fill="#000" />
+      <circle cx="50" cy="50" r="44" fill="#FFF" stroke="#000" strokeWidth="2.5" />
+      <circle cx="50" cy="50" r="40" fill="none" stroke="#000" strokeWidth="1.5" strokeDasharray="1, 4.18" />
+      <path d="M 45,62 L 68,50 L 45,38 L 48,50 Z" fill="#000" stroke="#000" strokeWidth="1" strokeLinejoin="round" />
+    </svg>
+  </div>
+);
 
 const EditorDash = ({ data, onReload }) => {
   const { stats, active_campaigns, pending_review_campaigns = [], completed_campaigns = [], recent_clips } = data;
@@ -135,14 +164,16 @@ const EditorDash = ({ data, onReload }) => {
     <div data-testid="editor-dashboard">
       <header className="flex items-end justify-between flex-wrap gap-4 mb-6 sm:mb-8">
         <div>
-          <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">DASHBOARD</p>
+          <p className="font-mono text-xs tracking-[0.3em] text-[#8C8C8C] uppercase">DASHBOARD</p>
           <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Where you're climbing.</h1>
         </div>
       </header>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 mb-8 sm:mb-10">
         <Stat tid="stat-paid" label="Wallet Balance" value={`₹ ${fmt(stats.wallet_balance)}`} bg="#2CFF05" color="#000" />
-        <Stat tid="stat-pending" label="Pending Settlement" value={`₹ ${fmt(stats.pending_earnings)}`} bg="#BF00FF" color="#fff" />
+        <Stat tid="stat-pending" label="Pending Settlement" value={`₹ ${fmt(stats.pending_earnings)}`} bg="#BF00FF" color="#fff" className="pr-20 sm:pr-24">
+          <ClockOverlay />
+        </Stat>
         <Stat tid="stat-campaigns" label="Total Earnings" value={`₹ ${fmt(stats.total_earnings)}`} bg="#2D2D2D" color="#fff" />
       </div>
 
@@ -227,7 +258,7 @@ const EditorDash = ({ data, onReload }) => {
           <span className="oc-chip" style={{ background: "#000", color: "#2CFF05" }}>LAST 8 CLIPS</span>
         </div>
         {chartData.length === 0 ? (
-          <p className="text-sm text-[#2D2D2D] py-12 text-center font-mono">NO CLIPS YET — SUBMIT YOUR FIRST.</p>
+          <p className="text-sm text-[#2D2D2D] py-12 text-center font-mono uppercase">NO CLIPS YET - SUBMIT YOUR FIRST.</p>
         ) : (
           <ResponsiveContainer width="100%" height={260}>
             <BarChart data={chartData}>

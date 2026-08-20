@@ -39,6 +39,8 @@ function Router() {
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/u/:username" element={<PublicProfile />} />
+      <Route path="/talent/:username" element={<PublicProfile />} />
+      <Route path="/profile/:id" element={<PublicProfile />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
   {/* Onboarding route removed */}
       <Route path="/creator-apply" element={<CreatorApply />} />

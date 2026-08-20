@@ -164,6 +164,7 @@ export const listResources = () => cachedGet("/resources", {}, 30000);
 export const getUser = (id) => cachedGet(`/users/${id}`, {}, 30000);
 export const getMyFullProfile = () => cachedGet("/profile/me/full", {}, 15000);
 export const getProfileByUsername = (u) => cachedGet(`/profile/by-username/${u}`, {}, 15000);
+export const getProfileById = (id) => cachedGet(`/profile/by-id/${id}`, {}, 15000);
 export const addFeaturedClip = (data) => api.post("/profile/featured-clips", data).then(r => r.data);
 export const removeFeaturedClip = (clipId) => api.delete(`/profile/featured-clips/${clipId}`).then(r => r.data);
 

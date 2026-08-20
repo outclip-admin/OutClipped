@@ -283,6 +283,24 @@ async def profile_by_username(username: str):
         public_profile["socials"] = {}
     return public_profile
 
+@router.get("/profile/by-id/{user_id}")
+async def profile_by_id(user_id: str):
+    resp = supabase.table("users").select("*").eq("user_id", user_id).execute()
+    user = resp.data[0] if resp.data else None
+    if not user:
+        raise HTTPException(404, "User not found")
+    public_profile = await build_public_profile(user)
+    if public_profile.get("role") != "CREATOR":
+        public_profile.pop("campaign_history", None)
+    socials = public_profile.get("socials")
+    if isinstance(socials, dict):
+        public_socials = dict(socials)
+        public_socials.pop("bank_details", None)
+        public_profile["socials"] = public_socials
+    else:
+        public_profile["socials"] = {}
+    return public_profile
+
 @router.get("/users/{user_id}")
 async def get_user_by_id(user_id: str):
     resp = supabase.table("users").select("*").eq("user_id", user_id).execute()
