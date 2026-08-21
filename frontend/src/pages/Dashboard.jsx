@@ -144,17 +144,6 @@ export default function Dashboard() {
 }
 
 
-const ClockOverlay = () => (
-  <div className="absolute right-[-10px] top-1/2 -translate-y-1/2 pointer-events-none select-none z-0">
-    <svg className="w-24 h-24 sm:w-28 sm:h-28 overflow-visible" viewBox="0 0 100 100">
-      <circle cx="53" cy="53" r="44" fill="#000" />
-      <circle cx="50" cy="50" r="44" fill="#FFF" stroke="#000" strokeWidth="2.5" />
-      <circle cx="50" cy="50" r="40" fill="none" stroke="#000" strokeWidth="1.5" strokeDasharray="1, 4.18" />
-      <path d="M 45,62 L 68,50 L 45,38 L 48,50 Z" fill="#000" stroke="#000" strokeWidth="1" strokeLinejoin="round" />
-    </svg>
-  </div>
-);
-
 const EditorDash = ({ data, onReload }) => {
   const { stats, active_campaigns, pending_review_campaigns = [], completed_campaigns = [], recent_clips } = data;
   const chartData = (recent_clips || []).slice(0, 8).reverse().map((c, i) => ({
@@ -171,9 +160,7 @@ const EditorDash = ({ data, onReload }) => {
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 mb-8 sm:mb-10">
         <Stat tid="stat-paid" label="Wallet Balance" value={`₹ ${fmt(stats.wallet_balance)}`} bg="#2CFF05" color="#000" />
-        <Stat tid="stat-pending" label="Pending Settlement" value={`₹ ${fmt(stats.pending_earnings)}`} bg="#BF00FF" color="#fff" className="pr-20 sm:pr-24">
-          <ClockOverlay />
-        </Stat>
+        <Stat tid="stat-pending" label="Pending Settlement" value={`₹ ${fmt(stats.pending_earnings)}`} bg="#BF00FF" color="#fff" />
         <Stat tid="stat-campaigns" label="Total Earnings" value={`₹ ${fmt(stats.total_earnings)}`} bg="#2D2D2D" color="#fff" />
       </div>
 

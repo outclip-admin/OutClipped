@@ -549,6 +549,14 @@ export const ProfileView = ({ data, editable, theme = "light", onReload, setUser
     base_rate: data.socials?.base_rate || "",
   });
   const [selectedTools, setSelectedTools] = useState(data.active_platforms || []);
+  const [otherToolText, setOtherToolText] = useState("");
+  const handleAddOtherTool = () => {
+    const trimmed = otherToolText.trim();
+    if (trimmed && !selectedTools.includes(trimmed)) {
+      setSelectedTools([...selectedTools, trimmed]);
+    }
+    setOtherToolText("");
+  };
   const [toast, setToast] = useState(null);
   const [showAddClip, setShowAddClip] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -1138,23 +1146,67 @@ export const ProfileView = ({ data, editable, theme = "light", onReload, setUser
                       )}
                     </div>
                     {editing.tools ? (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {EDITING_TOOLS.map(tool => {
-                          const active = selectedTools.includes(tool);
-                          return (
-                            <button
-                              key={tool}
-                              onClick={() => toggleTool(tool)}
-                              className={`px-2.5 py-1 rounded-full text-[10px] font-mono transition-colors border ${
-                                active
-                                  ? "bg-purple-500 border-purple-500 text-white"
-                                  : "bg-black/5 dark:bg-white/5 border-black/10 dark:border-white/10 text-gray-500"
-                              }`}
+                      <div className="space-y-3 pt-1">
+                        <div className="flex flex-wrap gap-1.5">
+                          {EDITING_TOOLS.map(tool => {
+                            const active = selectedTools.includes(tool);
+                            return (
+                              <button
+                                key={tool}
+                                onClick={() => toggleTool(tool)}
+                                className={`px-2.5 py-1 rounded-full text-[10px] font-mono transition-colors border ${
+                                  active
+                                    ? "bg-purple-500 border-purple-500 text-white"
+                                    : "bg-black/5 dark:bg-white/5 border-black/10 dark:border-white/10 text-gray-500"
+                                }`}
+                              >
+                                {tool}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="space-y-2 border-t border-black/5 dark:border-white/5 pt-2">
+                          <p className="text-[10px] font-mono text-gray-400 uppercase">Other Softwares</p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {selectedTools.filter(t => !EDITING_TOOLS.includes(t)).map(tool => (
+                              <span
+                                key={tool}
+                                className="px-2.5 py-1 rounded-full text-[10px] font-mono bg-purple-500 border border-purple-500 text-white flex items-center gap-1"
+                              >
+                                {tool}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleTool(tool)}
+                                  className="hover:text-red-200 transition-colors ml-1 font-bold"
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-2">
+                            <input 
+                              type="text" 
+                              placeholder="Add other software..." 
+                              className="px-2.5 py-1 text-[10px] font-mono border border-black/10 dark:border-white/10 bg-transparent rounded-full flex-1 outline-none text-slate-700 dark:text-zinc-300"
+                              value={otherToolText}
+                              onChange={(e) => setOtherToolText(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  handleAddOtherTool();
+                                }
+                              }}
+                            />
+                            <button 
+                              type="button"
+                              onClick={handleAddOtherTool} 
+                              className="px-2.5 py-1 bg-purple-500 text-white text-[10px] font-mono rounded-full font-bold hover:bg-purple-600 transition-colors"
                             >
-                              {tool}
+                              Add
                             </button>
-                          );
-                        })}
+                          </div>
+                        </div>
                       </div>
                     ) : (
                       <div className="flex flex-wrap gap-1.5">
