@@ -6,7 +6,7 @@ const SOCIALS = [
   { Icon: Twitter,        label: "Twitter / X", handle: "@outclip",       href: "https://twitter.com/outclip" },
   { Icon: Instagram,      label: "Instagram",   handle: "@out.clippedu",  href: "https://www.instagram.com/out.clippedu?igsh=YzI3eTYyY3NxODNn" },
   { Icon: MessageCircle,  label: "Discord",     handle: "Join the server",href: "https://discord.gg/outclip" },
-  { Icon: Mail,           label: "Email",       handle: "hello@outclip.io",href:"mailto:hello@outclip.io" },
+  { Icon: Mail,           label: "Email",       handle: "hello@outclip.io",href:"https://mail.google.com/mail/?view=cm&fs=1&to=hello@outclip.io" },
   { Icon: Globe,          label: "Website",     handle: "outclip.io",     href: "https://outclip.io" },
 ];
 
@@ -18,7 +18,8 @@ export default function ContactUs() {
     if (!form.subject || !form.message) return;
     const body = encodeURIComponent(form.message + "\n\n— sent from Outclip Contact form");
     const subject = encodeURIComponent(form.subject);
-    window.location.href = `mailto:hello@outclip.io?subject=${subject}&body=${body}`;
+    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=hello@outclip.io&su=${subject}&body=${body}`;
+    window.open(gmailUrl, "_blank");
     setSent(true);
     setTimeout(() => setSent(false), 3000);
   };

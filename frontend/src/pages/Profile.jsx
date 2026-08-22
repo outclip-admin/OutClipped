@@ -12,6 +12,7 @@ import {
   Award, Wallet, ShieldCheck, CheckCircle2, Clock, BarChart3, TrendingUp, Play, DollarSign, Tag
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Cell } from "recharts";
+import HireEmailModal from "@/components/HireEmailModal";
 
 const fmtViews = (n) => {
   n = Number(n || 0);
@@ -575,10 +576,6 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
   const [showAddClip, setShowAddClip] = useState(false);
   const [activeTab, setActiveTab] = useState("overview");
   const [showInquiryModal, setShowInquiryModal] = useState(false);
-  const [inquiryForm, setInquiryForm] = useState({
-    projectType: "Short-Form Video (TikTok / Shorts / Reels)",
-    message: ""
-  });
 
   useEffect(() => {
     setDraft({
@@ -1655,85 +1652,8 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
         </div>
       )}
 
-      {/* Inquiry Direct Contact Modal for Visitors */}
-      {showInquiryModal && (
-        <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4 animate-fade-in" data-testid="inquiry-modal">
-          <div className="bg-white border-2 border-black rounded-3xl p-6 w-full max-w-md relative shadow-2xl">
-            <button
-              onClick={() => setShowInquiryModal(false)}
-              className="absolute top-4 right-4 text-gray-500 hover:text-black"
-            >
-              <X size={20} />
-            </button>
-
-            <h3 className="font-display font-black text-xl mb-1 text-black">Hire {data.display_name || data.name}</h3>
-            <p className="text-xs text-gray-500 mb-4 font-mono">Send a direct gig inquiry or start a project.</p>
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-[10px] font-mono text-gray-500 uppercase tracking-wider mb-1">Project Type</label>
-                <select
-                  value={inquiryForm.projectType}
-                  onChange={e => setInquiryForm({ ...inquiryForm, projectType: e.target.value })}
-                  className="w-full p-2.5 bg-white border-2 border-black rounded-xl text-xs text-black outline-none font-mono"
-                >
-                  <option>Short-Form Video (TikTok / Shorts / Reels)</option>
-                  <option>Long-Form Video (YouTube / Explainers)</option>
-                  <option>Ad Creative / Marketing Video</option>
-                  <option>Social Media Retainer (Monthly)</option>
-                  <option>Other</option>
-                </select>
-                {inquiryForm.projectType === "Other" && (
-                  <input
-                    type="text"
-                    placeholder="Specify custom project type..."
-                    value={inquiryForm.customProjectType || ""}
-                    onChange={e => setInquiryForm({ ...inquiryForm, customProjectType: e.target.value })}
-                    className="w-full mt-2 p-2.5 bg-white border-2 border-black rounded-xl text-xs text-black outline-none font-mono"
-                  />
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-mono text-gray-500 uppercase tracking-wider mb-1">Inquiry Details</label>
-                <textarea
-                  value={inquiryForm.message}
-                  onChange={e => setInquiryForm({ ...inquiryForm, message: e.target.value })}
-                  placeholder="Tell me about your project, target turnaround time, and estimated budget..."
-                  rows={4}
-                  className="w-full p-2.5 bg-white border-2 border-black rounded-xl text-xs text-black resize-none outline-none font-mono"
-                />
-              </div>
-
-              <div className="bg-gray-50 p-3 rounded-xl border border-black/10 space-y-2 text-xs font-mono">
-                <p className="text-[10px] text-gray-500 uppercase tracking-wider">Direct Contacts</p>
-                <div className="flex flex-col gap-1">
-                  <span className="text-gray-700">📧 Email: <a href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(data.email)}`} target="_blank" rel="noopener noreferrer" className="text-purple-600 underline font-bold">{data.email}</a></span>
-                  {data.socials?.discord && (
-                    <span className="text-gray-700">💬 Discord: <strong className="text-purple-600">{data.socials.discord}</strong></span>
-                  )}
-                </div>
-              </div>
-
-              <button
-                onClick={() => {
-                  const projType = inquiryForm.projectType === "Other"
-                    ? (inquiryForm.customProjectType?.trim() || "Other Project")
-                    : inquiryForm.projectType;
-                  const subject = encodeURIComponent(`Outclip Gig Inquiry: ${projType}`);
-                  const body = encodeURIComponent(inquiryForm.message);
-                  const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(data.email)}&su=${subject}&body=${body}`;
-                  window.open(gmailUrl, "_blank");
-                  setShowInquiryModal(false);
-                }}
-                className="w-full py-2.5 bg-[#2CFF05] text-black font-mono text-xs font-bold rounded-xl border border-black hover:scale-[1.02] transition-transform"
-              >
-                Send Email Inquiry (via Gmail)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Inquiry / Hire Modal */}
+      <HireEmailModal isOpen={showInquiryModal} onClose={() => setShowInquiryModal(false)} editor={data} />
 
       {showAddClip && <AddClipModal theme={theme}
         onClose={() => setShowAddClip(false)}

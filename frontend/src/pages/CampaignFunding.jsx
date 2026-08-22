@@ -177,7 +177,7 @@ export default function CampaignFunding() {
               </p>
               <p className="text-xs text-gray-700 leading-relaxed">
                 International payments are currently handled manually.
-                Please contact <a href="mailto:support@outclipped.com" className="underline font-bold text-black">support@outclipped.com</a> and our team will help fund your campaign.
+                Please contact <a href="https://mail.google.com/mail/?view=cm&fs=1&to=support@outclipped.com" target="_blank" rel="noopener noreferrer" className="underline font-bold text-black">support@outclipped.com</a> and our team will help fund your campaign.
               </p>
             </div>
             <button onClick={() => setShowIntMsg(false)} className="oc-btn oc-btn-ghost w-full" data-testid="back-to-selection">

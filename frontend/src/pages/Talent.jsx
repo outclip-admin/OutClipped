@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { Link } from "react-router-dom";
 import { listTalent } from "@/lib/api";
 import { Search, Award, TrendingUp, Eye, Wallet, ChevronRight, AlertCircle } from "lucide-react";
+import HireEmailModal from "@/components/HireEmailModal";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtViews = (n) => {
@@ -27,6 +28,7 @@ export default function Talent() {
   const [loading, setLoading] = useState(true);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
+  const [hireEditor, setHireEditor] = useState(null);
 
   const timer5000 = useRef(null);
 
@@ -170,14 +172,17 @@ export default function Talent() {
         <div className="oc-card text-center py-16"><p className="font-mono text-xs tracking-[0.25em] text-[#2D2D2D]">NO EDITORS MATCH</p></div>
       ) : (
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5" data-testid="talent-grid">
-          {items.map(ed => <EditorCard key={ed.user_id} ed={ed} />)}
+          {items.map(ed => <EditorCard key={ed.user_id} ed={ed} onHire={setHireEditor} />)}
         </div>
       )}
+
+      {/* Hire Modal */}
+      <HireEmailModal isOpen={!!hireEditor} onClose={() => setHireEditor(null)} editor={hireEditor} />
     </div>
   );
 }
 
-const EditorCard = ({ ed }) => (
+const EditorCard = ({ ed, onHire }) => (
   <div className="oc-card flex flex-col" data-testid={`talent-${ed.user_id}`}>
     <div className="flex items-start gap-4">
       <img src={ed.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${ed.name}`}
@@ -210,11 +215,14 @@ const EditorCard = ({ ed }) => (
         className="oc-btn oc-btn-ghost flex-1 text-xs py-2 text-center" data-testid={`view-profile-${ed.user_id}`}>
         View Profile
       </Link>
-      <a href={`https://mail.google.com/mail/?view=cm&fs=1&to=hello@outclip.io&su=${encodeURIComponent(`Hire ${ed.name}`)}&body=${encodeURIComponent(`I'd like to hire @${ed.username} for a campaign.`)}`}
-        target="_blank" rel="noopener noreferrer"
-        className="oc-btn oc-btn-primary flex-1 text-xs py-2 text-center flex items-center justify-center gap-1" data-testid={`hire-${ed.user_id}`}>
+      <button 
+        type="button"
+        onClick={() => onHire(ed)}
+        className="oc-btn oc-btn-primary flex-1 text-xs py-2 text-center flex items-center justify-center gap-1" 
+        data-testid={`hire-${ed.user_id}`}
+      >
         Hire <ChevronRight size={12} />
-      </a>
+      </button>
     </div>
   </div>
 );
