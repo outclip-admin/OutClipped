@@ -228,10 +228,10 @@ def get_engagement_multiplier(engagement_pct: float) -> float:
     return ENGAGEMENT_MULTIPLIERS[-1]["multiplier"]
 
 def calculate_ocv(views: int, retention_pct: float, engagement_pct: float) -> float:
-    ret_mult = get_retention_multiplier(retention_pct)
-    eng_mult = get_engagement_multiplier(engagement_pct)
-    ocv = float(views) * ret_mult * eng_mult
-    return round(ocv, 2)
+    v = max(0, views or 0)
+    likes = int(round(v * (engagement_pct or 0.0) / 100.0)) if v > 0 else 0
+    res = calculate_ocv_metrics(views=v, likes=likes, comments=0, shares=0)
+    return float(res["total_ocv"])
 
 def enrich_campaign_ocv_metrics(campaign: dict, override_total_ocv: Optional[float] = None) -> dict:
     if not campaign:

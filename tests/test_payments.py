@@ -126,7 +126,7 @@ def test_creator_payment_flow():
         
         # 2. Try to verify payment before order creation (or direct verification payload)
         verify_payload = make_verify_payload(campaign_id)
-        resp = client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
+        resp = client.post(f"/api/campaigns/{campaign_id}/verify-payment", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         assert resp.status_code == 200, resp.text
         assert resp.json()["status"] == "ACTIVE"
         
@@ -380,7 +380,7 @@ def test_sprint2_lifecycle():
         
         # Fund/Activate
         verify_payload = make_verify_payload(campaign_id, "order_mock_sp2", "pay_mock_sp2")
-        resp_act = client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
+        resp_act = client.post(f"/api/campaigns/{campaign_id}/verify-payment", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         assert resp_act.status_code == 200
         
         # Join campaign
@@ -536,7 +536,7 @@ def test_sprint2_freeze_refinements():
         campaign_id = resp.json()["campaign_id"]
         
         verify_payload = make_verify_payload(campaign_id, "order_mock_freeze", "pay_mock_freeze")
-        client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
+        client.post(f"/api/campaigns/{campaign_id}/verify-payment", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         client.post(f"/api/campaigns/{campaign_id}/join", json={"youtube_channel": "@pay_editor"}, cookies={"session_token": TOKEN_EDITOR})
         
         # Submit clip that immediately hits the limit (OCV 10000)
@@ -627,7 +627,7 @@ def test_sprint3_settlement_workspace():
         campaign_id = resp.json()["campaign_id"]
         
         verify_payload = make_verify_payload(campaign_id, "order_mock_s3", "pay_mock_s3")
-        client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
+        client.post(f"/api/campaigns/{campaign_id}/verify-payment", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         client.post(f"/api/campaigns/{campaign_id}/join", json={"youtube_channel": "@pay_editor"}, cookies={"session_token": TOKEN_EDITOR})
         
         # Submit approved clip to hit target OCV
@@ -745,7 +745,7 @@ def test_sprint3_refinements():
         campaign_id = resp.json()["campaign_id"]
         
         verify_payload = make_verify_payload(campaign_id, "order_mock_ref3", "pay_mock_ref3")
-        client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
+        client.post(f"/api/campaigns/{campaign_id}/verify-payment", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         client.post(f"/api/campaigns/{campaign_id}/join", json={"youtube_channel": "@pay_editor"}, cookies={"session_token": TOKEN_EDITOR})
         
         # Check if the database migration has been run
@@ -814,7 +814,7 @@ def test_sprint4_settlement():
         campaign_id = resp.json()["campaign_id"]
         
         verify_payload = make_verify_payload(campaign_id, "order_mock_s4", "pay_mock_s4")
-        client.post("/api/payments/verify", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
+        client.post(f"/api/campaigns/{campaign_id}/verify-payment", json=verify_payload, cookies={"session_token": TOKEN_CREATOR})
         client.post(f"/api/campaigns/{campaign_id}/join", json={"youtube_channel": "@pay_editor"}, cookies={"session_token": TOKEN_EDITOR})
         
         # Submit approved clip to hit target OCV

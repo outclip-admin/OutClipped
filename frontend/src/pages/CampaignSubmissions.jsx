@@ -181,10 +181,10 @@ export default function CampaignSubmissions() {
     .filter(cl => !cl.is_deleted)
     .sort((a, b) => (b.ocv || 0) - (a.ocv || 0));
 
-  // Money Mapping Rule: 10 OCV = ₹1 --> Projected Earning (INR) = Math.floor(clipOcv / 10)
+  // Money Mapping Rule: 1 OCV = ₹1 --> Projected Earning (INR) = clipOcv
   const getExpectedEarnings = (clipOcv, isDeleted) => {
     if (isDeleted) return 0;
-    return Math.floor((clipOcv || 0) / 10);
+    return clipOcv || 0;
   };
 
   const getClipRank = (clipId) => {

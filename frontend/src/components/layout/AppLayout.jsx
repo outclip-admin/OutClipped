@@ -48,17 +48,27 @@ const OcvModal = ({ onClose }) => {
 
   const engagementRate = v > 0 ? ((l + c) / v) * 100 : 0;
   
-  let engMult = 1.0;
-  if (engagementRate < 0.5) engMult = 0.8;
-  else if (engagementRate <= 1.0) engMult = 1.0;
-  else if (engagementRate <= 2.5) engMult = 1.15;
-  else if (engagementRate <= 5.0) engMult = 1.3;
-  else engMult = 1.5;
+  let engMult = 1.00;
+  if (engagementRate < 0.5) engMult = 0.85;
+  else if (engagementRate < 1.0) engMult = 0.90;
+  else if (engagementRate < 2.0) engMult = 0.95;
+  else if (engagementRate < 4.0) engMult = 1.00;
+  else if (engagementRate < 5.5) engMult = 1.05;
+  else if (engagementRate < 7.0) engMult = 1.10;
+  else engMult = 1.15;
 
-  const retMult = 1.0;
-  const calculatedOcv = Math.round(v * retMult * engMult);
-  const projectedInr = Math.floor(calculatedOcv / 10);
-  const isEligibleForPayout = v >= 5000;
+  let basePayout = 0;
+  if (v <= 1000) {
+    basePayout = v * 0.02;
+  } else if (v <= 100000) {
+    basePayout = (1000 * 0.02) + ((v - 1000) * 0.10);
+  } else {
+    const excess = v - 100000;
+    basePayout = 9920 + 0.04 * excess + 0.06 * 800000 * Math.log(1 + excess / 800000);
+  }
+
+  const calculatedOcv = Math.round(basePayout * engMult * 100) / 100;
+  const projectedInr = calculatedOcv; // 1 OCV = ₹1 INR
 
   return (
     <div className="fixed inset-0 flex items-center justify-center bg-black/60 backdrop-blur-sm z-50 p-4 overflow-y-auto" onClick={onClose}>
@@ -83,42 +93,40 @@ const OcvModal = ({ onClose }) => {
           <div className="bg-[#BF00FF]/10 border-2 border-[#BF00FF] p-4 rounded-xl text-black">
             <div className="flex items-center gap-2 font-display font-black text-base text-[#BF00FF] mb-1">
               <Sparkles size={18} />
-              <span>10 OCV = ₹1 INR</span>
+              <span>1 OCV = ₹1 INR</span>
             </div>
             <p className="font-mono text-xs text-gray-700 leading-relaxed">
               Your payout is directly calculated from your total OCV: <br/>
-              <span className="font-bold text-black font-mono">Estimated Earnings (₹) = OCV ÷ 10</span>
-              <span className="block text-[11px] text-gray-600 mt-0.5">(Simply divide your total OCV by 10 to get your earnings in ₹)</span>
+              <span className="font-bold text-black font-mono">Estimated Earnings (₹) = Total OCV</span>
+              <span className="block text-[11px] text-gray-600 mt-0.5">(Direct 1:1 conversion: 1 OCV equals ₹1 INR)</span>
             </p>
-            <div className="mt-2.5 pt-2 border-t border-[#BF00FF]/30 font-mono text-[11px] font-bold text-black flex items-center gap-2">
-              <span className="px-1.5 py-0.5 bg-[#BF00FF] text-white rounded text-[10px] font-black uppercase">NOTE</span>
-              <span>Payout starts from 5,000 views.</span>
-            </div>
           </div>
 
           {/* OCV Calculation Formula */}
           <div className="border-2 border-black p-4 rounded-xl bg-gray-50">
             <h3 className="font-display font-black text-base mb-2">OCV Formula</h3>
             <div className="font-mono text-xs bg-white border border-black p-3 rounded-lg text-center font-bold mb-3 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
-              OCV = Views × Retention Multiplier × Engagement Multiplier
+              Final Payout (₹) = Base Payout (Views) × Engagement Multiplier
             </div>
             
             <div className="space-y-2 font-mono text-xs text-gray-700">
-              <p><strong className="text-black">• Engagement Rate:</strong> <code className="bg-gray-200 px-1 py-0.5 rounded text-black">((Likes + Comments) / Views) × 100%</code></p>
-              <div className="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-gray-200">
-                <div>
-                  <p className="font-bold text-black mb-1">Engagement Tiers:</p>
-                  <ul className="space-y-0.5 text-[11px]">
-                    <li>&lt; 0.5% ➔ 0.80x</li>
-                    <li>0.5% – 1.0% ➔ 1.00x</li>
-                    <li>1.1% – 2.5% ➔ 1.15x</li>
-                    <li>2.6% – 5.0% ➔ 1.30x</li>
-                    <li>&gt; 5.0% ➔ 1.50x</li>
-                  </ul>
-                </div>
-                <div>
-                  <p className="font-bold text-black mb-1">Retention Multiplier:</p>
-                  <p className="text-[11px] leading-relaxed">Standard base is 1.00x. High watch completion boosts performance.</p>
+              <p><strong className="text-black">• Base Payout Tiers:</strong></p>
+              <ul className="space-y-0.5 text-[11px] pl-2">
+                <li>≤ 1,000 views ➔ ₹0.02 / view</li>
+                <li>1,001 – 100,000 views ➔ ₹0.10 / view (after first 1,000)</li>
+                <li>&gt; 100,000 views ➔ Logarithmic taper toward ₹0.04 / view</li>
+              </ul>
+              <p className="mt-2"><strong className="text-black">• Engagement Rate:</strong> <code className="bg-gray-200 px-1 py-0.5 rounded text-black">((Likes + Comments + Shares) / Views) × 100%</code></p>
+              <div className="mt-2 pt-2 border-t border-gray-200">
+                <p className="font-bold text-black mb-1">Engagement Multipliers:</p>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-[11px]">
+                  <span>&lt; 0.5% ➔ 0.85x</span>
+                  <span>0.5% – 1.0% ➔ 0.90x</span>
+                  <span>1.0% – 2.0% ➔ 0.95x</span>
+                  <span>2.0% – 4.0% ➔ 1.00x</span>
+                  <span>4.0% – 5.5% ➔ 1.05x</span>
+                  <span>5.5% – 7.0% ➔ 1.10x</span>
+                  <span>≥ 7.0% ➔ 1.15x</span>
                 </div>
               </div>
             </div>
@@ -169,16 +177,16 @@ const OcvModal = ({ onClose }) => {
               </div>
               <div className="bg-gray-100 p-2 rounded-lg border border-black">
                 <span className="text-[10px] text-gray-500 block uppercase font-bold">Multiplier</span>
-                <span className="font-black text-xs text-black">{engMult}x</span>
+                <span className="font-black text-xs text-black">{engMult.toFixed(2)}x</span>
               </div>
               <div className="bg-[#2CFF05]/20 p-2 rounded-lg border border-black">
                 <span className="text-[10px] text-black block uppercase font-bold">Calculated OCV</span>
-                <span className="font-black text-xs text-black">{calculatedOcv.toLocaleString()}</span>
+                <span className="font-black text-xs text-black">{calculatedOcv.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
               <div className="bg-[#BF00FF]/20 p-2 rounded-lg border border-black">
                 <span className="text-[10px] text-black block uppercase font-bold">Est. Earnings</span>
                 <span className="font-black text-xs text-[#BF00FF]">
-                  {isEligibleForPayout ? `₹${projectedInr.toLocaleString()}` : "₹0 (Min. 5k views)"}
+                  ₹{projectedInr.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
             </div>

@@ -1,9 +1,10 @@
 # backend/routers/campaigns.py
+import os
 import re
 import math
 import uuid
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Tuple
 from collections import defaultdict, Counter
 
@@ -152,7 +153,7 @@ async def recompute_campaign(campaign_id: str):
         pts = editor_points.get(eid, 0.0)
         rank = rank_map.get(eid)
         share_pct = (ed_ocv / total_ocv * 100) if total_ocv > 0 else 0.0
-        payout_inr = math.floor(ed_ocv / 10.0)
+        payout_inr = round(ed_ocv, 2)
         try:
             supabase.table("participations") \
                 .update({
@@ -558,6 +559,213 @@ async def update_campaign(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@router.post("/campaigns/{campaign_id}/create-payment-order")
+async def create_campaign_payment_order(
+    campaign_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "CREATOR")
+    
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .single()
+        .execute()
+    )
+    campaign = camp_resp.data if hasattr(camp_resp, "data") else (camp_resp.get("data") if isinstance(camp_resp, dict) else None)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    if campaign.get("creator_id") != user.get("user_id"):
+        raise HTTPException(403, "Not authorized to check out this campaign")
+    if campaign.get("status") != "DRAFT":
+        raise HTTPException(400, "Only draft campaigns can be checked out")
+        
+    bounty = float(campaign.get("bounty_pool") or 0.0)
+    fee_amt = round(bounty * 0.15, 2)
+    total_payable = bounty + fee_amt
+    amount_paise = int(total_payable * 100)
+    
+    key_id = os.environ.get("RAZORPAY_KEY_ID")
+    key_secret = os.environ.get("RAZORPAY_KEY_SECRET")
+    
+    if not key_id or not key_secret or key_id == "placeholder_key" or key_secret == "placeholder_secret":
+        mock_order_id = f"order_mock_{uuid.uuid4().hex[:12]}"
+        return {
+            "razorpay_order_id": mock_order_id,
+            "razorpay_key_id": key_id or "rzp_test_mockkey",
+            "amount": amount_paise,
+            "currency": "INR",
+            "mock": True
+        }
+        
+    try:
+        import requests
+        resp = requests.post(
+            "https://api.razorpay.com/v1/orders",
+            auth=(key_id, key_secret),
+            json={
+                "amount": amount_paise,
+                "currency": "INR",
+                "receipt": f"receipt_{campaign_id}"
+            },
+            timeout=15
+        )
+        resp.raise_for_status()
+        order_data = resp.json()
+        return {
+            "razorpay_order_id": order_data["id"],
+            "razorpay_key_id": key_id,
+            "amount": amount_paise,
+            "currency": "INR",
+            "mock": False
+        }
+    except Exception as e:
+        logger.error(f"RAZORPAY ORDER CREATION ERROR: {e}")
+        raise HTTPException(500, f"Failed to create payment order: {str(e)}")
+
+class CampaignPaymentVerifyIn(BaseModel):
+    razorpay_order_id: str
+    razorpay_payment_id: str
+    razorpay_signature: str
+
+PROCESSED_PAYMENTS: set[str] = set()
+
+@router.post("/campaigns/{campaign_id}/verify-payment")
+async def verify_campaign_payment(
+    campaign_id: str,
+    payload: CampaignPaymentVerifyIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "CREATOR")
+    
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .single()
+        .execute()
+    )
+    campaign = camp_resp.data if hasattr(camp_resp, "data") else (camp_resp.get("data") if isinstance(camp_resp, dict) else None)
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    campaign = map_db_campaign(campaign)
+    if campaign.get("creator_id") != user.get("user_id"):
+        raise HTTPException(403, "Not authorized")
+        
+    if payload.razorpay_payment_id:
+        if payload.razorpay_payment_id in PROCESSED_PAYMENTS:
+            return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE", "message": "Payment already verified (idempotent memory)"}
+        try:
+            ex_pay = supabase.table("payments").select("*").eq("razorpay_payment_id", payload.razorpay_payment_id).execute()
+            ex_data = ex_pay.data if hasattr(ex_pay, "data") else (ex_pay.get("data", []) if isinstance(ex_pay, dict) else [])
+            if ex_data:
+                PROCESSED_PAYMENTS.add(payload.razorpay_payment_id)
+                return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE", "message": "Payment already verified (idempotent)"}
+        except Exception as ex_err:
+            logger.warning(f"Error querying existing payments: {ex_err}")
+
+    if campaign.get("status") == "ACTIVE":
+        return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE", "message": "Campaign is already active"}
+        
+    if campaign.get("status") != "DRAFT":
+        raise HTTPException(400, "Campaign already published or active")
+        
+    key_id = os.environ.get("RAZORPAY_KEY_ID")
+    key_secret = os.environ.get("RAZORPAY_KEY_SECRET")
+    
+    is_mock = payload.razorpay_order_id.startswith("order_mock_") or not key_secret or key_secret == "placeholder_secret"
+    
+    if not is_mock:
+        import hmac
+        import hashlib
+        msg = f"{payload.razorpay_order_id}|{payload.razorpay_payment_id}"
+        generated = hmac.new(
+            key=key_secret.encode(),
+            msg=msg.encode(),
+            digestmod=hashlib.sha256
+        ).hexdigest()
+        
+        if generated != payload.razorpay_signature:
+            raise HTTPException(400, "Invalid signature verification failed")
+            
+    bounty = float(campaign.get("bounty_pool") or 0.0)
+    fee_pct = 15.0
+    fee_amt = round(bounty * (fee_pct / 100.0), 2)
+    
+    try:
+        start_dt = datetime.fromisoformat(campaign["start_date"].replace("Z", "+00:00"))
+        end_dt = datetime.fromisoformat(campaign["end_date"].replace("Z", "+00:00"))
+        duration = end_dt - start_dt
+    except Exception:
+        duration = timedelta(days=14)
+        
+    now = datetime.now(timezone.utc)
+    new_end = now + duration
+    
+    upd = {
+        "status": "ACTIVE",
+        "escrow_funded": True,
+        "escrow_order_id": payload.razorpay_order_id,
+        "platform_fee_percent": fee_pct,
+        "platform_fee_amount": fee_amt,
+        "net_pool": bounty,
+        "start_date": now.isoformat(),
+        "end_date": new_end.isoformat(),
+        "published_at": now.isoformat()
+    }
+    
+    try:
+        supabase.table("campaigns").update(upd).eq("campaign_id", campaign_id).execute()
+    except Exception as upd_err:
+        err_str = str(upd_err)
+        if "column" in err_str or "PGRST204" in err_str or "PGRST205" in err_str or "schema cache" in err_str:
+            fallback_upd = {
+                "status": "ACTIVE",
+                "escrow_funded": True,
+                "escrow_order_id": payload.razorpay_order_id,
+                "start_date": now.isoformat(),
+                "end_date": new_end.isoformat()
+            }
+            supabase.table("campaigns").update(fallback_upd).eq("campaign_id", campaign_id).execute()
+        else:
+            raise
+    
+    pay_rec = {
+        "payment_id": f"pay_{uuid.uuid4().hex}",
+        "campaign_id": campaign_id,
+        "creator_id": user["user_id"],
+        "razorpay_order_id": payload.razorpay_order_id,
+        "razorpay_payment_id": payload.razorpay_payment_id,
+        "payment_status": "Paid",
+        "campaign_amount": bounty,
+        "platform_fee": fee_amt,
+        "total_paid": round(bounty + fee_amt, 2),
+        "currency": "INR",
+        "created_at": now_iso(),
+        "verified_at": now_iso()
+    }
+    try:
+        supabase.table("payments").insert(pay_rec).execute()
+        if payload.razorpay_payment_id:
+            PROCESSED_PAYMENTS.add(payload.razorpay_payment_id)
+    except Exception as e:
+        if "unique" in str(e) or "23505" in str(e):
+            if payload.razorpay_payment_id:
+                PROCESSED_PAYMENTS.add(payload.razorpay_payment_id)
+            return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE", "message": "Payment already verified (idempotent duplicate)"}
+        logger.warning(f"Could not insert payment record: {e}")
+        if payload.razorpay_payment_id:
+            PROCESSED_PAYMENTS.add(payload.razorpay_payment_id)
+        
+    return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE"}
+
 @router.post("/campaigns/{campaign_id}/publish")
 async def publish_campaign(
     campaign_id: str,
@@ -891,8 +1099,7 @@ async def submit_short(
 
         remaining_ocv_pool = max(0.0, target_ocv - current_campaign_ocv)
         capped_earned_ocv = min(raw_ocv, remaining_ocv_pool)
-        capped_earned_ocv = round(capped_earned_ocv, 2)
-        capped_projected_payout_inr = math.floor(capped_earned_ocv / 10.0)
+        capped_projected_payout_inr = capped_earned_ocv
 
         if capped_earned_ocv < raw_ocv:
             logger.info(
@@ -1147,11 +1354,11 @@ async def submit_clip(
             and is_same_clip_match(cl, video_id, payload.clip_url)
         ]
 
-        engagement_pct = round((likes + comments) / views * 100.0, 2) if views > 0 else 0.0
+        ocv_res = calculate_ocv_metrics(views=int(views), likes=int(likes), comments=int(comments))
+        ocv_val = float(ocv_res["total_ocv"])
+        engagement_pct = float(ocv_res["engagement_rate"])
         retention_pct = 0.0
-        
-        pts = calc_points(views, retention_pct, engagement_pct)
-        ocv_val = calculate_ocv(views, retention_pct, engagement_pct)
+        engagement_mult = float(ocv_res["engagement_multiplier"])
 
         if deleted_clips:
             target_clip = deleted_clips[0]
@@ -1166,10 +1373,10 @@ async def submit_clip(
                 "comments": int(comments),
                 "retention_pct": float(retention_pct),
                 "engagement_pct": float(engagement_pct),
-                "points": float(pts["points"]),
-                "retention_mult": float(pts["retention_mult"]),
-                "engagement_mult": float(pts["engagement_mult"]),
-                "hit_mult": float(pts["hit_mult"]),
+                "points": float(ocv_val),
+                "retention_mult": 1.0,
+                "engagement_mult": engagement_mult,
+                "hit_mult": 1.0,
                 "ocv": float(ocv_val),
                 "analytics_screen_path": None,
                 "analytics_verified": True,
@@ -1207,10 +1414,10 @@ async def submit_clip(
                 "comments": int(comments),
                 "retention_pct": float(retention_pct),
                 "engagement_pct": float(engagement_pct),
-                "points": float(pts["points"]),
-                "retention_mult": float(pts["retention_mult"]),
-                "engagement_mult": float(pts["engagement_mult"]),
-                "hit_mult": float(pts["hit_mult"]),
+                "points": float(ocv_val),
+                "retention_mult": 1.0,
+                "engagement_mult": engagement_mult,
+                "hit_mult": 1.0,
                 "ocv": float(ocv_val),
                 "analytics_screen_path": None,
                 "analytics_verified": True,
@@ -1472,8 +1679,8 @@ async def leaderboard_campaign(
                 "clips_submitted": len(clips),
                 "best_clip": {"points": best["points"], "views": best["views"]} if best else None,
                 "reward_share_pct": round(share * 100, 2),
-                "projected_payout": math.floor(total_ocv / 10.0),
-                "projected_payout_inr": math.floor(total_ocv / 10.0),
+                "projected_payout": round(total_ocv, 2),
+                "projected_payout_inr": round(total_ocv, 2),
                 "participation_id": p.get("participation_id"),
                 "payout_status": "PAID" if p.get("payout_status") == "COMPLETED" else "PENDING",
                 "payout_amount": p.get("payout_amount"),
@@ -1706,7 +1913,7 @@ async def dashboard(request: Request,
             my_clips = len(my_campaign_clips)
             total_ocv = sum(float(c.get("ocv") or 0.0) for c in my_campaign_clips)
 
-            estimated_payout = math.floor(total_ocv / 10.0)
+            estimated_payout = round(total_ocv, 2)
 
             p_enriched = dict(p)
             p_enriched["total_ocv"] = round(total_ocv, 2)
@@ -2230,21 +2437,20 @@ async def sync_clips_internal() -> dict:
             comments = yt_data.get("comments", 0)
             published_at = yt_data.get("published_at")
 
-            engagement_pct = round((likes + comments) / views * 100.0, 2) if views > 0 else 0.0
-            retention_pct = 0.0
-
-            pts = calc_points(views, retention_pct, engagement_pct)
-            ocv_val = calculate_ocv(views, retention_pct, engagement_pct)
+            ocv_res = calculate_ocv_metrics(views=views, likes=likes, comments=comments)
+            ocv_val = ocv_res["total_ocv"]
+            engagement_pct = ocv_res["engagement_rate"]
+            engagement_mult = ocv_res["engagement_multiplier"]
 
             upd_data = {
                 "views": views,
                 "likes": likes,
                 "comments": comments,
                 "engagement_pct": engagement_pct,
-                "points": pts["points"],
-                "retention_mult": pts["retention_mult"],
-                "engagement_mult": pts["engagement_mult"],
-                "hit_mult": pts["hit_mult"],
+                "points": ocv_val,
+                "retention_mult": 1.0,
+                "engagement_mult": engagement_mult,
+                "hit_mult": 1.0,
                 "ocv": ocv_val,
                 "published_at": published_at,
                 "last_synced_at": now.isoformat(),

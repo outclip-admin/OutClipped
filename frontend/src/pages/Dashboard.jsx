@@ -184,7 +184,7 @@ const EditorDash = ({ data, onReload }) => {
                 <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-lg">{my_clips}</p></div>
-                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EST. EARN</p><p className="font-display font-black text-lg text-[#BF00FF]">₹{fmt(participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? Math.floor((participation?.total_ocv || 0) / 10))}</p></div>
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EST. EARN</p><p className="font-display font-black text-lg text-[#BF00FF]">₹{fmt(participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? (participation?.total_ocv || 0))}</p></div>
                 </div>
               </a>
             ))}
@@ -207,7 +207,7 @@ const EditorDash = ({ data, onReload }) => {
                 <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-lg">{my_clips}</p></div>
-                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EST. EARN</p><p className="font-display font-black text-lg text-[#BF00FF]">₹{fmt(participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? Math.floor((participation?.total_ocv || 0) / 10))}</p></div>
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EST. EARN</p><p className="font-display font-black text-lg text-[#BF00FF]">₹{fmt(participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? (participation?.total_ocv || 0))}</p></div>
                 </div>
               </a>
             ))}
@@ -230,7 +230,7 @@ const EditorDash = ({ data, onReload }) => {
                 <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-lg">{my_clips}</p></div>
-                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EARNED</p><p className="font-display font-black text-lg text-[#2CFF05]">₹{fmt(participation?.payout_amount ?? participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? Math.floor((participation?.total_ocv || 0) / 10))}</p></div>
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EARNED</p><p className="font-display font-black text-lg text-[#2CFF05]">₹{fmt(participation?.payout_amount ?? participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? (participation?.total_ocv || 0))}</p></div>
                 </div>
               </a>
             ))}

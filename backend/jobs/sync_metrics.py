@@ -267,7 +267,7 @@ async def sync_all_active_participations(campaign_id: Optional[str] = None, supa
             "engagement_rate": ocv_metrics["engagement_rate"],
             "engagement_multiplier": ocv_metrics["engagement_multiplier"],
             "ocv_earned": earned_ocv,
-            "projected_payout_inr": math.floor(earned_ocv / 10.0),
+            "projected_payout_inr": round(earned_ocv, 2),
         }
         base_part_data = {
             "total_points": earned_ocv

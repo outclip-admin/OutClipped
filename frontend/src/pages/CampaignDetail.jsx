@@ -384,19 +384,14 @@ export default function CampaignDetail() {
             </div>
           </div>
 
-          {/* OCV Conversion Card — dynamic per-campaign rate */}
+          {/* OCV Conversion Card — 1 OCV = ₹1.00 */}
           {(() => {
-            const targetOcv = c.target_ocv || ((c.bounty_pool || 0) * 10);
-            const ocvVal = targetOcv > 0 ? (c.bounty_pool || 0) / targetOcv : null;
-            if (!ocvVal) return null;
-            const per1000 = (ocvVal * 1000).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-            const per10   = (ocvVal * 10).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
             return (
               <div className="mt-3 p-3 bg-gray-50 border border-black rounded-lg flex items-center justify-between text-[11px] font-mono text-black">
                 <span className="font-bold">OCV ➔ MONEY</span>
                 <div className="flex gap-4">
-                  <span>1,000 OCV = ₹{per1000}</span>
-                  <span>10 OCV = ₹{per10}</span>
+                  <span>1 OCV = ₹1.00</span>
+                  <span>1,000 OCV = ₹1,000.00</span>
                 </div>
               </div>
             );
@@ -437,7 +432,7 @@ export default function CampaignDetail() {
               <p className="font-display text-4xl font-black mt-2">#{myPart.rank}</p>
               <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
                 <div><p className="font-mono text-[9px]">OCV</p><p className="font-display font-black">{fmtOcv(myPart.total_ocv)}</p></div>
-                <div><p className="font-mono text-[9px]">PROJECTED</p><p className="font-display font-black">₹{fmt(myPart.projected_payout_inr ?? myPart.projected_payout ?? Math.floor((myPart.total_ocv || 0) / 10))}</p></div>
+                <div><p className="font-mono text-[9px]">PROJECTED</p><p className="font-display font-black">₹{fmt(myPart.projected_payout_inr ?? myPart.projected_payout ?? (myPart.total_ocv || 0))}</p></div>
               </div>
             </div>
           )}
@@ -749,7 +744,7 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor, campa
             const payoutConfigured = isUpi 
               ? !!(r.editor?.bank_details?.upi_id || r.editor?.upi_id || r.editor?.payout_upi)
               : !!(r.editor?.bank_details?.bank_account_name && r.editor?.bank_details?.bank_account_number && r.editor?.bank_details?.bank_ifsc);
-            const projectedEarningVal = r.projected_payout_inr ?? r.projected_payout ?? Math.floor((r.total_ocv || 0) / 10);
+            const projectedEarningVal = r.projected_payout_inr ?? r.projected_payout ?? (r.total_ocv || 0);
             const payoutAmountVal = r.payout_amount !== null && r.payout_amount !== undefined ? r.payout_amount : projectedEarningVal;
 
             const targetOcv = campaign ? (campaign.target_ocv || ((campaign.bounty_pool || 0) * 10.0)) : 1;

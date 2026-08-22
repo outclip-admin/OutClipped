@@ -63,21 +63,21 @@ def test_channel_match_submit_short_allowed():
 
 
 def test_ocv_budget_capping_single_submission():
-    """Verify that a single high-performing video OCV (150,000) is capped at target_ocv (20,000)."""
-    target_ocv = 20000.0
+    """Verify that a single high-performing video OCV (10,912) is capped at target_ocv (10,000)."""
+    target_ocv = 10000.0
     current_campaign_ocv = 0.0
 
     # High performing video stats calculation
     ocv_metrics = calculate_ocv_metrics(views=100000, likes=5000, comments=1000)
     raw_ocv = float(ocv_metrics["total_ocv"])
-    assert raw_ocv == 150000.0  # 100k views * 1.50 multiplier
+    assert raw_ocv == 10912.0  # (1000*0.02 + 99000*0.10) * 1.10 = 9920 * 1.10 = 10912.0
 
     remaining_ocv_pool = max(0.0, target_ocv - current_campaign_ocv)
     capped_earned_ocv = min(raw_ocv, remaining_ocv_pool)
     capped_earned_ocv = round(capped_earned_ocv, 2)
 
-    assert remaining_ocv_pool == 20000.0
-    assert capped_earned_ocv == 20000.0
+    assert remaining_ocv_pool == 10000.0
+    assert capped_earned_ocv == 10000.0
     assert capped_earned_ocv < raw_ocv
 
 
