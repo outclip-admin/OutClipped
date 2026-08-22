@@ -1,7 +1,9 @@
 import React, { useEffect, useState, useRef } from "react";
 import { creatorDashboard } from "@/lib/api";
-import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Cell,
-         AreaChart, Area, PieChart, Pie, Legend } from "recharts";
+import {
+  BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Cell,
+  AreaChart, Area, PieChart, Pie, Legend
+} from "recharts";
 import { Eye, Film, Users, Activity, IndianRupee, Crown, Play, ArrowUpRight, AlertCircle } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
@@ -14,8 +16,8 @@ const fmtViews = (n) => {
 };
 
 const TIER_COLORS = {
-  DIAMOND:  "#BF00FF",  PLATINUM: "#2CFF05",  GOLD:    "#E8C500",
-  SILVER:   "#C0C0C0",  BRONZE:   "#CD7F32",  ROOKIE:  "#2D2D2D",
+  DIAMOND: "#BF00FF", PLATINUM: "#2CFF05", GOLD: "#E8C500",
+  SILVER: "#C0C0C0", BRONZE: "#CD7F32", ROOKIE: "#2D2D2D",
 };
 
 export default function CreatorDashboard() {
@@ -101,11 +103,11 @@ export default function CreatorDashboard() {
 
       {/* TOP METRICS — clean enterprise cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-10" data-testid="top-metrics">
-        <Metric icon={Eye}        label="Total Views"     value={fmtViews(stats.total_views)} accent="#2CFF05" />
-        <Metric icon={Film}       label="Clips Submitted" value={fmt(stats.total_clips)}      accent="#BF00FF" />
-        <Metric icon={Users}      label="Total Editors"   value={fmt(stats.total_editors)}    accent="#000000" />
-        <Metric icon={Activity}   label="Avg Retention"   value={`${stats.avg_retention}%`}   accent="#2CFF05" />
-        <Metric icon={IndianRupee}label="Campaign Spend"  value={`₹${fmt(stats.total_spend)}`} accent="#BF00FF" />
+        <Metric icon={Eye} label="Total Views" value={fmtViews(stats.total_views)} accent="#2CFF05" />
+        <Metric icon={Film} label="Clips Submitted" value={fmt(stats.total_clips)} accent="#BF00FF" />
+        <Metric icon={Users} label="Total Editors" value={fmt(stats.total_editors)} accent="#000000" />
+        <Metric icon={Activity} label="Avg Retention" value={`${stats.avg_retention}%`} accent="#2CFF05" />
+        <Metric icon={IndianRupee} label="Campaign Spend" value={`₹${fmt(stats.total_spend)}`} accent="#BF00FF" />
       </div>
 
       {/* TIMELINE + DISTRIBUTION */}
@@ -166,16 +168,16 @@ export default function CreatorDashboard() {
 
       {/* CLIPS PER MONTH BAR + RETENTION TREND */}
       {timeline && timeline.length > 0 && (
-        <div className="oc-card mb-10" data-testid="clips-bar">
-          <h3 className="font-display text-2xl font-black">Monthly throughput</h3>
-          <p className="text-xs text-[#2D2D2D] mt-1 mb-4">Clips submitted per month</p>
+        <div className="oc-card mb-10" style={{ background: "#2CFF05", color: "#000000" }} data-testid="clips-bar">
+          <h3 className="font-display text-2xl font-black text-black">Monthly throughput</h3>
+          <p className="text-xs text-black/80 mt-1 mb-4">Clips submitted per month</p>
           <ResponsiveContainer width="100%" height={220}>
             <BarChart data={timeline} margin={{ top: 6, right: 16, left: -10, bottom: 0 }}>
               <XAxis dataKey="month" stroke="#000" fontFamily="JetBrains Mono" fontSize={11} tickLine={false} />
               <YAxis stroke="#000" fontFamily="JetBrains Mono" fontSize={11} tickLine={false} axisLine={false} />
-              <Tooltip contentStyle={{ background: "#000", border: "2px solid #2CFF05", color: "#fff", borderRadius: 8 }} />
+              <Tooltip contentStyle={{ background: "#000", border: "2px solid #000000", color: "#fff", borderRadius: 8 }} />
               <Bar dataKey="clips" radius={[6, 6, 0, 0]}>
-                {timeline.map((_, i) => <Cell key={i} fill={i % 2 === 0 ? "#000000" : "#2CFF05"} />)}
+                {timeline.map((_, i) => <Cell key={i} fill={i % 2 === 0 ? "#000000" : "#FFFFFF"} />)}
               </Bar>
             </BarChart>
           </ResponsiveContainer>
@@ -191,7 +193,7 @@ export default function CreatorDashboard() {
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {top_clips.map(cl => (
               <a key={cl.clip_id} href={cl.clip_url} target="_blank" rel="noreferrer"
-                 className="oc-card hover:translate-y-[-2px] transition-transform" data-testid={`top-clip-${cl.clip_id}`}>
+                className="oc-card hover:translate-y-[-2px] transition-transform" data-testid={`top-clip-${cl.clip_id}`}>
                 <div className="aspect-video rounded-lg bg-black border-2 border-black mb-3 flex items-center justify-center overflow-hidden relative">
                   {cl.thumbnail ?
                     <img src={cl.thumbnail} className="w-full h-full object-cover" alt="" /> :
@@ -203,7 +205,7 @@ export default function CreatorDashboard() {
                 {cl.editor && (
                   <div className="flex items-center gap-2 mb-2">
                     <img src={cl.editor.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${cl.editor.name}`}
-                         className="w-6 h-6 rounded-full border border-black" alt="" />
+                      className="w-6 h-6 rounded-full border border-black" alt="" />
                     <p className="text-xs text-[#2D2D2D] truncate">{cl.editor.name}</p>
                   </div>
                 )}
@@ -227,10 +229,10 @@ export default function CreatorDashboard() {
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {top_editors.map((t, i) => (
               <a key={t.editor.user_id} href={`/u/${t.editor.username}`} target="_blank" rel="noreferrer"
-                 className="oc-card flex items-center gap-4 hover:translate-y-[-2px] transition-transform" data-testid={`top-editor-${t.editor.user_id}`}>
+                className="oc-card flex items-center gap-4 hover:translate-y-[-2px] transition-transform" data-testid={`top-editor-${t.editor.user_id}`}>
                 <div className="relative">
                   <img src={t.editor.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${t.editor.name}`}
-                       className="w-14 h-14 rounded-xl border-2 border-black" alt="" />
+                    className="w-14 h-14 rounded-xl border-2 border-black" alt="" />
                   {i === 0 && <Crown size={16} className="absolute -top-2 -right-2 text-[#E8C500] fill-[#E8C500]" />}
                 </div>
                 <div className="flex-1 min-w-0">
@@ -260,7 +262,7 @@ const Metric = ({ icon: Icon, label, value, accent }) => (
   <div className="oc-card" data-testid={`metric-${label.toLowerCase().replace(/\s/g, "-")}`}>
     <div className="flex items-center justify-between mb-3">
       <div className="w-9 h-9 rounded-lg flex items-center justify-center"
-           style={{ background: accent, color: accent === "#2CFF05" ? "#000" : "#fff" }}>
+        style={{ background: accent, color: accent === "#2CFF05" ? "#000" : "#fff" }}>
         <Icon size={18} strokeWidth={2.5} />
       </div>
     </div>
