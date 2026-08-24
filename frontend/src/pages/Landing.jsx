@@ -1,9 +1,53 @@
 import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { motion } from "framer-motion";
 import { Logo } from "@/components/Logo";
 import { ArrowRight, Coins, Sparkles, Megaphone, Instagram, AlertTriangle } from "lucide-react";
 import { listCampaigns, redirectToGoogleLogin } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
+
+const heroTitleContainer = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: {
+      staggerChildren: 0.08,
+      delayChildren: 0.02,
+    },
+  },
+};
+
+const heroWordVariant = {
+  hidden: {
+    opacity: 0,
+    y: 18,
+    filter: "blur(4px)",
+    scale: 0.98,
+  },
+  visible: {
+    opacity: 1,
+    y: 0,
+    filter: "blur(0px)",
+    scale: 1,
+    transition: {
+      duration: 0.38,
+      ease: [0.22, 1, 0.36, 1], // Snappy fast easeOut
+    },
+  },
+};
+
+const heroFadeUp = {
+  hidden: { opacity: 0, y: 14 },
+  visible: (customDelay = 0.28) => ({
+    opacity: 1,
+    y: 0,
+    transition: {
+      duration: 0.35,
+      delay: customDelay,
+      ease: [0.22, 1, 0.36, 1],
+    },
+  }),
+};
 
 
 const DiscordIcon = ({ size = 22, className = "" }) => (
@@ -134,25 +178,64 @@ export default function Landing() {
       {/* hero */}
       <section className="w-full max-w-7xl mx-auto px-4 sm:px-6 md:px-10 pt-10 sm:pt-14 pb-8 sm:pb-10">
         <div className="max-w-4xl">
-          <span className="oc-chip" style={{ background: "#2CFF05", color: "#000" }}>MERIT-BASED · NO GATEKEEPERS</span>
-          <h1 className="font-display font-black text-4xl sm:text-5xl md:text-6xl lg:text-7xl mt-5 sm:mt-6 leading-[0.95]">
-            Outperform.<br/>
-            <span className="text-[#2CFF05]">Climb.</span><br/>
-            <span className="text-[#BF00FF]">Earn.</span>
-          </h1>
-          <p className="mt-5 sm:mt-6 text-base sm:text-lg text-gray-300 max-w-xl">
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, ease: "easeOut" }}
+          >
+            <span className="oc-chip" style={{ background: "#2CFF05", color: "#000" }}>MERIT-BASED · NO GATEKEEPERS</span>
+          </motion.div>
+
+          <motion.h1
+            className="font-display font-black text-4xl sm:text-5xl md:text-6xl lg:text-7xl mt-5 sm:mt-6 leading-[0.95] tracking-tight"
+            variants={heroTitleContainer}
+            initial="hidden"
+            animate="visible"
+          >
+            <motion.span variants={heroWordVariant} className="inline-block text-white">
+              Outperform.
+            </motion.span>
+            <br />
+            <motion.span
+              variants={heroWordVariant}
+              className="inline-block text-[#2CFF05] drop-shadow-[0_0_30px_rgba(44,255,5,0.35)]"
+            >
+              Climb.
+            </motion.span>
+            <br />
+            <motion.span
+              variants={heroWordVariant}
+              className="inline-block text-[#BF00FF] drop-shadow-[0_0_30px_rgba(191,0,255,0.35)]"
+            >
+              Earn.
+            </motion.span>
+          </motion.h1>
+
+          <motion.p
+            variants={heroFadeUp}
+            custom={0.28}
+            initial="hidden"
+            animate="visible"
+            className="mt-5 sm:mt-6 text-base sm:text-lg text-gray-300 max-w-xl"
+          >
             The first bounty marketplace for short-form video editors where pay is a pure
             function of performance. Views × Retention × Engagement × Hit Multiplier.
             That's it.
-          </p>
-          <div className="mt-8 flex flex-wrap gap-3">
+          </motion.p>
+          <motion.div
+            variants={heroFadeUp}
+            custom={0.35}
+            initial="hidden"
+            animate="visible"
+            className="mt-8 flex flex-wrap gap-3"
+          >
             <button onClick={handleStartEarning} className="oc-btn oc-btn-primary" data-testid="hero-login-btn">
               Start earning <ArrowRight size={16} />
             </button>
             <button onClick={handleCreateCampaign} className="oc-btn oc-btn-secondary" data-testid="hero-creator-btn">
               Create Campaign
             </button>
-          </div>
+          </motion.div>
         </div>
       </section>
 
