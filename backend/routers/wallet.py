@@ -108,6 +108,7 @@ async def create_razorpay_payout(user: dict, bank_details: dict, amount: float, 
 from routers.admin import map_withdrawal_db_row
 
 @router.post("/wallet/cashout")
+@router.post("/wallet/request-payout")
 async def cashout(
     payload: CashoutIn,
     request: Request,
@@ -134,104 +135,50 @@ async def cashout(
         .select("status")
         .eq("user_id", user["user_id"])
         .neq("amount", 1.0)
-        .in_("status", ["Requested", "Processing", "PENDING", "PROCESSING"])
+        .in_("status", ["Requested", "Processing", "PENDING", "PROCESSING", "pending_manual_transfer"])
         .execute()
     )
     if active_resp.data:
         raise HTTPException(400, "A withdrawal request is already processing. Please wait until it completes.")
         
     socials = user.get("socials") or {}
-    bank_details = socials.get("bank_details")
-    if not bank_details:
-        raise HTTPException(400, "Payout account does not exist. Please configure payout details first.")
+    bank_details = socials.get("bank_details") or payload.payout_details or {}
+    if not bank_details or not (bank_details.get("upi_id") or bank_details.get("bank_account_number")):
+        upi_direct = user.get("upi_id")
+        if upi_direct:
+            bank_details = {
+                "payout_method": "UPI",
+                "upi_id": upi_direct,
+                "verified": user.get("payout_status") in ("verified", "VERIFIED")
+            }
+        else:
+            raise HTTPException(400, "Payout account does not exist. Please configure payout details first.")
         
-    payout_method = bank_details.get("payout_method")
+    payout_method = payload.payout_method or bank_details.get("payout_method") or "UPI"
     if payout_method == "UPI":
-        if not bank_details.get("upi_id") or not bank_details.get("upi_id").strip():
+        upi = bank_details.get("upi_id") or user.get("upi_id")
+        if not upi or not str(upi).strip():
             raise HTTPException(400, "Payout account details are incomplete.")
     else:
-        if not bank_details.get("bank_account_number") or not bank_details.get("bank_account_number").strip():
+        if not bank_details.get("bank_account_number") or not str(bank_details.get("bank_account_number")).strip():
             raise HTTPException(400, "Payout account details are incomplete.")
             
-    if not bank_details.get("verified"):
+    is_verified = bank_details.get("verified") or user.get("payout_status") in ("verified", "VERIFIED")
+    if not is_verified:
         raise HTTPException(400, "Payout account is not verified. Please verify your payout details first.")
         
-    calc = calculate_payout_fees(amt, payout_method)
-    charge = calc["transfer_charge"]
-    gst = calc["gst"]
-    net_amt = calc["net_amount"]
-    
-    if net_amt <= 0:
-        raise HTTPException(400, f"Withdrawal amount ₹{amt} is too low to cover Razorpay charges.")
+    # Under manual verification architecture, manual UPI/bank transfers have 0 gateway fees
+    charge = 0.0
+    gst = 0.0
+    net_amt = round(amt, 2)
         
     new_balance = round(bal - amt, 2)
     supabase.table("users").update({"wallet_balance": new_balance}).eq("user_id", user["user_id"]).execute()
     
     withdrawal_id = new_id("wd")
-    payout_id = f"pout_mock_{uuid.uuid4().hex[:12]}"
+    payout_id = f"manual_{uuid.uuid4().hex[:12]}"
     db_status = "Requested"
     payment_ref = None
-    
-    try:
-        if payload.simulate_failure:
-            raise Exception("Mocked Razorpay payout failure")
-            
-        p_res = await create_razorpay_payout(user, bank_details, amt, payout_method, withdrawal_id)
-        payout_id = p_res["payout_id"]
-        rz_status = p_res["status"]
-        payment_ref = p_res.get("utr")
-        
-        if rz_status == "processed":
-            db_status = "Paid"
-            payment_ref = payment_ref or "UTR_SUCCESS"
-        elif rz_status in ("failed", "rejected"):
-            db_status = "Failed"
-            raise Exception(f"Razorpay payout status was rejected: {rz_status}")
-        elif rz_status in ("processing", "queued"):
-            db_status = "Processing"
-        else:
-            db_status = "Requested"
-            
-    except Exception as payout_err:
-        logger.warning(f"Razorpay payout failed. Restoring wallet balance. Error: {str(payout_err)}")
-        supabase.table("users").update({"wallet_balance": bal}).eq("user_id", user["user_id"]).execute()
-        
-        failed_rec = {
-            "withdrawal_id": withdrawal_id,
-            "user_id": user["user_id"],
-            "amount": round(amt, 2),
-            "status": "Failed",
-            "razorpay_payout_id": payout_id,
-            "payment_reference": f"FAILED: {str(payout_err)}",
-            "payout_method": payout_method,
-            "fee_amount": charge,
-            "gst_amount": gst,
-            "net_amount": net_amt,
-            "created_at": now_iso()
-        }
-        try:
-            supabase.table("withdrawals").insert(failed_rec).execute()
-        except Exception:
-            legacy_rec = {
-                "withdrawal_id": withdrawal_id,
-                "user_id": user["user_id"],
-                "amount": round(amt, 2),
-                "status": "REJECTED",
-                "razorpay_payout_id": f"Failed:{payout_method}",
-                "payment_reference": f"FAILED: {str(payout_err)}",
-                "created_at": now_iso()
-            }
-            supabase.table("withdrawals").insert(legacy_rec).execute()
-            
-        from deps import add_notification
-        add_notification(
-            user_id=user["user_id"],
-            n_type="WITHDRAWAL_FAILED",
-            title="Withdrawal Failed",
-            description=f"Your withdrawal request of ₹{amt:.2f} failed: {str(payout_err)}",
-            related_entity={"type": "wallet"}
-        )
-        raise HTTPException(400, f"Withdrawal execution failed: {str(payout_err)}")
 
     tx_rec = {
         "tx_id": new_id("tx"),

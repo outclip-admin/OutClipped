@@ -190,8 +190,9 @@ export default function Earnings() {
       return;
     }
 
-    if (amt > data.wallet_balance) {
-      setWithdrawError(`Insufficient balance. Available: ₹${fmt(data.wallet_balance)}`);
+    const maxAmt = data?.withdrawable_balance ?? data?.wallet_balance ?? 0;
+    if (amt > maxAmt) {
+      setWithdrawError(`amount should be less than or equal to ${maxAmt}`);
       return;
     }
 
@@ -378,6 +379,25 @@ export default function Earnings() {
   );
 
   const withdrawAmountVal = parseFloat(withdrawAmt) || 0;
+  const withdrawableAmount = data?.withdrawable_balance ?? data?.wallet_balance ?? 0;
+  const isExceedingBalance = withdrawAmt !== "" && withdrawAmountVal > withdrawableAmount;
+
+  // Manual UPI / Bank transfers have zero platform fee or gateway deduction for editors
+  const upiFees = {
+    withdrawal_amount: withdrawAmountVal,
+    transfer_charge: 0,
+    gst: 0,
+    net_amount: withdrawAmountVal,
+  };
+
+  const bankFees = {
+    withdrawal_amount: withdrawAmountVal,
+    transfer_charge: 0,
+    gst: 0,
+    net_amount: withdrawAmountVal,
+  };
+
+  const selectedFees = selectedMethod === "BANK" ? bankFees : upiFees;
 
   return (
     <div data-testid="earnings-page" className="space-y-6 sm:space-y-8">
@@ -934,13 +954,20 @@ export default function Earnings() {
                     <input
                       type="number"
                       value={withdrawAmt}
+                      max={withdrawableAmount}
                       onChange={(e) => setWithdrawAmt(e.target.value)}
                       placeholder="e.g. 5000"
-                      className="w-full pl-8 p-3 border-2 border-black rounded-lg font-bold font-mono text-black"
+                      className={`w-full pl-8 p-3 border-2 rounded-lg font-bold font-mono text-black ${
+                        isExceedingBalance ? "border-red-500" : "border-black"
+                      }`}
                       data-testid="withdraw-amount-input"
                     />
                   </div>
-                  {withdrawAmt && parseFloat(withdrawAmt) < 100 ? (
+                  {isExceedingBalance ? (
+                    <span className="text-[10px] text-red-500 font-bold mt-1 block" data-testid="max-withdraw-validation">
+                      amount should be less than or equal to {withdrawableAmount}
+                    </span>
+                  ) : withdrawAmt && parseFloat(withdrawAmt) < 100 ? (
                     <span className="text-[10px] text-red-500 font-bold mt-1 block" data-testid="min-withdraw-validation">
                       ⚠️ Minimum withdrawal amount is ₹100
                     </span>
@@ -970,8 +997,8 @@ export default function Earnings() {
                           />
                           <span>UPI</span>
                         </div>
-                        <span className="text-[10px] text-gray-500 mt-1 font-mono">
-                          {upiFees ? `Est. Charge: ₹${(upiFees.transfer_charge + upiFees.gst).toFixed(2)}` : "Est. Charge: —"}
+                        <span className="text-[10px] text-emerald-600 font-bold mt-1 font-mono">
+                          {upiFees ? "Est. Charge: ₹0 (Free)" : "Est. Charge: —"}
                         </span>
                       </label>
 
@@ -992,8 +1019,8 @@ export default function Earnings() {
                           />
                           <span>Bank Account (IMPS)</span>
                         </div>
-                        <span className="text-[10px] text-gray-500 mt-1 font-mono">
-                          {bankFees ? `Est. Charge: ₹${(bankFees.transfer_charge + bankFees.gst).toFixed(2)}` : "Est. Charge: —"}
+                        <span className="text-[10px] text-emerald-600 font-bold mt-1 font-mono">
+                          {bankFees ? "Est. Charge: ₹0 (Free)" : "Est. Charge: —"}
                         </span>
                       </label>
                     </div>
@@ -1007,12 +1034,8 @@ export default function Earnings() {
                       <span className="font-bold font-mono">₹{fmt(selectedFees.withdrawal_amount)}</span>
                     </div>
                     <div className="flex justify-between items-center text-xs">
-                      <span className="text-gray-500">Razorpay Transfer Charges</span>
-                      <span className="font-mono text-gray-700">₹{selectedFees.transfer_charge.toFixed(2)}</span>
-                    </div>
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="text-gray-500">GST on Transfer Charges</span>
-                      <span className="font-mono text-gray-700">₹{selectedFees.gst.toFixed(2)}</span>
+                      <span className="text-gray-500">Platform & Transfer Fee</span>
+                      <span className="font-mono text-emerald-600 font-bold">₹0.00 (Free)</span>
                     </div>
                     <hr className="border-black/10 my-1" />
                     <div className="flex justify-between items-center font-bold text-base">
@@ -1021,7 +1044,7 @@ export default function Earnings() {
                     </div>
                     
                     <div className="text-[10px] text-gray-500 leading-normal pt-1 border-t border-black/5 mt-2">
-                      OutClipped does not charge any withdrawal fee. The above deduction is the payment processing charge collected by Razorpay for transferring funds to your account.
+                      OutClipped does not charge any withdrawal fee. Manual UPI and bank transfers are processed directly with 0% platform deductions.
                     </div>
                   </div>
                 )}
@@ -1040,7 +1063,7 @@ export default function Earnings() {
 
                 <button
                   type="submit"
-                  disabled={withdrawBusy || methodMismatch || withdrawAmountVal < 100}
+                  disabled={withdrawBusy || methodMismatch || withdrawAmountVal < 100 || isExceedingBalance}
                   className="oc-btn oc-btn-primary w-full mt-2"
                   data-testid="request-withdrawal-btn"
                 >
@@ -1064,12 +1087,8 @@ export default function Earnings() {
                 <span className="font-bold">₹{fmt(selectedFees.withdrawal_amount)}</span>
               </div>
               <div className="flex justify-between items-center text-xs">
-                <span className="text-gray-500">Razorpay Transfer Charges</span>
-                <span className="text-gray-700">₹{selectedFees.transfer_charge.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-gray-500">GST on Charges</span>
-                <span className="text-gray-700">₹{selectedFees.gst.toFixed(2)}</span>
+                <span className="text-gray-500">Platform & Transfer Fee</span>
+                <span className="text-emerald-600 font-bold">₹0.00 (Free)</span>
               </div>
               <hr className="border-black/10 my-1" />
               <div className="flex justify-between items-center font-bold text-base">
@@ -1078,7 +1097,7 @@ export default function Earnings() {
               </div>
               
               <div className="text-[10px] text-gray-500 leading-normal pt-2 border-t border-black/5 mt-2 font-sans font-semibold">
-                OutClipped does not charge any withdrawal fee. The deduction shown above is charged by Razorpay for transferring your funds.
+                OutClipped does not charge any withdrawal fee. Manual transfers are processed directly with zero deduction.
               </div>
             </div>
 

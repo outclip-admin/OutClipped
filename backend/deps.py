@@ -623,6 +623,8 @@ class StartYouTubeVerificationIn(BaseModel):
 class CashoutIn(BaseModel):
     amount: float
     simulate_failure: Optional[bool] = None
+    payout_method: Optional[str] = None
+    payout_details: Optional[dict] = None
 
 class CampaignStatusIn(BaseModel):
     status: str
