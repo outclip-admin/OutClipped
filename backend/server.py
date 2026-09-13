@@ -67,6 +67,7 @@ api = app
 # Configured origins for local dev and production deployments (Vercel, etc.)
 origins = [
     "http://localhost:3000",
+    "http://127.0.0.1:3000",
     "http://localhost:5173",
     "https://out-clipped.vercel.app",
 ]

@@ -243,7 +243,7 @@ export default function CreateCampaign() {
                   Upon proceeding, you will check out and pay the total campaign fee.
                 </p>
                 <p className="text-sm text-[#2D2D2D] mt-1 font-bold">
-                  India payments use Razorpay for instant activation. International campaigns are handled manually.
+                  India payments use UPI/Bank transfers. International campaigns are handled manually.
                 </p>
               </div>
               {form.bounty_pool < 1000 && (

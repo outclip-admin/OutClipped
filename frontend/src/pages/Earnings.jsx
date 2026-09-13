@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
-import { getEarnings, saveBankDetails, getWithdrawals, cashout, verifyAccount, calculateFees } from "@/lib/api";
-import { Wallet as WalletIcon, ArrowUpRight, Receipt, CheckCircle2, AlertCircle, Check, X } from "lucide-react";
+import { getEarnings, saveBankDetails, getWithdrawals, requestPayout,  } from "@/lib/api";
+import { Wallet as WalletIcon, ArrowUpRight, Receipt, CheckCircle2, AlertCircle, Check, X, Clock } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -28,46 +28,14 @@ export default function Earnings() {
   const [confirmBankAccountNumber, setConfirmBankAccountNumber] = useState("");
   const [showWithdrawConfirm, setShowWithdrawConfirm] = useState(false);
   const [selectedMethod, setSelectedMethod] = useState("UPI");
-  const [upiFees, setUpiFees] = useState(null);
-  const [bankFees, setBankFees] = useState(null);
-  const [selectedFees, setSelectedFees] = useState(null);
-  const [loadingFees, setLoadingFees] = useState(false);
-
+  
   useEffect(() => {
     if (data?.payout_method) {
       setSelectedMethod(data.payout_method);
     }
   }, [data]);
 
-  useEffect(() => {
-    const amt = parseFloat(withdrawAmt);
-    if (!amt || amt <= 0) {
-      setUpiFees(null);
-      setBankFees(null);
-      setSelectedFees(null);
-      return;
-    }
-
-    const delayDebounce = setTimeout(async () => {
-      setLoadingFees(true);
-      try {
-        const [upi, bank] = await Promise.all([
-          calculateFees(amt, "UPI"),
-          calculateFees(amt, "BANK")
-        ]);
-        setUpiFees(upi);
-        setBankFees(bank);
-        setSelectedFees(selectedMethod === "UPI" ? upi : bank);
-      } catch (err) {
-        console.error("Failed to calculate fees:", err);
-      } finally {
-        setLoadingFees(false);
-      }
-    }, 300);
-
-    return () => clearTimeout(delayDebounce);
-  }, [withdrawAmt, selectedMethod]);
-
+  
   const [bankForm, setBankForm] = useState({
     payout_method: "UPI",
     upi_id: "",
@@ -134,11 +102,20 @@ export default function Earnings() {
   const handleSaveBank = async (e) => {
     e.preventDefault();
     
+    // Clear any old error/status banners when a new submission starts
+    setMessage(null);
+    setError(null);
+
     // Validation
     let finalForm = { ...bankForm };
     if (bankForm.payout_method === "UPI") {
       if (!bankForm.upi_id || !bankForm.upi_id.trim()) {
         setMessage({ err: true, text: "UPI ID is required." });
+        return;
+      }
+      const upiPattern = /^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$/;
+      if (!upiPattern.test(bankForm.upi_id.trim())) {
+        setMessage({ err: true, text: "Invalid UPI ID format. E.g. yourname@okhdfc" });
         return;
       }
       if (!confirmUpiId || !confirmUpiId.trim()) {
@@ -178,16 +155,15 @@ export default function Earnings() {
     }
 
     setSaving(true);
-    setMessage(null);
     try {
-      await saveBankDetails(finalForm);
-      const successText = bankForm.payout_method === "UPI" ? "UPI details saved" : "Bank details saved";
+      const res = await saveBankDetails(finalForm);
+      const successText = res?.message || (bankForm.payout_method === "UPI" ? "Done! please wait while we verify" : "Bank details saved");
       localStorage.setItem("payout_updated_at", new Date().toISOString());
       setMessage({ err: false, text: successText });
       await load();
       setIsEditingBank(false);
     } catch (err) {
-      setMessage({ err: true, text: err.response?.data?.detail || "Failed to save payout details." });
+      setMessage({ err: true, text: err.response?.data?.detail || err.response?.data?.message || "Failed to save payout details." });
     } finally {
       setSaving(false);
     }
@@ -227,7 +203,7 @@ export default function Earnings() {
     setWithdrawBusy(true);
     setShowWithdrawConfirm(false);
     try {
-      const res = await cashout({ amount: amt });
+      const res = await requestPayout({ amount: amt, payout_method: data?.bank_details?.payout_method || bankForm.payout_method, payout_details: data?.bank_details || bankForm });
       if (res.ok) {
         setWithdrawalSubmitted(res.withdrawal);
         setWithdrawAmt("");
@@ -358,11 +334,12 @@ export default function Earnings() {
   }
 
   const hasPayoutDetails = data && (
-    (data.payout_method === "UPI" && data.upi_id) ||
+    (data.payout_method === "UPI" && (data.upi_id || data.bank_details?.upi_id)) ||
     (data.payout_method === "BANK" && data.bank_account_number)
   );
 
-  const isVerified = data?.bank_details?.verified === true;
+  const isVerified = data?.bank_details?.verified === true || data?.payout_status === "verified";
+  const isPendingVerification = data?.payout_status === "pending_verification";
   const methodMismatch = data && selectedMethod !== data.payout_method;
 
   const ledger = [];
@@ -582,81 +559,54 @@ export default function Earnings() {
                       <span className="font-bold font-display text-lg">{data.payout_method}</span>
                     </div>
 
-                    {isVerified ? (
-                      <span className="bg-[#2CFF05] text-black border border-black font-mono text-[9px] font-bold px-2 py-0.5 rounded-full uppercase" data-testid="verified-badge">
-                        ✓ Verified
-                      </span>
-                    ) : (
-                      <span className="bg-red-500 text-white border border-black font-mono text-[9px] font-bold px-2 py-0.5 rounded-full uppercase" data-testid="unverified-badge">
-                        Unverified
-                      </span>
-                    )}
+                    <div className="flex items-center gap-2 flex-wrap justify-end">
+                      {!isVerified && (
+                        <div className="relative group flex items-center" data-testid="upi-verify-popup">
+                          <div className="flex items-center gap-1.5 bg-amber-50 text-amber-950 border border-amber-300 font-mono text-[10px] font-bold px-2.5 py-1 rounded-full shadow-sm cursor-help hover:bg-amber-100 transition-colors">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                            <span>Please wait while we verify your UPI ID</span>
+                          </div>
+                          <div className="absolute right-0 bottom-full mb-2 hidden group-hover:flex z-30 w-64 p-2.5 bg-black text-white text-[11px] font-mono rounded-lg border border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] flex-col gap-1 pointer-events-none">
+                            <span className="font-bold text-[#2CFF05]">Verification in Progress</span>
+                            <span className="text-gray-200">Please wait while we verify your UPI ID. Payouts will be enabled once verified.</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {isVerified ? (
+                        <span className="bg-[#2CFF05] text-black border border-black font-mono text-[9px] font-bold px-2 py-0.5 rounded-full uppercase" data-testid="verified-badge">
+                          ✓ Verified
+                        </span>
+                      ) : (
+                        <span className="bg-red-500 text-white border border-black font-mono text-[9px] font-bold px-2 py-0.5 rounded-full uppercase" data-testid="unverified-badge">
+                          Unverified
+                        </span>
+                      )}
+                    </div>
                   </div>
                   
                   <div>
                     <span className="font-mono text-[10px] tracking-[0.2em] text-gray-400 block uppercase">Details</span>
                     <div className="flex items-center gap-1.5 font-bold font-mono text-[#2D2D2D] text-sm mt-1">
                       <span className="text-[#2CFF05]">✓</span>
-                      <span>{data.payout_method === "UPI" ? data.upi_id : `${data.bank_name} · ${data.bank_account_number}`}</span>
+                      <span>{data.payout_method === "UPI" ? (data.upi_id || data.bank_details?.upi_id) : `${data.bank_name} · ${data.bank_account_number}`}</span>
                     </div>
                   </div>
                 </div>
 
-                {!isVerified && (
-                  <button
-                    onClick={async () => {
-                      setWithdrawBusy(true);
-                      try {
-                        const res = await verifyAccount();
-                        if (res.ok) {
-                          toast({
-                            title: "Verification Successful",
-                            description: "₹1 deducted. Payout account verified.",
-                          });
-                          await load();
-                        } else {
-                          toast({
-                            title: "Verification Failed",
-                            description: res.message || "Failed to verify account.",
-                            variant: "destructive",
-                          });
-                        }
-                      } catch (err) {
-                        console.error(err);
-                        let errMsg = "Failed to verify payout account.";
-                        const detail = err.response?.data?.detail;
-                        if (typeof detail === "string") {
-                          errMsg = detail;
-                        } else if (Array.isArray(detail)) {
-                          errMsg = detail.map(d => d.msg || d.message).join(", ");
-                        } else if (detail && typeof detail === "object") {
-                          errMsg = detail.message || detail.msg || JSON.stringify(detail);
-                        } else if (err.response?.data?.message) {
-                          errMsg = err.response.data.message;
-                        }
-                        toast({
-                          title: "Verification Error",
-                          description: errMsg,
-                          variant: "destructive",
-                        });
-                      } finally {
-                        setWithdrawBusy(false);
-                      }
-                    }}
-                    disabled={withdrawBusy}
-                    className="oc-btn bg-black text-white w-full text-xs font-black py-2 rounded-xl mt-2 border-2 border-black hover:bg-[#2D2D2D] shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] disabled:opacity-50"
-                    data-testid="verify-btn"
-                  >
-                    {withdrawBusy ? "Processing..." : "Verify Account (Deduct ₹1)"}
-                  </button>
+                {isPendingVerification && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs font-mono text-amber-900 text-center">
+                    ⏳ UPI Verification in progress. Please wait while our team verifies your details.
+                  </div>
                 )}
 
                 <button 
                   onClick={() => setIsEditingBank(true)} 
-                  className="oc-btn oc-btn-ghost w-full text-xs font-black uppercase tracking-wider"
+                  disabled={isPendingVerification}
+                  className="oc-btn oc-btn-ghost w-full text-xs font-black uppercase tracking-wider disabled:opacity-50"
                   data-testid="edit-payout-btn"
                 >
-                  Edit
+                  {isPendingVerification ? "UPI Verification Pending" : "Edit"}
                 </button>
               </div>
             ) : (
@@ -795,8 +745,13 @@ export default function Earnings() {
                   </>
                 )}
 
-                <button type="submit" disabled={saving} className="oc-btn oc-btn-primary w-full" data-testid="save-bank-btn">
-                  {saving ? "Saving…" : "Save payout details"}
+                <button
+                  type="submit"
+                  disabled={saving || (isPendingVerification && bankForm.payout_method === "UPI" && bankForm.upi_id === (data?.upi_id || data?.bank_details?.upi_id))}
+                  className="oc-btn oc-btn-primary w-full disabled:opacity-50"
+                  data-testid="save-bank-btn"
+                >
+                  {saving ? "Saving…" : (isPendingVerification && bankForm.payout_method === "UPI" && bankForm.upi_id === (data?.upi_id || data?.bank_details?.upi_id)) ? "UPI Verification Pending" : "Save payout details"}
                 </button>
 
                 {hasPayoutDetails && (
@@ -812,8 +767,10 @@ export default function Earnings() {
 
                 {message && (
                   <p
-                    className={`font-mono text-[11px] tracking-[0.1em] mt-2 ${
-                      message.err ? "text-[#BF00FF]" : "text-[#2CFF05] bg-black p-2 rounded text-center"
+                    className={`font-mono text-xs mt-3 ${
+                      message.err
+                        ? "text-[#FF0000] font-bold text-center"
+                        : "text-[#2CFF05] bg-black p-2.5 rounded-lg border border-black text-center font-bold"
                     }`}
                     data-testid="bank-msg"
                   >
@@ -856,45 +813,35 @@ export default function Earnings() {
                   Configure Payout Details
                 </button>
               </div>
+            ) : isPendingVerification ? (
+              <div className="space-y-4 py-4 text-center">
+                <Clock className="mx-auto text-amber-500" size={48} />
+                <h3 className="font-display text-xl font-black text-black">UPI Verification Pending</h3>
+                <p className="text-sm text-gray-500">
+                  Your UPI ID is currently awaiting verification. Once verified by our team, you will be able to request withdrawals immediately.
+                </p>
+                <button
+                  onClick={() => setShowWithdrawDrawer(false)}
+                  className="oc-btn oc-btn-primary w-full text-xs"
+                >
+                  Understood
+                </button>
+              </div>
             ) : !isVerified ? (
               <div className="space-y-4 py-4 text-center">
                 <AlertCircle className="mx-auto text-[#BF00FF]" size={48} />
-                <h3 className="font-display text-xl font-black text-black">Verification Required</h3>
+                <h3 className="font-display text-xl font-black text-black">Payout Details Required</h3>
                 <p className="text-sm text-gray-500">
-                  Your payout details must be verified before making a withdrawal. A test transfer of ₹1 will be deducted from your wallet to verify the account.
+                  Please submit your UPI ID or Bank account details in the Payout Details section first.
                 </p>
-                {withdrawError && (
-                  <p className="text-[#FF0000] text-xs font-mono font-bold mt-1" data-testid="withdraw-error">
-                    ⚠️ {withdrawError}
-                  </p>
-                )}
                 <button
-                  onClick={async () => {
-                    setWithdrawBusy(true);
-                    setWithdrawError(null);
-                    try {
-                      const res = await verifyAccount();
-                      if (res.ok) {
-                        toast({
-                          title: "Verification Successful",
-                          description: "₹1 deducted. Payout account verified.",
-                        });
-                        await load();
-                      } else {
-                        setWithdrawError(res.message || "Failed to verify account.");
-                      }
-                    } catch (err) {
-                      console.error(err);
-                      setWithdrawError(err.response?.data?.detail || "Failed to verify payout account.");
-                    } finally {
-                      setWithdrawBusy(false);
-                    }
+                  onClick={() => {
+                    setShowWithdrawDrawer(false);
+                    setIsEditingBank(true);
                   }}
-                  disabled={withdrawBusy}
                   className="oc-btn oc-btn-primary w-full text-xs"
-                  data-testid="verify-btn"
                 >
-                  {withdrawBusy ? "Verifying..." : "Verify & Proceed (Deduct ₹1)"}
+                  Configure Payout Details
                 </button>
               </div>
             ) : withdrawalSubmitted ? (

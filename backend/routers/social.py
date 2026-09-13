@@ -1,5 +1,6 @@
 # backend/routers/social.py
 import os
+import re
 import uuid
 import logging
 from typing import Optional
@@ -366,10 +367,18 @@ async def save_bank_details(
     socials["bank_details"] = new_bank
     upd = {"socials": socials}
     if p_method == "UPI":
-        upd["payout_upi"] = payload.upi_id.strip() if payload.upi_id else ""
+        clean_upi = payload.upi_id.strip() if payload.upi_id else ""
+        upd["payout_upi"] = clean_upi
+        upd["upi_id"] = clean_upi
+        upd["payout_status"] = "pending_verification"
 
     supabase.table("users").update(upd).eq("user_id", user["user_id"]).execute()
-    return {"ok": True, "bank_details": new_bank}
+    return {
+        "success": True,
+        "ok": True,
+        "message": "Done! please wait while we verify",
+        "bank_details": new_bank
+    }
 
 @router.get("/notifications")
 async def list_notifications(

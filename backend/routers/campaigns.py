@@ -211,26 +211,84 @@ async def complete_campaign_and_credit_wallets(campaign_id: str) -> dict:
 
     for editor_id, ocv in editor_ocv.items():
         amount = round(min(ocv * ocv_val, net_pool), 2)
+        ocv_generated = round(ocv, 2)
+        
         supabase.table("participations").update({
             "payout_amount": amount,
             "payout_status": "PENDING",
         }).eq("campaign_id", campaign_id).eq("editor_id", editor_id).execute()
         
-        user = supabase.table("users").select("wallet_balance,total_earnings").eq("user_id", editor_id).single().execute().data
-        new_balance = round(float(user.get("wallet_balance") or 0) + amount, 2)
-        new_total = round(float(user.get("total_earnings") or 0) + amount, 2)
-        supabase.table("users").update({"wallet_balance": new_balance, "total_earnings": new_total}).eq("user_id", editor_id).execute()
+        user_resp = supabase.table("users").select("wallet_balance,total_earnings,pending_payout,total_ocv,upi_id,payout_upi,socials").eq("user_id", editor_id).single().execute()
+        user = user_resp.data or {}
+        ed_upi = user.get("upi_id") or user.get("payout_upi") or (user.get("socials") or {}).get("bank_details", {}).get("upi_id") or ""
+        
+        # 1. Create or update record in 'payouts' table with status = 'pending_transfer'
+        existing_payout = supabase.table("payouts").select("payout_id").eq("campaign_id", campaign_id).eq("editor_id", editor_id).execute()
+        payout_id = None
+        if existing_payout.data:
+            payout_id = existing_payout.data[0]["payout_id"]
+            try:
+                supabase.table("payouts").update({
+                    "ocv_generated": ocv_generated,
+                    "amount": amount,
+                    "upi_id": ed_upi,
+                    "status": "pending_transfer"
+                }).eq("payout_id", payout_id).execute()
+            except Exception as e:
+                if "23514" in str(e) or "constraint" in str(e):
+                    supabase.table("payouts").update({
+                        "ocv_generated": ocv_generated,
+                        "amount": amount,
+                        "upi_id": ed_upi,
+                        "status": "PENDING"
+                    }).eq("payout_id", payout_id).execute()
+                else:
+                    raise
+        else:
+            payout_id = f"pout_{uuid.uuid4().hex[:12]}"
+            payout_doc = {
+                "payout_id": payout_id,
+                "campaign_id": campaign_id,
+                "editor_id": editor_id,
+                "amount": amount,
+                "ocv_generated": ocv_generated,
+                "upi_id": ed_upi,
+                "status": "pending_transfer",
+                "created_at": now_iso()
+            }
+            try:
+                supabase.table("payouts").insert(payout_doc).execute()
+            except Exception as e:
+                if "23514" in str(e) or "constraint" in str(e):
+                    payout_doc["status"] = "PENDING"
+                    supabase.table("payouts").insert(payout_doc).execute()
+                else:
+                    raise
+
+        # 2. Update editor's 'pending_payout' column and total_ocv in 'users'
+        cur_pending = float(user.get("pending_payout") or 0.0)
+        new_pending = round(cur_pending + amount, 2)
+        cur_ocv = float(user.get("total_ocv") or 0.0)
+        new_ocv = round(cur_ocv + ocv_generated, 2)
+        supabase.table("users").update({
+            "pending_payout": new_pending,
+            "total_ocv": new_ocv
+        }).eq("user_id", editor_id).execute()
+
         add_notification(
             user_id=editor_id,
-            n_type="WALLET_CREDITED",
-            title="Wallet Credited",
-            description=f"Your wallet has been credited with ₹{amount:.2f} for campaign '{campaign.get('title')}'!",
-            related_entity={"type": "wallet"}
+            n_type="PAYOUT_PENDING",
+            title="Campaign Settlement Finalized",
+            description=f"Your performance for '{campaign.get('title')}' is finalized! Payout of ₹{amount:.2f} is pending manual transfer to {ed_upi or 'your UPI ID'}.",
+            related_entity={"type": "payout", "id": payout_id}
         )
         payouts.append({
+            "payout_id": payout_id,
             "editor_id": editor_id,
-            "editor_ocv": round(ocv, 2),
+            "editor_ocv": ocv_generated,
             "amount": amount,
+            "upi_id": ed_upi,
+            "status": "pending_transfer"
         })
 
     supabase.table("campaigns").update({
@@ -558,213 +616,6 @@ async def update_campaign(
         raise http_exc
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-
-@router.post("/campaigns/{campaign_id}/create-payment-order")
-async def create_campaign_payment_order(
-    campaign_id: str,
-    request: Request,
-    session_token: Optional[str] = Cookie(None),
-    authorization: Optional[str] = Header(None)
-):
-    user = await get_current_user(request, session_token, authorization)
-    await require_role(user, "CREATOR")
-    
-    camp_resp = (
-        supabase.table("campaigns")
-        .select("*")
-        .eq("campaign_id", campaign_id)
-        .single()
-        .execute()
-    )
-    campaign = camp_resp.data if hasattr(camp_resp, "data") else (camp_resp.get("data") if isinstance(camp_resp, dict) else None)
-    if not campaign:
-        raise HTTPException(404, "Campaign not found")
-    if campaign.get("creator_id") != user.get("user_id"):
-        raise HTTPException(403, "Not authorized to check out this campaign")
-    if campaign.get("status") != "DRAFT":
-        raise HTTPException(400, "Only draft campaigns can be checked out")
-        
-    bounty = float(campaign.get("bounty_pool") or 0.0)
-    fee_amt = round(bounty * 0.15, 2)
-    total_payable = bounty + fee_amt
-    amount_paise = int(total_payable * 100)
-    
-    key_id = os.environ.get("RAZORPAY_KEY_ID")
-    key_secret = os.environ.get("RAZORPAY_KEY_SECRET")
-    
-    if not key_id or not key_secret or key_id == "placeholder_key" or key_secret == "placeholder_secret":
-        mock_order_id = f"order_mock_{uuid.uuid4().hex[:12]}"
-        return {
-            "razorpay_order_id": mock_order_id,
-            "razorpay_key_id": key_id or "rzp_test_mockkey",
-            "amount": amount_paise,
-            "currency": "INR",
-            "mock": True
-        }
-        
-    try:
-        import requests
-        resp = requests.post(
-            "https://api.razorpay.com/v1/orders",
-            auth=(key_id, key_secret),
-            json={
-                "amount": amount_paise,
-                "currency": "INR",
-                "receipt": f"receipt_{campaign_id}"
-            },
-            timeout=15
-        )
-        resp.raise_for_status()
-        order_data = resp.json()
-        return {
-            "razorpay_order_id": order_data["id"],
-            "razorpay_key_id": key_id,
-            "amount": amount_paise,
-            "currency": "INR",
-            "mock": False
-        }
-    except Exception as e:
-        logger.error(f"RAZORPAY ORDER CREATION ERROR: {e}")
-        raise HTTPException(500, f"Failed to create payment order: {str(e)}")
-
-class CampaignPaymentVerifyIn(BaseModel):
-    razorpay_order_id: str
-    razorpay_payment_id: str
-    razorpay_signature: str
-
-PROCESSED_PAYMENTS: set[str] = set()
-
-@router.post("/campaigns/{campaign_id}/verify-payment")
-async def verify_campaign_payment(
-    campaign_id: str,
-    payload: CampaignPaymentVerifyIn,
-    request: Request,
-    session_token: Optional[str] = Cookie(None),
-    authorization: Optional[str] = Header(None)
-):
-    user = await get_current_user(request, session_token, authorization)
-    await require_role(user, "CREATOR")
-    
-    camp_resp = (
-        supabase.table("campaigns")
-        .select("*")
-        .eq("campaign_id", campaign_id)
-        .single()
-        .execute()
-    )
-    campaign = camp_resp.data if hasattr(camp_resp, "data") else (camp_resp.get("data") if isinstance(camp_resp, dict) else None)
-    if not campaign:
-        raise HTTPException(404, "Campaign not found")
-    campaign = map_db_campaign(campaign)
-    if campaign.get("creator_id") != user.get("user_id"):
-        raise HTTPException(403, "Not authorized")
-        
-    if payload.razorpay_payment_id:
-        if payload.razorpay_payment_id in PROCESSED_PAYMENTS:
-            return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE", "message": "Payment already verified (idempotent memory)"}
-        try:
-            ex_pay = supabase.table("payments").select("*").eq("razorpay_payment_id", payload.razorpay_payment_id).execute()
-            ex_data = ex_pay.data if hasattr(ex_pay, "data") else (ex_pay.get("data", []) if isinstance(ex_pay, dict) else [])
-            if ex_data:
-                PROCESSED_PAYMENTS.add(payload.razorpay_payment_id)
-                return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE", "message": "Payment already verified (idempotent)"}
-        except Exception as ex_err:
-            logger.warning(f"Error querying existing payments: {ex_err}")
-
-    if campaign.get("status") == "ACTIVE":
-        return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE", "message": "Campaign is already active"}
-        
-    if campaign.get("status") != "DRAFT":
-        raise HTTPException(400, "Campaign already published or active")
-        
-    key_id = os.environ.get("RAZORPAY_KEY_ID")
-    key_secret = os.environ.get("RAZORPAY_KEY_SECRET")
-    
-    is_mock = payload.razorpay_order_id.startswith("order_mock_") or not key_secret or key_secret == "placeholder_secret"
-    
-    if not is_mock:
-        import hmac
-        import hashlib
-        msg = f"{payload.razorpay_order_id}|{payload.razorpay_payment_id}"
-        generated = hmac.new(
-            key=key_secret.encode(),
-            msg=msg.encode(),
-            digestmod=hashlib.sha256
-        ).hexdigest()
-        
-        if generated != payload.razorpay_signature:
-            raise HTTPException(400, "Invalid signature verification failed")
-            
-    bounty = float(campaign.get("bounty_pool") or 0.0)
-    fee_pct = 15.0
-    fee_amt = round(bounty * (fee_pct / 100.0), 2)
-    
-    try:
-        start_dt = datetime.fromisoformat(campaign["start_date"].replace("Z", "+00:00"))
-        end_dt = datetime.fromisoformat(campaign["end_date"].replace("Z", "+00:00"))
-        duration = end_dt - start_dt
-    except Exception:
-        duration = timedelta(days=14)
-        
-    now = datetime.now(timezone.utc)
-    new_end = now + duration
-    
-    upd = {
-        "status": "ACTIVE",
-        "escrow_funded": True,
-        "escrow_order_id": payload.razorpay_order_id,
-        "platform_fee_percent": fee_pct,
-        "platform_fee_amount": fee_amt,
-        "net_pool": bounty,
-        "start_date": now.isoformat(),
-        "end_date": new_end.isoformat(),
-        "published_at": now.isoformat()
-    }
-    
-    try:
-        supabase.table("campaigns").update(upd).eq("campaign_id", campaign_id).execute()
-    except Exception as upd_err:
-        err_str = str(upd_err)
-        if "column" in err_str or "PGRST204" in err_str or "PGRST205" in err_str or "schema cache" in err_str:
-            fallback_upd = {
-                "status": "ACTIVE",
-                "escrow_funded": True,
-                "escrow_order_id": payload.razorpay_order_id,
-                "start_date": now.isoformat(),
-                "end_date": new_end.isoformat()
-            }
-            supabase.table("campaigns").update(fallback_upd).eq("campaign_id", campaign_id).execute()
-        else:
-            raise
-    
-    pay_rec = {
-        "payment_id": f"pay_{uuid.uuid4().hex}",
-        "campaign_id": campaign_id,
-        "creator_id": user["user_id"],
-        "razorpay_order_id": payload.razorpay_order_id,
-        "razorpay_payment_id": payload.razorpay_payment_id,
-        "payment_status": "Paid",
-        "campaign_amount": bounty,
-        "platform_fee": fee_amt,
-        "total_paid": round(bounty + fee_amt, 2),
-        "currency": "INR",
-        "created_at": now_iso(),
-        "verified_at": now_iso()
-    }
-    try:
-        supabase.table("payments").insert(pay_rec).execute()
-        if payload.razorpay_payment_id:
-            PROCESSED_PAYMENTS.add(payload.razorpay_payment_id)
-    except Exception as e:
-        if "unique" in str(e) or "23505" in str(e):
-            if payload.razorpay_payment_id:
-                PROCESSED_PAYMENTS.add(payload.razorpay_payment_id)
-            return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE", "message": "Payment already verified (idempotent duplicate)"}
-        logger.warning(f"Could not insert payment record: {e}")
-        if payload.razorpay_payment_id:
-            PROCESSED_PAYMENTS.add(payload.razorpay_payment_id)
-        
-    return {"ok": True, "campaign_id": campaign_id, "status": "ACTIVE"}
 
 @router.post("/campaigns/{campaign_id}/publish")
 async def publish_campaign(

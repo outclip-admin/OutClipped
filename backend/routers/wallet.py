@@ -2,10 +2,12 @@
 import os
 import uuid
 import logging
+import re
 from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Request, HTTPException, Cookie, Header
+from pydantic import BaseModel
 
 from deps import (
     supabase, logger, get_current_user, require_role, clean_doc, new_id, now_iso,
@@ -565,6 +567,11 @@ async def get_earnings(
     bank_ifsc = bank_details.get("bank_ifsc")
     verified = bank_details.get("verified", False)
 
+    db_upi = user.get("upi_id") or upi_id
+    db_status = user.get("payout_status") or ("verified" if verified else "unverified")
+    pending_payout_val = float(user.get("pending_payout") or 0.0)
+    total_ocv_val = float(user.get("total_ocv") or 0.0)
+
     return {
         "paid_earnings": round(user.get("total_earnings") or 0.0, 2),
         "pending_earnings": round(pending_earnings, 2),
@@ -572,20 +579,61 @@ async def get_earnings(
         "withdrawable_balance": round(user.get("wallet_balance") or 0.0, 2),
         "pending_settlement": round(pending_earnings, 2),
         "total_earnings": round(user.get("total_earnings") or 0.0, 2),
+        "pending_payout": round(pending_payout_val, 2),
+        "total_ocv": round(total_ocv_val, 2),
+        "payout_status": db_status,
         "payout_method": payout_method,
-        "upi_id": upi_id,
+        "upi_id": db_upi,
         "bank_name": bank_name,
         "bank_account_number": bank_account_number,
         "bank_account_name": bank_account_name,
         "bank_ifsc": bank_ifsc,
         "bank_details": {
             "payout_method": payout_method,
-            "upi_id": upi_id,
+            "upi_id": db_upi,
             "bank_name": bank_name,
             "bank_account_number": bank_account_number,
             "bank_account_name": bank_account_name,
             "bank_ifsc": bank_ifsc,
-            "verified": verified
+            "verified": (db_status == "verified" or verified)
         },
         "history": history
     }
+
+class SaveUpiIn(BaseModel):
+    upi_id: str
+
+@router.post("/wallet/save-upi")
+async def save_upi(
+    payload: SaveUpiIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "EDITOR")
+
+    clean_upi = payload.upi_id.strip() if payload.upi_id else ""
+    upi_pattern = r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$"
+    if not re.match(upi_pattern, clean_upi):
+        raise HTTPException(400, "Invalid UPI ID format")
+
+    socials = user.get("socials") or {}
+    bank_details = socials.get("bank_details") or {}
+    bank_details["payout_method"] = "UPI"
+    bank_details["upi_id"] = clean_upi
+    bank_details["verified"] = False
+    socials["bank_details"] = bank_details
+
+    supabase.table("users").update({
+        "upi_id": clean_upi,
+        "payout_upi": clean_upi,
+        "payout_status": "pending_verification",
+        "socials": socials
+    }).eq("user_id", user["user_id"]).execute()
+
+    return {
+        "success": True,
+        "message": "Done! please wait while we verify"
+    }
+

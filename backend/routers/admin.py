@@ -1315,3 +1315,323 @@ async def list_settlement_reports(
         enriched.append(r)
         
     return enriched
+
+
+class AdminApproveDepositIn(BaseModel):
+    campaign_id: str
+    utr_number: str
+
+@router.post("/admin/approve-deposit")
+async def admin_approve_deposit(
+    payload: AdminApproveDepositIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    camp_resp = supabase.table("campaigns").select("*").eq("campaign_id", payload.campaign_id).single().execute()
+    campaign = camp_resp.data
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+        
+    if campaign.get("status") != "PENDING_PAYMENT":
+        raise HTTPException(400, "Campaign is not pending payment")
+        
+    bounty = float(campaign.get("bounty_pool") or 0.0)
+    fee_pct = 15.0
+    fee_amt = round(bounty * (fee_pct / 100.0), 2)
+    
+    now = datetime.now(timezone.utc)
+    from datetime import timedelta
+    try:
+        start_dt = datetime.fromisoformat(campaign["start_date"].replace("Z", "+00:00"))
+        end_dt = datetime.fromisoformat(campaign["end_date"].replace("Z", "+00:00"))
+        duration = end_dt - start_dt
+    except Exception:
+        duration = timedelta(days=14)
+        
+    new_end = now + duration
+
+    upd = {
+        "status": "ACTIVE",
+        "escrow_funded": True,
+        "platform_fee_percent": fee_pct,
+        "platform_fee_amount": fee_amt,
+        "net_pool": bounty,
+        "start_date": now.isoformat(),
+        "end_date": new_end.isoformat(),
+        "published_at": now.isoformat()
+    }
+    supabase.table("campaigns").update(upd).eq("campaign_id", payload.campaign_id).execute()
+    
+    pay_rec = {
+        "payment_id": new_id("pay"),
+        "campaign_id": payload.campaign_id,
+        "creator_id": campaign["creator_id"],
+        "payment_status": "Paid",
+        "campaign_amount": bounty,
+        "platform_fee": fee_amt,
+        "total_paid": round(bounty + fee_amt, 2),
+        "currency": "INR",
+        "created_at": now_iso(),
+        "verified_at": now_iso()
+    }
+    try:
+        supabase.table("payments").insert(pay_rec).execute()
+    except Exception as e:
+        logger.warning(f"Could not insert payment record: {e}")
+        
+    add_notification(
+        user_id=campaign["creator_id"],
+        n_type="CAMPAIGN_STARTED",
+        title="Campaign Payment Approved",
+        description=f"Your deposit (UTR: {payload.utr_number}) for campaign '{campaign.get('title')}' has been verified. The campaign is now active.",
+        related_entity={"type": "campaign", "id": payload.campaign_id}
+    )
+    return {"ok": True, "campaign_id": payload.campaign_id, "status": "ACTIVE"}
+
+class AdminRejectDepositIn(BaseModel):
+    campaign_id: str
+    reason: str
+
+@router.post("/admin/reject-deposit")
+async def admin_reject_deposit(
+    payload: AdminRejectDepositIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    camp_resp = supabase.table("campaigns").select("*").eq("campaign_id", payload.campaign_id).single().execute()
+    campaign = camp_resp.data
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+        
+    supabase.table("campaigns").update({
+        "status": "REJECTED",
+        "payment_notes": payload.reason
+    }).eq("campaign_id", payload.campaign_id).execute()
+    
+    add_notification(
+        user_id=campaign["creator_id"],
+        n_type="CAMPAIGN_FAILED",
+        title="Campaign Payment Rejected",
+        description=f"Your deposit for campaign '{campaign.get('title')}' was rejected. Reason: {payload.reason}",
+        related_entity={"type": "campaign", "id": payload.campaign_id}
+    )
+    return {"ok": True, "campaign_id": payload.campaign_id, "status": "REJECTED"}
+
+class AdminCompleteWithdrawalIn(BaseModel):
+    withdrawal_id: str
+    admin_utr: str
+
+@router.post("/admin/complete-withdrawal")
+async def admin_complete_withdrawal(
+    payload: AdminCompleteWithdrawalIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    wd_resp = supabase.table("withdrawals").select("*").eq("withdrawal_id", payload.withdrawal_id).single().execute()
+    withdrawal = wd_resp.data
+    if not withdrawal:
+        raise HTTPException(404, "Withdrawal not found")
+        
+    supabase.table("withdrawals").update({
+        "status": "completed",
+        "admin_utr": payload.admin_utr
+    }).eq("withdrawal_id", payload.withdrawal_id).execute()
+    
+    editor_resp = supabase.table("users").select("total_withdrawn").eq("user_id", withdrawal["user_id"]).single().execute()
+    editor = editor_resp.data
+    if editor:
+        total = round(float(editor.get("total_withdrawn") or 0) + float(withdrawal.get("amount") or 0), 2)
+        supabase.table("users").update({"total_withdrawn": total}).eq("user_id", withdrawal["user_id"]).execute()
+        
+    add_notification(
+        user_id=withdrawal["user_id"],
+        n_type="WITHDRAWAL_SUCCESSFUL",
+        title="Withdrawal Completed",
+        description=f"Your withdrawal of ₹{withdrawal['amount']} has been completed. UTR: {payload.admin_utr}",
+        related_entity={"type": "wallet"}
+    )
+    return {"ok": True, "withdrawal_id": payload.withdrawal_id, "status": "completed"}
+
+class AdminRejectWithdrawalIn(BaseModel):
+    withdrawal_id: str
+    reason: str
+
+@router.post("/admin/reject-withdrawal")
+async def admin_reject_withdrawal(
+    payload: AdminRejectWithdrawalIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    
+    wd_resp = supabase.table("withdrawals").select("*").eq("withdrawal_id", payload.withdrawal_id).single().execute()
+    withdrawal = wd_resp.data
+    if not withdrawal:
+        raise HTTPException(404, "Withdrawal not found")
+        
+    supabase.table("withdrawals").update({
+        "status": "rejected"
+    }).eq("withdrawal_id", payload.withdrawal_id).execute()
+    
+    editor_resp = supabase.table("users").select("wallet_balance").eq("user_id", withdrawal["user_id"]).single().execute()
+    editor = editor_resp.data
+    if editor:
+        bal = round(float(editor.get("wallet_balance") or 0) + float(withdrawal.get("amount") or 0), 2)
+        supabase.table("users").update({"wallet_balance": bal}).eq("user_id", withdrawal["user_id"]).execute()
+        
+    add_notification(
+        user_id=withdrawal["user_id"],
+        n_type="WITHDRAWAL_FAILED",
+        title="Withdrawal Rejected",
+        description=f"Your withdrawal of ₹{withdrawal['amount']} was rejected. Reason: {payload.reason}. Funds restored to wallet.",
+        related_entity={"type": "wallet"}
+    )
+    return {"ok": True, "withdrawal_id": payload.withdrawal_id, "status": "rejected"}
+
+class SettlePayoutIn(BaseModel):
+    payout_id: str
+    bank_utr: str
+
+@router.get("/admin/pending-payouts")
+async def admin_get_pending_payouts(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+
+    resp = (
+        supabase.table("payouts")
+        .select("*")
+        .in_("status", ["pending_transfer", "PENDING"])
+        .order("created_at", desc=True)
+        .execute()
+    )
+    payout_rows = resp.data or []
+    if not payout_rows:
+        return []
+
+    editor_ids = list({p["editor_id"] for p in payout_rows if p.get("editor_id")})
+    user_map = {}
+    if editor_ids:
+        u_resp = supabase.table("users").select("user_id,name,username,email,upi_id,payout_upi,socials").in_("user_id", editor_ids).execute()
+        for u in (u_resp.data or []):
+            user_map[u["user_id"]] = u
+
+    camp_ids = list({p["campaign_id"] for p in payout_rows if p.get("campaign_id")})
+    camp_map = {}
+    if camp_ids:
+        c_resp = supabase.table("campaigns").select("campaign_id,title").in_("campaign_id", camp_ids).execute()
+        for c in (c_resp.data or []):
+            camp_map[c["campaign_id"]] = c
+
+    results = []
+    for p in payout_rows:
+        ed = user_map.get(p.get("editor_id")) or {}
+        camp = camp_map.get(p.get("campaign_id")) or {}
+        ed_upi = p.get("upi_id") or ed.get("upi_id") or ed.get("payout_upi") or (ed.get("socials") or {}).get("bank_details", {}).get("upi_id") or ""
+        results.append({
+            "payout_id": p["payout_id"],
+            "campaign_id": p.get("campaign_id"),
+            "campaign_title": camp.get("title") or "Campaign",
+            "editor_id": p.get("editor_id"),
+            "editor_name": ed.get("name") or ed.get("username") or "Editor",
+            "editor_email": ed.get("email") or "",
+            "upi_id": ed_upi,
+            "ocv_generated": float(p.get("ocv_generated") or 0.0),
+            "amount": float(p.get("amount") or 0.0),
+            "status": "pending_transfer" if p.get("status") in ("pending_transfer", "PENDING") else p.get("status"),
+            "created_at": p.get("created_at")
+        })
+    return results
+
+@router.post("/admin/settle-payout")
+async def admin_settle_payout(
+    payload: SettlePayoutIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+
+    if not payload.bank_utr or not payload.bank_utr.strip():
+        raise HTTPException(400, "Bank UTR number is required")
+
+    p_resp = supabase.table("payouts").select("*").eq("payout_id", payload.payout_id).single().execute()
+    payout = p_resp.data
+    if not payout:
+        raise HTTPException(404, "Payout record not found")
+
+    if payout.get("status") in ("completed", "COMPLETED"):
+        return {"ok": True, "success": True, "message": "Payout already completed", "payout": payout}
+
+    amount = float(payout.get("amount") or 0.0)
+    editor_id = payout.get("editor_id")
+    utr_clean = payload.bank_utr.strip()
+    now_ts = now_iso()
+
+    # 1. Update the 'payouts' table row
+    try:
+        supabase.table("payouts").update({
+            "status": "completed",
+            "bank_utr": utr_clean,
+            "paid_at": now_ts
+        }).eq("payout_id", payload.payout_id).execute()
+    except Exception as e:
+        if "23514" in str(e) or "constraint" in str(e):
+            supabase.table("payouts").update({
+                "status": "COMPLETED",
+                "bank_utr": utr_clean,
+                "paid_at": now_ts
+            }).eq("payout_id", payload.payout_id).execute()
+        else:
+            raise
+
+    # 2. In 'users', adjust pending_payout = pending_payout - amount, and total_earnings = total_earnings + amount
+    if editor_id:
+        ed_resp = supabase.table("users").select("pending_payout,total_earnings,wallet_balance").eq("user_id", editor_id).single().execute()
+        ed_data = ed_resp.data or {}
+        cur_pending = float(ed_data.get("pending_payout") or 0.0)
+        cur_earnings = float(ed_data.get("total_earnings") or 0.0)
+
+        new_pending = max(0.0, round(cur_pending - amount, 2))
+        new_earnings = round(cur_earnings + amount, 2)
+
+        supabase.table("users").update({
+            "pending_payout": new_pending,
+            "total_earnings": new_earnings
+        }).eq("user_id", editor_id).execute()
+
+        add_notification(
+            user_id=editor_id,
+            n_type="PAYOUT_SETTLED",
+            title="UPI Payout Completed",
+            description=f"Your payout of ₹{amount:.2f} has been transferred. Bank UTR: {utr_clean}.",
+            related_entity={"type": "payout", "id": payload.payout_id}
+        )
+
+    return {
+        "ok": True,
+        "success": True,
+        "payout_id": payload.payout_id,
+        "bank_utr": utr_clean,
+        "status": "completed",
+        "paid_at": now_ts
+    }
+
