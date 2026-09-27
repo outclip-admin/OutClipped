@@ -19,7 +19,7 @@ export default function AuthModal({ isOpen, onClose, campaignId }) {
       onClick={onClose}
     >
       <div 
-        className="oc-card bg-white border-4 border-black rounded-3xl p-6 md:p-8 max-w-md w-full shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] relative animate-in zoom-in-95 duration-200"
+        className="oc-card bg-white border-4 border-black rounded-3xl p-6 md:p-8 max-w-md w-full shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] relative animate-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto"
         data-testid="auth-modal"
         onClick={(e) => e.stopPropagation()}
       >

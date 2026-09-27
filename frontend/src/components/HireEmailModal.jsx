@@ -89,7 +89,7 @@ ${currentUser?.name || "Creator"}`;
       data-testid="hire-modal-overlay"
     >
       <div 
-        className="oc-card bg-white border-4 border-black rounded-3xl p-6 md:p-8 max-w-xl w-full shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] relative animate-in zoom-in-95 duration-200 text-black my-auto"
+        className="oc-card bg-white border-4 border-black rounded-3xl p-6 md:p-8 max-w-xl w-full shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] relative animate-in zoom-in-95 duration-200 text-black my-auto max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
         data-testid="hire-modal"
       >
@@ -106,7 +106,7 @@ ${currentUser?.name || "Creator"}`;
         {/* Header */}
         <div className="mb-6">
           <p className="font-mono text-xs tracking-[0.3em] text-[#BF00FF] font-bold uppercase mb-1">COLLABORATION</p>
-          <h2 className="font-display text-2xl font-black text-black uppercase leading-tight">
+          <h2 className="font-display text-2xl font-black text-black uppercase leading-tight truncate" title={editor.name || `@${editor.username}`}>
             Hire {editor.name || `@${editor.username}`}
           </h2>
           <p className="text-xs text-zinc-500 font-mono mt-1">
@@ -248,9 +248,9 @@ ${currentUser?.name || "Creator"}`;
                   )}
                 </button>
               </div>
-              <div className="p-3 bg-zinc-50 border-2 border-black rounded-2xl text-[11px] font-mono text-zinc-800 whitespace-pre-wrap max-h-40 overflow-y-auto leading-relaxed">
+              <div className="p-3 bg-zinc-50 border-2 border-black rounded-2xl text-[11px] font-mono text-zinc-800 whitespace-pre-wrap max-h-40 overflow-y-auto leading-relaxed break-words break-all [overflow-wrap:anywhere]">
                 <div className="border-b border-black/10 pb-1.5 mb-1.5 text-zinc-500 text-[10px]">
-                  <strong>To:</strong> {emailAddress} <br />
+                  <strong>To:</strong> <span className="font-mono break-all text-xs select-all">{emailAddress}</span> <br />
                   <strong>Subject:</strong> {emailSubject}
                 </div>
                 {emailBody}

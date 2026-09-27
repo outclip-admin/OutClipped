@@ -167,9 +167,9 @@ export default function AdminWithdrawals() {
                       
                       return (
                         <tr key={w.withdrawal_id || w.request_id} className="hover:bg-gray-50/50">
-                          <td className="p-4 border-r-2 border-black font-sans font-bold">
-                            <span className="block text-black">{w.username}</span>
-                            <span className="block text-[10px] text-gray-400 font-mono font-normal">{w.email}</span>
+                          <td className="p-4 border-r-2 border-black font-sans font-bold max-w-[160px]">
+                            <span className="block text-black truncate" title={w.username}>{w.username}</span>
+                            <span className="block text-[10px] text-gray-400 font-mono font-normal truncate" title={w.email}>{w.email}</span>
                           </td>
                           <td className="p-4 border-r-2 border-black text-right font-black">₹{fmt(w.amount)}</td>
                           <td className="p-4 border-r-2 border-black text-right text-gray-500">₹{(w.transfer_charge || 0).toFixed(2)}</td>
@@ -189,8 +189,10 @@ export default function AdminWithdrawals() {
                               {w.status}
                             </span>
                           </td>
-                          <td className="p-4 border-r-2 border-black font-bold text-gray-700 max-w-[120px] truncate">
-                            {w.reference_number || w.payment_reference || "—"}
+                          <td className="p-4 border-r-2 border-black font-bold text-gray-700 max-w-[140px]">
+                            <span className="font-mono break-all text-xs select-all block truncate" title={w.reference_number || w.payment_reference || "—"}>
+                              {w.reference_number || w.payment_reference || "—"}
+                            </span>
                           </td>
                           <td className="p-4 border-r-2 border-black text-[10px] text-gray-500">
                             {fmtDate(w.date || w.created_at)}
@@ -218,26 +220,26 @@ export default function AdminWithdrawals() {
       {/* DETAIL RECEIPT MODAL */}
       {selectedReceipt && (
         <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="withdrawal-receipt-modal">
-          <div className="bg-white text-black w-full max-w-md rounded-3xl border-4 border-black overflow-hidden p-6 relative shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
+          <div className="bg-white text-black w-full max-w-md rounded-3xl border-4 border-black p-6 relative shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] max-h-[90vh] overflow-y-auto">
             <button 
               onClick={() => setSelectedReceipt(null)}
-              className="absolute right-4 top-4 w-8 h-8 rounded-full border-2 border-black flex items-center justify-center hover:bg-[#F3F4F6] text-black"
+              className="absolute right-4 top-4 w-8 h-8 rounded-full border-2 border-black flex items-center justify-center hover:bg-[#F3F4F6] text-black shrink-0"
               data-testid="close-receipt-modal-btn"
             >
               <X size={16} />
             </button>
             
             <h2 className="font-display text-2xl font-black mb-1">Withdrawal Request Details</h2>
-            <p className="text-xs text-gray-500 mb-4 font-mono">Request ID: {selectedReceipt.withdrawal_id || selectedReceipt.request_id}</p>
+            <p className="text-xs text-gray-500 mb-4 font-mono truncate">Request ID: <span className="font-mono break-all text-xs select-all">{selectedReceipt.withdrawal_id || selectedReceipt.request_id}</span></p>
             
             <div className="border-4 border-black rounded-2xl p-4 bg-gray-50 space-y-2 text-xs font-mono text-black relative mb-6">
               <div className="flex justify-between border-b-2 border-dashed border-black/10 pb-2">
                 <span className="font-bold text-gray-500">TRANSACTION RECORD</span>
                 <span className="font-bold text-black font-sans uppercase">OutClipped</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">User:</span>
-                <span className="font-bold text-black font-sans">{selectedReceipt.username} ({selectedReceipt.email})</span>
+              <div className="flex justify-between gap-2 min-w-0">
+                <span className="text-gray-500 shrink-0">User:</span>
+                <span className="font-bold text-black font-sans break-words [overflow-wrap:anywhere] text-right">{selectedReceipt.username} ({selectedReceipt.email})</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-500">Amount:</span>
@@ -269,9 +271,9 @@ export default function AdminWithdrawals() {
                 <span className="text-gray-500">Status:</span>
                 <span className="font-bold text-black uppercase">{selectedReceipt.status}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Reference ID:</span>
-                <span className="font-bold text-black">{selectedReceipt.reference_number || selectedReceipt.payment_reference || "—"}</span>
+              <div className="flex justify-between gap-2 min-w-0">
+                <span className="text-gray-500 shrink-0">Reference ID:</span>
+                <span className="font-mono break-all text-xs select-all font-bold text-black text-right">{selectedReceipt.reference_number || selectedReceipt.payment_reference || "—"}</span>
               </div>
             </div>
 

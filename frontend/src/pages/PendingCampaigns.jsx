@@ -65,18 +65,20 @@ export default function PendingCampaigns() {
             <tbody>
               {items.map((c) => (
                 <tr key={c.campaign_id} className="border-b border-black/10 hover:bg-[#F9F9F9] transition-colors" data-testid={`pending-row-${c.campaign_id}`}>
-                  <td className="py-4 font-display font-black text-lg">{c.title}</td>
-                  <td className="py-4 text-sm text-[#2D2D2D]">{c.creator_name || "—"}</td>
+                  <td className="py-4 font-display font-black text-base min-w-[200px] max-w-[280px]">
+                    <span className="line-clamp-2 break-words [overflow-wrap:anywhere] block">{c.title}</span>
+                  </td>
+                  <td className="py-4 text-sm text-[#2D2D2D] truncate max-w-[150px]">{c.creator_name || "—"}</td>
                   <td className="py-4 text-right font-display font-black text-lg">₹{fmt(c.bounty_pool)}</td>
-                  <td className="py-4 text-center font-mono text-xs text-[#2D2D2D]">
+                  <td className="py-4 text-center font-mono text-xs text-[#2D2D2D] whitespace-nowrap">
                     {c.created_at ? new Date(c.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—"}
                   </td>
                   <td className="py-4 text-center">
-                    <span className="px-3 py-1 text-xs font-semibold rounded-full bg-amber-100 text-amber-700 border border-amber-200">
+                    <span className="px-3 py-1 text-xs font-semibold rounded-full bg-amber-100 text-amber-700 border border-amber-200 shrink-0 whitespace-nowrap">
                       Pending Approval
                     </span>
                   </td>
-                  <td className="py-4 text-right">
+                  <td className="py-4 text-right shrink-0">
                     <div className="flex gap-2 justify-end">
                       <button
                         onClick={() => handleDecision(c.campaign_id, "APPROVE")}

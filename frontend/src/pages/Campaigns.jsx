@@ -256,20 +256,20 @@ const CampaignCard = ({ c }) => {
   const progress = c.progress_percentage !== undefined ? c.progress_percentage : 0;
 
   return (
-    <a href={`/campaigns/${c.campaign_id}`} className="oc-card hover:translate-y-[-3px] transition-all block w-full max-w-full overflow-hidden flex flex-col justify-between h-full" data-testid={`camp-card-${c.campaign_id}`}>
+    <a href={`/campaigns/${c.campaign_id}`} className="oc-card hover:translate-y-[-3px] transition-all block w-full max-w-full overflow-hidden flex flex-col justify-between h-full min-w-0" data-testid={`camp-card-${c.campaign_id}`}>
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <span className="oc-chip" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
-          <span className="oc-chip" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
+          <span className="oc-chip shrink-0" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
+          <span className="oc-chip shrink-0" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
         </div>
         
-        <h3 className="font-display text-2xl font-black leading-tight break-words">{c.title}</h3>
+        <h3 className="font-display text-2xl font-black leading-tight break-words break-all [overflow-wrap:anywhere] line-clamp-2" title={c.title}>{c.title}</h3>
         
         {c.creator && (
           <div className="flex items-center gap-2 mt-3 min-w-0">
             <img src={c.creator.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${c.creator.name}`}
                  className="w-6 h-6 rounded-full border border-black shrink-0" alt="" />
-            <p className="text-sm text-[#2D2D2D] truncate">{c.creator.name || c.creator.username}</p>
+            <p className="text-sm text-[#2D2D2D] truncate min-w-0 flex-1">{c.creator.name || c.creator.username}</p>
           </div>
         )}
         
@@ -279,7 +279,7 @@ const CampaignCard = ({ c }) => {
             <p className="font-display text-3xl font-black leading-none mt-1">₹{fmt(c.bounty_pool)}</p>
           </div>
           
-          <div className="flex-1 w-full min-w-[120px]">
+          <div className="flex-1 w-full min-w-0">
             <div className="flex items-center justify-between mb-1 text-[9px] font-mono text-[#2D2D2D]">
               <span>PROGRESS</span>
               <span className="font-bold">{progress.toFixed(0)}%</span>
@@ -292,13 +292,13 @@ const CampaignCard = ({ c }) => {
 
         {/* Live campaign details (OCV Rate and Target OCV / Views) */}
         <div className="mt-4 pt-3 border-t border-dashed border-gray-300 grid grid-cols-2 gap-3 text-[11px] font-mono">
-          <div>
-            <span className="text-gray-500 block text-[9px] tracking-wider uppercase">OCV RATE</span>
-            <span className="font-bold text-black">₹{(c.ocv_value || 0.10).toFixed(2)} / OCV</span>
+          <div className="min-w-0">
+            <span className="text-gray-500 block text-[9px] tracking-wider uppercase truncate">OCV RATE</span>
+            <span className="font-bold text-black truncate block">₹{(c.ocv_value || 0.10).toFixed(2)} / OCV</span>
           </div>
-          <div>
-            <span className="text-gray-500 block text-[9px] tracking-wider uppercase">TARGET OCV</span>
-            <span className="font-bold text-black">{fmt(c.target_ocv || (c.bounty_pool * 10))}</span>
+          <div className="min-w-0">
+            <span className="text-gray-500 block text-[9px] tracking-wider uppercase truncate">TARGET OCV</span>
+            <span className="font-bold text-black truncate block">{fmt(c.target_ocv || (c.bounty_pool * 10))}</span>
           </div>
         </div>
       </div>

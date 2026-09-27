@@ -193,17 +193,17 @@ export default function CampaignSubmissions() {
   };
 
   return (
-    <div data-testid="campaign-submissions-page" className="space-y-8">
+    <div data-testid="campaign-submissions-page" className="space-y-8 w-full max-w-full overflow-hidden">
       <header className="flex items-center justify-between flex-wrap gap-4">
-        <div>
+        <div className="min-w-0 flex-1">
           <button onClick={() => navigate(`/app/campaigns/${id}`)} className="font-mono text-xs tracking-[0.2em] flex items-center gap-1 mb-3" data-testid="back-btn">
             <ArrowLeft size={14}/> BACK TO CAMPAIGN
           </button>
-          <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D] uppercase">{c.title}</p>
+          <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D] uppercase truncate max-w-xl" title={c.title}>{c.title}</p>
           <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Submissions</h1>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {syncMsg && (
             <span className="font-mono text-xs text-[#2CFF05] bg-black px-2.5 py-1 rounded border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
               {syncMsg}
@@ -226,14 +226,14 @@ export default function CampaignSubmissions() {
 
       {/* Submit New Clip Hero Box */}
       {c.status === "ACTIVE" && user?.role === "EDITOR" && (
-        <div className="oc-card bg-[#2CFF05] text-black border-2 border-black flex flex-col md:flex-row items-center justify-between p-6 gap-4" data-testid="submit-hero">
-          <div>
+        <div className="oc-card bg-[#2CFF05] text-black border-2 border-black flex flex-col md:flex-row items-center justify-between p-6 gap-4 w-full min-w-0" data-testid="submit-hero">
+          <div className="min-w-0 flex-1">
             <h2 className="font-display text-2xl font-black">[ Submit New Clip ]</h2>
             <p className="text-sm mt-1">Submit your Shorts or Reels link to fetch metrics and earn rewards from the pool.</p>
           </div>
           <button 
             onClick={() => setShowSubmit(true)} 
-            className="oc-btn oc-btn-secondary whitespace-nowrap"
+            className="oc-btn oc-btn-secondary whitespace-nowrap shrink-0"
             data-testid="submit-hero-btn"
           >
             Submit Clip
@@ -272,20 +272,20 @@ export default function CampaignSubmissions() {
                     
                     <div className="flex-1 min-w-0 flex flex-col justify-between">
                       <div className="space-y-1">
-                        <div className="flex items-start justify-between gap-4">
-                          <a href={cl.clip_url} target="_blank" rel="noreferrer" className="font-display font-black text-sm text-black hover:text-[#BF00FF] hover:underline flex items-center gap-1 truncate" title={cl.title || cl.clip_url}>
-                            {cl.title || cl.clip_url.replace("https://", "")} <ExternalLink size={12} className="flex-shrink-0 inline" />
+                        <div className="flex items-start justify-between gap-4 min-w-0">
+                          <a href={cl.clip_url} target="_blank" rel="noreferrer" className="font-display font-black text-sm text-black hover:text-[#BF00FF] hover:underline flex items-center gap-1 min-w-0 flex-1 truncate" title={cl.title || cl.clip_url}>
+                            <span className="truncate">{cl.title || cl.clip_url.replace("https://", "")}</span> <ExternalLink size={12} className="shrink-0 inline" />
                           </a>
-                          <div className="flex items-center gap-2 flex-shrink-0">
+                          <div className="flex items-center gap-2 shrink-0">
                             {cl.is_deleted ? (
-                              <span className="font-mono text-[9px] bg-red-600 text-white border border-black px-1.5 py-0.5 rounded shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] font-black uppercase">
+                              <span className="font-mono text-[9px] bg-red-600 text-white border border-black px-1.5 py-0.5 rounded shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] font-black uppercase shrink-0">
                                 Unavailable
                               </span>
                             ) : (
                               <button
                                 onClick={() => handleDeleteClip(cl.clip_id)}
                                 disabled={deletingId === cl.clip_id}
-                                className="text-red-600 hover:text-red-800 hover:bg-red-50 p-1.5 rounded border border-black/20 hover:border-black transition-colors"
+                                className="text-red-600 hover:text-red-800 hover:bg-red-50 p-1.5 rounded border border-black/20 hover:border-black transition-colors shrink-0"
                                 title="Delete submission"
                                 data-testid={`delete-clip-${cl.clip_id}`}
                               >
@@ -295,8 +295,7 @@ export default function CampaignSubmissions() {
                           </div>
                         </div>
                         {cl.channel_name && (
-
-                          <p className="font-mono text-[10px] text-gray-500">by {cl.channel_name}</p>
+                          <p className="font-mono text-[10px] text-gray-500 truncate">by {cl.channel_name}</p>
                         )}
                         <div className="flex items-center gap-3 text-gray-400 font-mono text-[10px] mt-1 flex-wrap">
                           <span className="flex items-center gap-1">
@@ -365,16 +364,16 @@ export default function CampaignSubmissions() {
                 const thumbnail = getThumbnail(cl);
                 
                 return (
-                  <div key={cl.clip_id} className={`oc-card border-2 border-black p-4 flex flex-col sm:flex-row items-center gap-4 ${isMe ? "bg-black/5" : ""}`} data-testid={`top-clip-${cl.clip_id}`}>
-                    <div className="flex items-center gap-3 w-full sm:w-auto">
+                  <div key={cl.clip_id} className={`oc-card border-2 border-black p-4 flex flex-col sm:flex-row items-center gap-4 w-full max-w-full overflow-hidden ${isMe ? "bg-black/5" : ""}`} data-testid={`top-clip-${cl.clip_id}`}>
+                    <div className="flex items-center gap-3 w-full sm:w-auto shrink-0">
                       <div 
-                        className="w-10 h-10 rounded-full border-2 border-black flex items-center justify-center font-display font-black text-xl flex-shrink-0 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]"
+                        className="w-10 h-10 rounded-full border-2 border-black flex items-center justify-center font-display font-black text-xl shrink-0 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]"
                         style={{ background: badgeBg, color: badgeFg }}
                       >
                         #{rank}
                       </div>
 
-                      <div className="w-28 aspect-video rounded-lg overflow-hidden border-2 border-black relative flex-shrink-0 bg-black sm:hidden block">
+                      <div className="w-28 aspect-video rounded-lg overflow-hidden border-2 border-black relative shrink-0 bg-black sm:hidden block">
                         <img src={thumbnail} className="w-full h-full object-cover" alt={cl.title || "Clip thumbnail"} />
                         <div className="absolute bottom-1 right-1 bg-black/80 text-white px-1 py-0.5 rounded font-mono text-[9px] border border-black/40">
                           {fmt(cl.views)} views
@@ -382,7 +381,7 @@ export default function CampaignSubmissions() {
                       </div>
                     </div>
                     
-                    <div className="w-28 aspect-video rounded-lg overflow-hidden border-2 border-black relative flex-shrink-0 bg-black hidden sm:block">
+                    <div className="w-28 aspect-video rounded-lg overflow-hidden border-2 border-black relative shrink-0 bg-black hidden sm:block">
                       <img src={thumbnail} className="w-full h-full object-cover" alt={cl.title || "Clip thumbnail"} />
                       <div className="absolute bottom-1 right-1 bg-black/80 text-white px-1 py-0.5 rounded font-mono text-[9px] border border-black/40">
                         {fmt(cl.views)} views
@@ -390,18 +389,18 @@ export default function CampaignSubmissions() {
                     </div>
 
                     <div className="flex-1 min-w-0 w-full sm:w-auto">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
                         <img 
                           src={cl.editor?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${cl.editor?.name || "editor"}`} 
-                          className="w-6 h-6 rounded-full border border-black" 
+                          className="w-6 h-6 rounded-full border border-black shrink-0" 
                           alt="" 
                         />
-                        <p className="text-sm font-semibold truncate">{cl.editor?.name || "Anonymous"}</p>
+                        <p className="text-sm font-semibold truncate min-w-0 flex-1">{cl.editor?.name || "Anonymous"}</p>
                         {isMe && (
-                          <span className="font-mono text-[9px] bg-[#2CFF05] text-black border border-black px-1 rounded">YOU</span>
+                          <span className="font-mono text-[9px] bg-[#2CFF05] text-black border border-black px-1 rounded shrink-0">YOU</span>
                         )}
                       </div>
-                      <a href={cl.clip_url} target="_blank" rel="noreferrer" className="font-mono text-xs text-[#BF00FF] truncate hover:underline block mt-1.5" title={cl.title || cl.clip_url}>
+                      <a href={cl.clip_url} target="_blank" rel="noreferrer" className="font-mono text-xs text-[#BF00FF] truncate hover:underline block mt-1.5 min-w-0" title={cl.title || cl.clip_url}>
                         {cl.title || cl.clip_url.replace("https://", "")}
                       </a>
                       <div className="flex items-center gap-2 font-mono text-[10px] text-gray-500 mt-1 flex-wrap">
@@ -413,7 +412,7 @@ export default function CampaignSubmissions() {
                       </div>
                     </div>
                     
-                    <div className="text-right flex-shrink-0 w-full sm:w-auto flex sm:flex-col justify-between sm:justify-center border-t sm:border-t-0 pt-2 sm:pt-0 border-black/10 min-w-[110px]">
+                    <div className="text-right shrink-0 w-full sm:w-auto flex sm:flex-col justify-between sm:justify-center border-t sm:border-t-0 pt-2 sm:pt-0 border-black/10 sm:min-w-[110px]">
                       <p className="font-mono text-[9px] text-gray-500 hidden sm:block">PROJECTED EARNING</p>
                       <span className="font-mono text-[10px] text-gray-500 sm:hidden">PROJECTED EARNING</span>
                       <p className="font-display font-black text-sm md:text-base text-[#2CFF05] bg-black px-2 py-0.5 rounded inline-block text-center mt-0.5 shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] border border-black">

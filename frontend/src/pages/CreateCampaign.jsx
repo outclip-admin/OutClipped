@@ -269,7 +269,7 @@ export default function CreateCampaign() {
         )}
       </div>
 
-      <style><style>{`
+      <style>{`
 .oc-input{
   width:100%;
   padding:.7rem 1rem;
@@ -287,7 +287,7 @@ export default function CreateCampaign() {
   outline:none;
   border-color:#BF00FF;
 }
-`}</style></style>
+`}</style>
     </div>
   );
 }

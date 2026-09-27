@@ -981,24 +981,24 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
         <div className="space-y-6">
           {/* Header Bar */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-black/10">
-            <div>
-              <h1 className="font-display text-3xl font-black tracking-tight text-black" data-testid="display-name">
+            <div className="min-w-0 flex-1">
+              <h1 className="font-display text-3xl font-black tracking-tight text-black truncate" data-testid="display-name" title={data.display_name || data.name || "Editor"}>
                 {isOwner ? `Welcome back, ${data.display_name || data.name || "Editor"}` : `${data.display_name || data.name || "Editor"}'s Profile`}
               </h1>
-              <p className="font-mono text-xs text-gray-600 mt-0.5">
+              <p className="font-mono text-xs text-gray-600 mt-0.5 truncate">
                 {isOwner ? "Where your creativity turns into value." : "Video Editor & Content Creation Specialist"}
               </p>
             </div>
 
             {/* Owner Scope Pills & Stats Highlights */}
             {isOwner ? (
-              <div className="flex flex-wrap items-center gap-4">
-                <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-full border border-black/10">
+              <div className="flex flex-wrap items-center gap-4 shrink-0">
+                <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-full border border-black/10 shrink-0">
                   {["Overview", "This Month", "Campaigns", "Payouts"].map((scope) => (
                     <button
                       key={scope}
                       onClick={() => setActiveTab(scope.toLowerCase())}
-                      className={`px-4 py-1.5 rounded-full font-mono text-xs font-bold transition-all ${activeTab === scope.toLowerCase()
+                      className={`px-4 py-1.5 rounded-full font-mono text-xs font-bold transition-all shrink-0 ${activeTab === scope.toLowerCase()
                         ? "bg-[#2CFF05] text-black shadow-sm"
                         : "text-gray-600 hover:text-black"
                         }`}
@@ -1008,7 +1008,7 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
                   ))}
                 </div>
 
-                <div className="flex items-center gap-4 ml-2 border-l border-black/10 pl-4">
+                <div className="flex items-center gap-4 ml-2 border-l border-black/10 pl-4 shrink-0">
                   <div className="text-right">
                     <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Lifetime OCV</p>
                     <p className="font-display font-black text-lg text-emerald-600">{Number(stats.lifetime_ocv).toFixed(1)}k</p>
@@ -1024,7 +1024,7 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
                 </div>
               </div>
             ) : (
-              <div className="flex items-center gap-4 border-l border-black/10 pl-4">
+              <div className="flex items-center gap-4 border-l border-black/10 pl-4 shrink-0">
                 <div className="text-right">
                   <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Lifetime Views</p>
                   <p className="font-display font-black text-lg text-black">{fmtViews(data.total_views)}</p>
@@ -1078,17 +1078,17 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
                       <button onClick={() => setEditing({ ...editing, name: false })} className={t.textHint}><X size={16} /></button>
                     </div>
                   ) : (
-                    <div className="flex items-center justify-center gap-1.5">
-                      <h2 className={`font-display text-xl font-black ${t.textPri}`} data-testid="display-name">
+                    <div className="flex items-center justify-center gap-1.5 w-full min-w-0">
+                      <h2 className={`font-display text-xl font-black truncate max-w-full ${t.textPri}`} data-testid="display-name" title={data.display_name || data.name}>
                         {data.display_name || data.name}
                       </h2>
                       {isOwner && (
-                        <button onClick={() => setEditing({ ...editing, name: true })} className={`${t.textHint} hover:text-[#2CFF05]`}
+                        <button onClick={() => setEditing({ ...editing, name: true })} className={`${t.textHint} hover:text-[#2CFF05] shrink-0`}
                           data-testid="edit-name-btn"><Pencil size={12} /></button>
                       )}
                     </div>
                   )}
-                  <p className="font-mono text-xs text-[#BF00FF] font-bold" data-testid="username">@{data.username}</p>
+                  <p className="font-mono text-xs text-[#BF00FF] font-bold truncate max-w-full" data-testid="username" title={`@${data.username}`}>@{data.username}</p>
                 </div>
 
                 {/* Availability Badge & Toggle */}
@@ -1111,11 +1111,11 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
                     </div>
                   ) : (
                     <div className="flex items-center justify-center gap-1.5">
-                      <span className="px-3.5 py-1 rounded-full text-[10px] font-bold bg-[#2CFF05]/15 text-emerald-700 border border-[#2CFF05]/30 shadow-sm" data-testid="availability-badge">
+                      <span className="px-3.5 py-1 rounded-full text-[10px] font-bold bg-[#2CFF05]/15 text-emerald-700 border border-[#2CFF05]/30 shadow-sm shrink-0" data-testid="availability-badge">
                         {data.socials?.availability || (isOwner ? "🟢 Available for Gigs" : <span className="text-gray-500 font-mono italic font-normal">Availability not specified</span>)}
                       </span>
                       {isOwner && (
-                        <button onClick={() => setEditing({ ...editing, availability: true })} className="text-gray-400 hover:text-black" data-testid="edit-availability-btn">
+                        <button onClick={() => setEditing({ ...editing, availability: true })} className="text-gray-400 hover:text-black shrink-0" data-testid="edit-availability-btn">
                           <Pencil size={11} />
                         </button>
                       )}
@@ -1144,11 +1144,11 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
                     </div>
                   ) : (
                     <div className="flex items-start justify-center gap-1 px-2">
-                      <p className={`text-xs ${t.bodyText} line-clamp-3`} data-testid="bio-text">
+                      <p className={`text-xs ${t.bodyText} line-clamp-3 break-words break-all [overflow-wrap:anywhere]`} data-testid="bio-text">
                         {data.bio || (isOwner ? <span className="italic text-gray-400">Add a bio…</span> : <span className="font-mono text-xs text-gray-400 italic">No bio provided yet</span>)}
                       </p>
                       {isOwner && (
-                        <button onClick={() => setEditing({ ...editing, bio: true })} className="text-gray-400 hover:text-[#2CFF05] mt-0.5"
+                        <button onClick={() => setEditing({ ...editing, bio: true })} className="text-gray-400 hover:text-[#2CFF05] mt-0.5 shrink-0"
                           data-testid="edit-bio-btn"><Pencil size={10} /></button>
                       )}
                     </div>
@@ -1505,30 +1505,30 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
                       const title = clip.title || campObj?.campaign?.title || `Campaign #${clip.campaign_id?.slice(0, 6)}`;
 
                       return (
-                        <div key={clip.clip_id} className="relative group flex items-start justify-between gap-4" data-testid={`clip-card-${clip.clip_id}`}>
-                          <div className="absolute -left-[23px] top-1.5 w-2.5 h-2.5 rounded-full bg-blue-500 border border-white" />
+                        <div key={clip.clip_id} className="relative group flex items-start justify-between gap-4 w-full min-w-0" data-testid={`clip-card-${clip.clip_id}`}>
+                          <div className="absolute -left-[23px] top-1.5 w-2.5 h-2.5 rounded-full bg-blue-500 border border-white shrink-0" />
 
-                          <div className="flex gap-3">
-                            <div className="w-14 h-14 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 border border-black/10 flex-shrink-0 overflow-hidden flex items-center justify-center">
+                          <div className="flex gap-3 min-w-0 flex-1 items-center">
+                            <div className="w-14 h-14 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 border border-black/10 shrink-0 overflow-hidden flex items-center justify-center">
                               {clip.thumbnail_url ? (
                                 <img src={clip.thumbnail_url} className="w-full h-full object-cover" alt="" />
                               ) : (
                                 <Play className="text-white opacity-50" size={16} />
                               )}
                             </div>
-                            <div className="min-w-0">
-                              <h4 className={`text-sm font-bold truncate ${t.textPri}`}>{title}</h4>
-                              <p className="text-[10px] font-mono text-gray-500 mt-0.5">
+                            <div className="min-w-0 flex-1">
+                              <h4 className={`text-sm font-bold truncate overflow-hidden text-ellipsis whitespace-nowrap ${t.textPri}`} title={title}>{title}</h4>
+                              <p className="text-[10px] font-mono text-gray-500 mt-0.5 truncate">
                                 {clip.submitted_at ? new Date(clip.submitted_at).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""} · {fmtViews(clip.views)} views
                               </p>
                             </div>
                           </div>
 
-                          <div className="flex flex-col items-end gap-1.5 flex-shrink-0">
-                            <span className="px-2 py-0.5 bg-gray-100 rounded-lg border border-black/10 font-mono text-[10px] font-bold text-black">
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
+                            <span className="px-2 py-0.5 bg-gray-100 rounded-lg border border-black/10 font-mono text-[10px] font-bold text-black shrink-0">
                               {Number(clip.ocv || clip.points || 0).toFixed(1)} OCV
                             </span>
-                            {statusPill}
+                            <div className="shrink-0">{statusPill}</div>
                           </div>
                         </div>
                       );
@@ -1597,9 +1597,9 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
                         const payout = part.projected_payout_inr ?? part.projected_payout ?? Math.floor((part.total_ocv || 0) / 10);
 
                         return (
-                          <div key={camp.campaign_id} className="p-3 bg-[#1C2541] rounded-2xl border border-white/5 space-y-2 flex flex-col justify-between" data-testid={`active-camp-${camp.campaign_id}`}>
-                            <div className="flex items-start justify-between gap-2">
-                              <h4 className="font-display font-black text-xs text-white truncate max-w-[130px]">{camp.title}</h4>
+                          <div key={camp.campaign_id} className="p-3 bg-[#1C2541] rounded-2xl border border-white/5 space-y-2 flex flex-col justify-between w-full max-w-full overflow-hidden" data-testid={`active-camp-${camp.campaign_id}`}>
+                            <div className="flex items-start justify-between gap-2 min-w-0">
+                              <h4 className="font-display font-black text-xs text-white truncate min-w-0 flex-1" title={camp.title}>{camp.title}</h4>
                               <span className="px-2 py-0.5 rounded-full text-[9px] font-mono bg-[#2CFF05]/10 text-[#2CFF05] border border-[#2CFF05]/20 font-bold shrink-0">
                                 #{part.rank || "—"}
                               </span>

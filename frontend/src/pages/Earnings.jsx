@@ -480,13 +480,13 @@ export default function Earnings() {
                   return (
                     <li
                       key={item.id}
-                      className="border-2 border-black rounded-lg p-4 flex flex-wrap items-center justify-between gap-4 bg-white"
+                      className="border-2 border-black rounded-lg p-4 flex flex-wrap items-center justify-between gap-4 bg-white min-w-0"
                       data-testid={`payout-item-${item.id}`}
                     >
                       <div className="flex-1 min-w-[200px]">
                         <div className="flex items-center gap-2 mb-2">
                           <span
-                            className="font-mono text-[9px] font-bold px-2 py-0.5 rounded border border-black uppercase"
+                            className="font-mono text-[9px] font-bold px-2 py-0.5 rounded border border-black uppercase shrink-0"
                             style={{
                               background: isSettlement ? "#2CFF05" : isVerification ? "#BF00FF" : "#000",
                               color: isSettlement ? "#000" : "#fff",
@@ -494,13 +494,13 @@ export default function Earnings() {
                           >
                             {item.type}
                           </span>
-                          <span className="text-xs text-gray-500 font-mono">{fmtDate(item.timestamp)}</span>
+                          <span className="text-xs text-gray-500 font-mono truncate">{fmtDate(item.timestamp)}</span>
                         </div>
 
                         {isVerification && (
-                          <div className="space-y-1">
-                            <p className="font-display font-black text-lg text-black">Verification Transaction</p>
-                            <p className="text-xs text-gray-500">{item.details}</p>
+                          <div className="space-y-1 min-w-0">
+                            <p className="font-display font-black text-lg text-black truncate">Verification Transaction</p>
+                            <p className="text-xs text-gray-500 break-words">{item.details}</p>
                             <div className="text-xs text-[#2D2D2D] font-mono mt-1">
                               <div><span className="text-gray-400">Status:</span> {item.status}</div>
                             </div>
@@ -508,31 +508,31 @@ export default function Earnings() {
                         )}
 
                         {isWithdrawal && (
-                          <div className="space-y-1">
-                            <p className="font-display font-black text-lg text-black">Withdrawal Request</p>
+                          <div className="space-y-1 min-w-0">
+                            <p className="font-display font-black text-lg text-black truncate">Withdrawal Request</p>
                             <p className="text-xs text-gray-500">Transfer to Payout Account</p>
                             <div className="text-xs text-[#2D2D2D] font-mono mt-1">
                               <div><span className="text-gray-400">Status:</span> {item.status}</div>
                               {item.reference && (
-                                <div><span className="text-gray-400">UTR:</span> <span className="font-bold text-[#BF00FF]">{item.reference}</span></div>
+                                <div className="truncate"><span className="text-gray-400">UTR:</span> <span className="font-mono break-all text-xs select-all font-bold text-[#BF00FF]">{item.reference}</span></div>
                               )}
                             </div>
                           </div>
                         )}
 
                         {isSettlement && (
-                          <div className="space-y-1">
-                            <p className="font-display font-black text-lg text-black">Settlement Payout</p>
-                            <p className="text-xs text-gray-500">{item.details}</p>
+                          <div className="space-y-1 min-w-0">
+                            <p className="font-display font-black text-lg text-black truncate">Settlement Payout</p>
+                            <p className="text-xs text-gray-500 break-words">{item.details}</p>
                             {item.reference && (
-                              <div className="text-xs font-mono text-gray-400 mt-1">UTR: <span className="text-[#BF00FF] font-bold">{item.reference}</span></div>
+                              <div className="text-xs font-mono text-gray-400 mt-1 truncate">UTR: <span className="font-mono break-all text-xs select-all font-bold text-[#BF00FF]">{item.reference}</span></div>
                             )}
                           </div>
                         )}
                         {item.type !== "SETTLEMENT" && item.raw && (
                           <button
                             onClick={() => setSelectedReceipt(item.raw)}
-                            className="text-[10px] font-bold text-[#BF00FF] hover:underline mt-2 flex items-center gap-1 font-mono uppercase"
+                            className="text-[10px] font-bold text-[#BF00FF] hover:underline mt-2 flex items-center gap-1 font-mono uppercase shrink-0"
                             data-testid={`view-receipt-btn-${item.id}`}
                           >
                             View Receipt <ArrowUpRight size={11} />
@@ -540,7 +540,7 @@ export default function Earnings() {
                         )}
                       </div>
 
-                      <div className="text-right">
+                      <div className="text-right shrink-0">
                         <p className={`font-display font-black text-2xl ${isSettlement ? "text-[#2CFF05]" : "text-black"}`}>
                           {isSettlement ? "+" : "-"} ₹{fmt(item.amount)}
                         </p>
@@ -607,9 +607,9 @@ export default function Earnings() {
                   
                   <div>
                     <span className="font-mono text-[10px] tracking-[0.2em] text-gray-400 block uppercase">Details</span>
-                    <div className="flex items-center gap-1.5 font-bold font-mono text-[#2D2D2D] text-sm mt-1">
-                      <span className="text-[#2CFF05]">✓</span>
-                      <span>{data.payout_method === "UPI" ? (data.upi_id || data.bank_details?.upi_id) : `${data.bank_name} · ${data.bank_account_number}`}</span>
+                    <div className="flex items-center gap-1.5 font-bold font-mono text-[#2D2D2D] text-sm mt-1 min-w-0">
+                      <span className="text-[#2CFF05] shrink-0">✓</span>
+                      <span className="font-mono break-all text-xs select-all">{data.payout_method === "UPI" ? (data.upi_id || data.bank_details?.upi_id) : `${data.bank_name} · ${data.bank_account_number}`}</span>
                     </div>
                   </div>
                 </div>
@@ -878,13 +878,13 @@ export default function Earnings() {
                     <span className="font-bold text-gray-500">WITHDRAWAL RECEIPT</span>
                     <span className="font-bold text-black font-sans uppercase">OutClipped</span>
                   </div>
-                  <div className="flex justify-between font-mono">
-                    <span className="text-gray-500">Request ID:</span>
-                    <span className="font-bold text-black break-all">{withdrawalSubmitted.request_id || withdrawalSubmitted.withdrawal_id}</span>
+                  <div className="flex justify-between font-mono gap-2 min-w-0">
+                    <span className="text-gray-500 shrink-0">Request ID:</span>
+                    <span className="font-mono break-all text-xs select-all font-bold text-black text-right">{withdrawalSubmitted.request_id || withdrawalSubmitted.withdrawal_id}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500">User:</span>
-                    <span className="font-bold text-black">{user?.username || user?.email || "Editor"}</span>
+                  <div className="flex justify-between gap-2 min-w-0">
+                    <span className="text-gray-500 shrink-0">User:</span>
+                    <span className="font-bold text-black truncate">{user?.username || user?.email || "Editor"}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-500">Amount:</span>
@@ -916,9 +916,9 @@ export default function Earnings() {
                     <span className="text-gray-500">Status:</span>
                     <span className="font-bold text-black uppercase">{withdrawalSubmitted.status}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500">Reference ID:</span>
-                    <span className="font-bold text-black">{withdrawalSubmitted.reference_number || withdrawalSubmitted.payment_reference || "—"}</span>
+                  <div className="flex justify-between gap-2 min-w-0">
+                    <span className="text-gray-500 shrink-0">Reference ID:</span>
+                    <span className="font-mono break-all text-xs select-all font-bold text-black text-right">{withdrawalSubmitted.reference_number || withdrawalSubmitted.payment_reference || "—"}</span>
                   </div>
                 </div>
 
@@ -1140,13 +1140,13 @@ export default function Earnings() {
                 <span className="font-bold text-gray-500">TRANSACTION RECORD</span>
                 <span className="font-bold text-black font-sans uppercase">OutClipped</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Request ID:</span>
-                <span className="font-bold text-black break-all">{selectedReceipt.request_id || selectedReceipt.withdrawal_id}</span>
+              <div className="flex justify-between gap-2 min-w-0">
+                <span className="text-gray-500 shrink-0">Request ID:</span>
+                <span className="font-mono break-all text-xs select-all font-bold text-black text-right">{selectedReceipt.request_id || selectedReceipt.withdrawal_id}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">User:</span>
-                <span className="font-bold text-black">{user?.username || user?.email || "Editor"}</span>
+              <div className="flex justify-between gap-2 min-w-0">
+                <span className="text-gray-500 shrink-0">User:</span>
+                <span className="font-bold text-black truncate">{user?.username || user?.email || "Editor"}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-500">Amount:</span>
@@ -1178,9 +1178,9 @@ export default function Earnings() {
                 <span className="text-gray-500">Status:</span>
                 <span className="font-bold text-black uppercase">{selectedReceipt.status}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">Reference ID:</span>
-                <span className="font-bold text-black">{selectedReceipt.reference_number || selectedReceipt.payment_reference || "—"}</span>
+              <div className="flex justify-between gap-2 min-w-0">
+                <span className="text-gray-500 shrink-0">Reference ID:</span>
+                <span className="font-mono break-all text-xs select-all font-bold text-black text-right">{selectedReceipt.reference_number || selectedReceipt.payment_reference || "—"}</span>
               </div>
             </div>
 

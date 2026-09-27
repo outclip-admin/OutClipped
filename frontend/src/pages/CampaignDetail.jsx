@@ -295,7 +295,7 @@ export default function CampaignDetail() {
   const sc = statusColor(c.status);
 
   return (
-    <div data-testid="campaign-detail">
+    <div data-testid="campaign-detail" className="w-full max-w-full overflow-hidden">
       <div className="flex items-center justify-between gap-4 mb-6 flex-wrap">
         <button onClick={() => navigate(-1)} className="font-mono text-xs tracking-[0.2em] flex items-center gap-1" data-testid="back-btn">
           <ArrowLeft size={14}/> BACK
@@ -308,16 +308,16 @@ export default function CampaignDetail() {
       </div>
 
       <div className="grid lg:grid-cols-3 gap-6 mb-8">
-        <div className="lg:col-span-2 oc-card">
+        <div className="lg:col-span-2 oc-card w-full max-w-full overflow-hidden">
           <div className="flex items-center gap-2 mb-3 flex-wrap">
-            <span className="oc-chip" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
-            <span className="oc-chip" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
+            <span className="oc-chip shrink-0" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
+            <span className="oc-chip shrink-0" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
           </div>
-          <h1 className="font-display text-4xl md:text-5xl font-black">{c.title}</h1>
+          <h1 className="font-display text-3xl md:text-5xl font-black break-words break-all [overflow-wrap:anywhere]">{c.title}</h1>
           {c.status === "AWAITING_FUNDING" && (
             <div className="mt-4 p-4 border-2 border-black rounded-lg bg-[#FAF0FF]" data-testid="payment-pending-notice">
               <p className="font-display font-black">Campaign awaiting funding verification.</p>
-              <p className="text-sm text-[#2D2D2D] mt-1">UTR / Ref: <span className="font-mono font-bold">{c.funding_reference || "None"}</span></p>
+              <p className="text-sm text-[#2D2D2D] mt-1">UTR / Ref: <span className="font-mono break-all text-xs select-all font-bold">{c.funding_reference || "None"}</span></p>
               <p className="text-sm text-[#2D2D2D] mt-1">Admin manually verifies bank transfers before activation.</p>
             </div>
           )}
@@ -399,9 +399,9 @@ export default function CampaignDetail() {
 
           <div className="mt-6 border-t-2 border-black pt-5">
             <h3 className="font-display text-xl font-black mb-2">Brief</h3>
-            <p className="text-sm whitespace-pre-wrap">{c.description}</p>
+            <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{c.description}</p>
             <h3 className="font-display text-xl font-black mt-5 mb-2">Clip guidelines</h3>
-            <p className="text-sm whitespace-pre-wrap">{c.clip_guidelines}</p>
+            <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{c.clip_guidelines}</p>
             {c.source_video_urls?.length > 0 && (
               <>
                 <h3 className="font-display text-xl font-black mt-5 mb-2">Source videos</h3>
@@ -757,18 +757,18 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor, campa
 
             return (
               <li key={r.editor?.user_id} className="border-2 border-black rounded-lg overflow-hidden" data-testid={`lb-row-${r.rank}`}>
-                <div className="flex items-center gap-4 p-3 flex-wrap sm:flex-nowrap" style={{ background: bg, color: fg }}>
-                  <span className="font-display font-black text-2xl w-10">#{r.rank}</span>
-                  <img src={r.editor?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor?.name}`} className="w-9 h-9 rounded-full border-2 border-black" alt="" />
+                <div className="flex items-center gap-4 p-3 flex-wrap sm:flex-nowrap min-w-0" style={{ background: bg, color: fg }}>
+                  <span className="font-display font-black text-2xl w-10 shrink-0">#{r.rank}</span>
+                  <img src={r.editor?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor?.name}`} className="w-9 h-9 rounded-full border-2 border-black shrink-0" alt="" />
                   <div className="flex-1 min-w-0">
-                    <p className="font-bold truncate">{r.editor?.name} {isMe && <span className="font-mono text-[10px]">(YOU)</span>}</p>
+                    <p className="font-bold truncate">{r.editor?.name} {isMe && <span className="font-mono text-[10px] shrink-0">(YOU)</span>}</p>
                     <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                       <p className="font-mono text-[10px] opacity-80">{r.clips_submitted} clips</p>
                       {chLabel && (
                         <a href={ch.url || (ch.handle ? `https://youtube.com/@${ch.handle}` : "#")}
                            target="_blank" rel="noreferrer"
                            onClick={(e) => e.stopPropagation()}
-                           className="oc-chip inline-flex items-center gap-1"
+                           className="oc-chip inline-flex items-center gap-1 shrink-0"
                            style={{ background: chipBg, color: "#2CFF05", fontSize: "0.6rem" }}
                            data-testid={`lb-channel-${r.rank}`}>
                           <Youtube size={10}/> {chLabel}
@@ -779,13 +779,13 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor, campa
                   </div>
                   
                   {/* Expected Earnings & OCV */}
-                  <div className="text-right min-w-[100px]">
+                  <div className="text-right min-w-[100px] shrink-0">
                     <p className="font-display font-black text-xl leading-tight">₹{fmt(payoutAmountVal)}</p>
                     <p className="font-mono text-[10px] opacity-80">{fmt(r.total_ocv)} OCV</p>
                   </div>
 
                   {/* Contribution */}
-                  <div className="text-right min-w-[120px] border-l border-current/20 pl-3">
+                  <div className="text-right min-w-[120px] border-l border-current/20 pl-3 shrink-0">
                     <span className="font-mono text-[9px] opacity-80 block uppercase leading-none">Contribution</span>
                     <span className="font-display font-black text-sm">{contrib.toFixed(1)}%</span>
                     <p className="font-mono text-[9px] tracking-tight mt-0.5 leading-none">{getUnicodeBar(contrib)}</p>
@@ -797,8 +797,8 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor, campa
                   <div className="bg-[#FAF0FF] border-t border-black p-3 text-sm text-black">
                     {r.payout_status === "PAID" ? (
                       <div className="flex items-center gap-2 text-[#2CFF05] bg-black p-2 rounded">
-                        <Check size={16} strokeWidth={3} />
-                        <span className="font-mono text-[11px] font-bold">PAID VIA {isUpi ? "UPI" : "BANK WIRE"} (UTR: {r.payment_reference})</span>
+                        <Check size={16} strokeWidth={3} className="shrink-0" />
+                        <span className="font-mono break-all text-[11px] font-bold select-all">PAID VIA {isUpi ? "UPI" : "BANK WIRE"} (UTR: {r.payment_reference})</span>
                       </div>
                     ) : (
                       <>
@@ -812,7 +812,7 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor, campa
                                 </div>
                                 <div className="mt-1">
                                   <span className="text-[#2D2D2D] block text-[9px] uppercase">UPI ID</span>
-                                  <strong className="break-all text-sm font-bold text-[#BF00FF]">
+                                  <strong className="font-mono break-all text-xs select-all font-bold text-[#BF00FF]">
                                     {r.editor?.bank_details?.upi_id || r.editor?.upi_id || r.editor?.payout_upi || "—"}
                                   </strong>
                                 </div>
