@@ -421,12 +421,34 @@ export const SubmissionHeatmap = ({ clips = [], theme = "light", t, weeklySubmis
     return { current: currentStreak, longest: Math.max(longestStreak, currentStreak) };
   }, [clips]);
 
+  const getContributionLevel = (count) => {
+    return count === 0 ? 0 : count <= 2 ? 1 : count <= 5 ? 2 : count <= 9 ? 3 : 4;
+  };
+
+  const LEVEL_CLASSES = {
+    0: "bg-[#161b22] border border-[#21262d]/40",
+    1: "bg-[#0e4429] border border-[#0e4429]",
+    2: "bg-[#006d32] border border-[#006d32]",
+    3: "bg-[#26a641] border border-[#26a641]",
+    4: "bg-[#39d353] border border-[#39d353] shadow-[0_0_6px_rgba(57,211,83,0.35)]",
+  };
+
+  const LEVEL_HEX = {
+    0: "#161b22",
+    1: "#0e4429",
+    2: "#006d32",
+    3: "#26a641",
+    4: "#39d353",
+  };
+
   const getColorClass = (count) => {
-    if (count === 0) return "bg-zinc-100 border border-zinc-200/50";
-    if (count === 1) return "bg-[#06b6d4]/25 border border-[#06b6d4]/10";
-    if (count === 2) return "bg-[#06b6d4]/55 border border-[#06b6d4]/30";
-    if (count === 3) return "bg-[#06b6d4] border border-[#06b6d4]/50";
-    return "bg-[#a5f3fc] shadow-[0_0_8px_rgba(6,182,212,0.6)] border border-[#a5f3fc]";
+    const level = getContributionLevel(count);
+    return LEVEL_CLASSES[level];
+  };
+
+  const getColorHex = (count) => {
+    const level = getContributionLevel(count);
+    return LEVEL_HEX[level];
   };
 
   return (
@@ -479,6 +501,7 @@ export const SubmissionHeatmap = ({ clips = [], theme = "light", t, weeklySubmis
                       <div
                         key={dIdx}
                         className={`w-[10px] h-[10px] rounded-[2px] transition-colors cursor-pointer shrink-0 ${getColorClass(count)}`}
+                        style={{ backgroundColor: getColorHex(count) }}
                         onMouseEnter={(e) => {
                           const rect = e.currentTarget.getBoundingClientRect();
                           const containerRect = e.currentTarget.parentElement.parentElement.parentElement.parentElement.getBoundingClientRect();
@@ -511,23 +534,25 @@ export const SubmissionHeatmap = ({ clips = [], theme = "light", t, weeklySubmis
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/5 pt-2.5">
         <div className="flex items-center gap-3 text-[10px] font-mono text-gray-500 flex-wrap">
-          <span>Goal: <strong className="text-[#06b6d4]">{weeklySubmissions}/{weeklyGoal}</strong></span>
+          <span>Goal: <strong className="text-[#39d353]">{weeklySubmissions}/{weeklyGoal}</strong></span>
           <span className="text-purple-600">· {nearestDeadline}</span>
         </div>
 
         <div className="flex items-center gap-1.5 text-[9px] font-mono text-gray-500 shrink-0">
           <span>Less</span>
-          <div className="w-[8px] h-[8px] rounded-[1px] bg-zinc-100 border border-zinc-200/50" />
-          <div className="w-[8px] h-[8px] rounded-[1px] bg-[#06b6d4]/25" />
-          <div className="w-[8px] h-[8px] rounded-[1px] bg-[#06b6d4]/55" />
-          <div className="w-[8px] h-[8px] rounded-[1px] bg-[#06b6d4]" />
-          <div className="w-[8px] h-[8px] rounded-[1px] bg-[#a5f3fc]" />
+          <div className="w-[8px] h-[8px] rounded-[1px] bg-[#161b22] border border-[#21262d]/40" style={{ backgroundColor: "#161b22" }} />
+          <div className="w-[8px] h-[8px] rounded-[1px] bg-[#0e4429] border border-[#0e4429]" style={{ backgroundColor: "#0e4429" }} />
+          <div className="w-[8px] h-[8px] rounded-[1px] bg-[#006d32] border border-[#006d32]" style={{ backgroundColor: "#006d32" }} />
+          <div className="w-[8px] h-[8px] rounded-[1px] bg-[#26a641] border border-[#26a641]" style={{ backgroundColor: "#26a641" }} />
+          <div className="w-[8px] h-[8px] rounded-[1px] bg-[#39d353] border border-[#39d353]" style={{ backgroundColor: "#39d353" }} />
           <span>More</span>
         </div>
       </div>
     </div>
   );
 };
+
+export const ContributionHeatmap = SubmissionHeatmap;
 
 // ===== Main Unified Profile View =====
 export const ProfileView = ({ data, editable = false, theme = "light", onReload, setUser }) => {
