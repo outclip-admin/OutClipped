@@ -149,18 +149,18 @@ export default function Campaigns() {
           <h2 className="font-display text-3xl font-black mt-2">₹ {fmt(platformStats.activeBountyPools)}</h2>
         </div>
         {/* Metric 3 */}
-        <div className="oc-card bg-gradient-to-br from-[#BF00FF] to-[#9900CC] border-2 border-black rounded-2xl p-5 text-white shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] flex flex-col justify-between">
-          <span className="font-mono text-[9px] tracking-[0.25em] uppercase font-bold text-white/80">TOP EARNERS (LIFETIME)</span>
+        <div className="oc-card bg-white border-2 border-black rounded-2xl p-5 text-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] flex flex-col justify-between">
+          <span className="font-mono text-[9px] tracking-[0.25em] uppercase font-bold text-neutral-500">TOP EARNERS (LIFETIME)</span>
           <div className="mt-2 space-y-1">
             {platformStats.topEarners.length > 0 ? (
               platformStats.topEarners.map((e, idx) => (
                 <div key={idx} className="flex items-center justify-between text-xs font-mono">
-                  <span className="truncate max-w-[150px]">#{e.rank} @{e.username}</span>
-                  <span className="font-bold text-[#2CFF05]">{Number(e.ocv).toFixed(1)} OCV</span>
+                  <span className="truncate max-w-[150px] text-neutral-900 font-medium">#{e.rank} @{e.username}</span>
+                  <span className="font-bold text-[#00a3ff]">{Number(e.ocv).toFixed(1)} OCV</span>
                 </div>
               ))
             ) : (
-              <p className="text-xs font-mono opacity-80">Loading top clippers...</p>
+              <p className="text-xs font-mono text-neutral-500">Loading top clippers...</p>
             )}
           </div>
         </div>

@@ -15,15 +15,18 @@ const fmtDate = (iso) => {
          d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
 };
 
-const Stat = ({ label, value, bg, color, tid, children, className = "" }) => (
-  <div className={`oc-card oc-card-offset relative overflow-visible ${className}`} style={{ background: bg, color, borderColor: "#000" }} data-testid={tid}>
-    <div className="relative z-10">
-      <p className="font-mono text-[10px] tracking-[0.25em] uppercase opacity-80">{label}</p>
-      <p className="font-display text-4xl md:text-5xl font-black mt-2">{value}</p>
+const Stat = ({ label, value, bg, color, tid, children, className = "" }) => {
+  const isDark = color === "#fff" || bg === "#2D2D2D" || bg === "#BF00FF";
+  return (
+    <div className={`oc-card oc-card-offset relative overflow-visible ${className}`} style={{ background: bg, color, borderColor: "#000" }} data-testid={tid}>
+      <div className="relative z-10">
+        <p className={`font-mono text-[10px] tracking-[0.25em] uppercase ${isDark ? "text-neutral-400 font-bold" : "opacity-80 font-bold"}`}>{label}</p>
+        <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${isDark ? "text-white text-neutral-100 font-semibold" : ""}`}>{value}</p>
+      </div>
+      {children}
     </div>
-    {children}
-  </div>
-);
+  );
+};
 
 export default function Dashboard() {
   const [data, setData] = useState(null);
