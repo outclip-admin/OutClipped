@@ -41,7 +41,7 @@ export default function Leaderboard() {
         }
       })
       .catch(err => {
-        console.error(err);
+        console.warn("Failed to load rankings:", err?.message || err);
         setError("Failed to load rankings. Please try again.");
       })
       .finally(() => {

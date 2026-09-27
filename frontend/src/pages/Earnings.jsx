@@ -84,7 +84,7 @@ export default function Earnings() {
         setConfirmBankAccountNumber(res.bank_account_number || "");
       }
     } catch (e) {
-      console.error(e);
+      console.warn("Earnings load error:", e?.message || e);
       setError("Failed to load earnings data. Please try again.");
     } finally {
       if (timer5000.current) clearTimeout(timer5000.current);

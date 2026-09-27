@@ -91,7 +91,7 @@ export function PublicProfile() {
         }
       })
       .catch(e => {
-        console.error(e);
+        console.warn("Profile load failed:", e?.message || e);
         setErr("not found");
       })
       .finally(() => {
@@ -197,7 +197,7 @@ export default function Profile() {
         }
       })
       .catch(err => {
-        console.error(err);
+        console.warn("Profile load failed:", err?.message || err);
         setError("Failed to load profile. Please try again.");
       })
       .finally(() => {

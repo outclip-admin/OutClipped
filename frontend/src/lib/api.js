@@ -1,20 +1,15 @@
 import axios from "axios";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || process.env.REACT_APP_API_URL || "http://localhost:8000";
-export const API_BASE = `${BACKEND_URL}/api`;
-
-export const api = axios.create({
-  baseURL: API_BASE,
-  withCredentials: true,
-});
-
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("session_token");
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+const getBackendUrl = () => {
+  const envUrl = process.env.REACT_APP_BACKEND_URL || process.env.REACT_APP_API_URL;
+  if (envUrl && envUrl.trim() !== "") {
+    return envUrl.trim().replace(/\/+$/, "");
   }
-  return config;
-});
+  return "http://localhost:8000";
+};
+
+export const BACKEND_URL = getBackendUrl();
+export const API_BASE = BACKEND_URL.endsWith("/api") ? BACKEND_URL : `${BACKEND_URL}/api`;
 
 // ── In-Memory Fast Cache & Deduplication ─────────────────────────────────────
 const _CACHE = new Map();
@@ -33,14 +28,42 @@ export function clearApiCache(prefix = "") {
   }
 }
 
-// Invalidate on mutations
-api.interceptors.response.use((response) => {
-  const method = response.config?.method?.toLowerCase();
-  if (["post", "put", "patch", "delete"].includes(method)) {
-    clearApiCache();
-  }
-  return response;
+export const api = axios.create({
+  baseURL: API_BASE,
+  withCredentials: true,
+  timeout: 15000,
+  headers: {
+    "Content-Type": "application/json",
+  },
 });
+
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem("session_token");
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// Invalidate on mutations
+api.interceptors.response.use(
+  (response) => {
+    const method = response.config?.method?.toLowerCase();
+    if (["post", "put", "patch", "delete"].includes(method)) {
+      clearApiCache();
+    }
+    return response;
+  },
+  (error) => {
+    if (error.code === "ERR_NETWORK" || !error.response) {
+      console.warn(
+        `[API] Network Error / Unreachable: ${error.config?.baseURL || ""}${error.config?.url || ""}`,
+        error.message
+      );
+    }
+    return Promise.reject(error);
+  }
+);
 
 export async function cachedGet(url, config = {}, ttlMs = DEFAULT_TTL_MS) {
   const cacheKey = `${url}?${JSON.stringify(config.params || {})}`;
@@ -229,4 +252,16 @@ export const markAllNotificationsRead = () => api.post("/notifications/read-all"
 export const saveUpiDetails = (upi_id) => api.post("/wallet/save-upi", { upi_id }).then(r => r.data);
 export const adminGetPendingPayouts = () => api.get("/admin/pending-payouts").then(r => r.data);
 export const adminSettlePayout = (payout_id, bank_utr) => api.post("/admin/settle-payout", { payout_id, bank_utr }).then(r => r.data);
+
+// Creator Wallet Helpers
+export const creatorWalletSummary = () => cachedGet("/dashboard/creator", {}, 10000).then(data => ({
+  balance: data?.wallet_balance || 0,
+  total_spend: data?.total_spend || 0,
+  in_escrow: data?.in_escrow || 0,
+  pending_payouts: data?.pending_payouts || 0,
+})).catch(() => ({ balance: 0, total_spend: 0, in_escrow: 0, pending_payouts: 0 }));
+export const walletTransactions = () => cachedGet("/wallet/withdrawals", {}, 10000).catch(() => []);
+export const addFunds = (amount) => api.post("/wallet/manual-deposit", { amount }).then(r => r.data);
+export const createPaymentOrder = (data) => api.post("/payments/create-order", data).then(r => r.data).catch(() => ({}));
+export const verifyPaymentSignature = (data) => api.post("/payments/verify", data).then(r => r.data).catch(() => ({}));
 

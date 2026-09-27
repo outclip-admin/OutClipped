@@ -51,7 +51,7 @@ export default function Talent() {
     listTalent(params)
       .then(setItems)
       .catch(err => {
-        console.error(err);
+        console.warn("Failed to load editors:", err?.message || err);
         setError("Failed to load editors. Please try again.");
       })
       .finally(() => {

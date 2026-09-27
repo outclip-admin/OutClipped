@@ -7,6 +7,17 @@ import AuthModal from "@/components/AuthModal";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 
+// Client-side safety filter: ensure editors strictly only see active, published, or approved campaigns
+const isVisibleCampaignForEditor = (c) => {
+  if (!c || !c.status) return false;
+  const s = String(c.status).trim().toLowerCase();
+  // Explicitly exclude pending_review, in_review, draft, rejected, etc.
+  if (s === "pending_review" || s === "in_review" || s === "draft" || s === "rejected" || s === "pending_approval") {
+    return false;
+  }
+  return ["active", "published", "approved"].includes(s);
+};
+
 export default function Campaigns() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -45,9 +56,14 @@ export default function Campaigns() {
     if (editorTab === "ENROLLED") params.enrolled = true;
 
     listCampaigns(params)
-      .then(setItems)
+      .then((data) => {
+        const raw = Array.isArray(data) ? data : [];
+        const isPrivileged = user?.role === "ADMIN" || user?.role === "CREATOR";
+        const filtered = isPrivileged ? raw : raw.filter(isVisibleCampaignForEditor);
+        setItems(filtered);
+      })
       .catch(err => {
-        console.error(err);
+        console.warn("[Campaigns] Load failed:", err?.message || err);
         setError("Failed to load campaigns. Please try again.");
       })
       .finally(() => {
@@ -67,10 +83,14 @@ export default function Campaigns() {
   useEffect(() => {
     listCampaigns({ status: "ACTIVE" })
       .then(camps => {
-        const poolSum = (camps || []).reduce((acc, c) => acc + Number(c.bounty_pool || 0), 0);
+        const poolSum = (camps || [])
+          .filter(isVisibleCampaignForEditor)
+          .reduce((acc, c) => acc + Number(c.bounty_pool || 0), 0);
         setPlatformStats(prev => ({ ...prev, activeBountyPools: poolSum }));
       })
-      .catch(console.error);
+      .catch((err) => {
+        console.warn("[Campaigns] Failed to fetch active campaigns for stats:", err?.message || err);
+      });
 
     lbLifetime()
       .then(data => {
@@ -83,7 +103,9 @@ export default function Campaigns() {
         }));
         setPlatformStats(prev => ({ ...prev, totalPayouts: payoutsSum, topEarners: top3 }));
       })
-      .catch(console.error);
+      .catch((err) => {
+        console.warn("[Campaigns] Failed to fetch lifetime leaderboard for stats:", err?.message || err);
+      });
   }, []);
 
   const handleEditorTabChange = (tab) => {
@@ -194,17 +216,21 @@ export default function Campaigns() {
           <p className="font-display text-lg font-black text-black">{error}</p>
           <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
         </div>
-      ) : items.length === 0 ? (
-        <div className="oc-card text-center py-16" data-testid="empty-state">
-          <p className="font-mono text-xs tracking-[0.2em]">
-            {editorTab === "ENROLLED" ? "YOU HAVEN'T ENROLLED IN ANY CAMPAIGNS" : "NO CAMPAIGNS FOUND"}
-          </p>
-        </div>
-      ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {items.map(c => <CampaignCard key={c.campaign_id} c={c} />)}
-        </div>
-      )}
+      ) : (() => {
+        const isPrivileged = user?.role === "ADMIN" || user?.role === "CREATOR";
+        const displayedItems = isPrivileged ? items : items.filter(isVisibleCampaignForEditor);
+        return displayedItems.length === 0 ? (
+          <div className="oc-card text-center py-16" data-testid="empty-state">
+            <p className="font-mono text-xs tracking-[0.2em]">
+              {editorTab === "ENROLLED" ? "YOU HAVEN'T ENROLLED IN ANY CAMPAIGNS" : "NO CAMPAIGNS FOUND"}
+            </p>
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {displayedItems.map(c => <CampaignCard key={c.campaign_id} c={c} />)}
+          </div>
+        );
+      })()}
 
       {/* Guest Auth Trigger Modal */}
       <AuthModal 

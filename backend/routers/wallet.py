@@ -409,15 +409,20 @@ async def list_withdrawals(
     authorization: Optional[str] = Header(None)
 ):
     user = await get_current_user(request, session_token, authorization)
-    resp = (
-        supabase.table("withdrawals")
-        .select("*")
-        .eq("user_id", user["user_id"])
-        .order("created_at", desc=True)
-        .limit(200)
-        .execute()
-    )
-    docs = resp.data or []
+    docs = []
+    try:
+        resp = (
+            supabase.table("withdrawals")
+            .select("*")
+            .eq("user_id", user["user_id"])
+            .order("created_at", desc=True)
+            .limit(200)
+            .execute()
+        )
+        docs = resp.data or []
+    except Exception as e:
+        logger.warning(f"Could not load withdrawals from Supabase: {e}")
+        docs = []
     
     try:
         tx_resp = (
@@ -458,22 +463,32 @@ async def get_earnings(
     if user.get("role") != "EDITOR":
         raise HTTPException(403, "Editor account required")
         
-    parts_resp = (
-        supabase.table("participations")
-        .select("*, campaign:campaigns(title, status, bounty_pool)")
-        .eq("editor_id", user["user_id"])
-        .execute()
-    )
-    parts = parts_resp.data or []
+    parts = []
+    try:
+        parts_resp = (
+            supabase.table("participations")
+            .select("*, campaign:campaigns(title, status, bounty_pool)")
+            .eq("editor_id", user["user_id"])
+            .execute()
+        )
+        parts = parts_resp.data or []
+    except Exception as e:
+        logger.warning(f"Could not load participations from Supabase: {e}")
+        parts = []
 
-    clips_resp = (
-        supabase.table("clips")
-        .select("campaign_id")
-        .eq("editor_id", user["user_id"])
-        .eq("is_deleted", False)
-        .execute()
-    )
-    clips = clips_resp.data or []
+    clips = []
+    try:
+        clips_resp = (
+            supabase.table("clips")
+            .select("campaign_id")
+            .eq("editor_id", user["user_id"])
+            .eq("is_deleted", False)
+            .execute()
+        )
+        clips = clips_resp.data or []
+    except Exception as e:
+        logger.warning(f"Could not load clips from Supabase: {e}")
+        clips = []
     submitted_campaign_ids = {c["campaign_id"] for c in clips if c.get("campaign_id")}
 
     filtered_parts = []

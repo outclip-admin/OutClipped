@@ -10,7 +10,8 @@ from fastapi import APIRouter, Request, Response, HTTPException, Cookie, Header
 from deps import (
     supabase, logger, get_current_user, clean_doc, new_id, now_iso,
     EMERGENT_AUTH_SESSION_URL, SetRoleIn, UpdateProfileIn, FeaturedClipIn, IS_DEV,
-    invalidate_user_session_cache
+    invalidate_user_session_cache, save_local_user, get_local_user_by_email,
+    get_local_user_by_id, get_local_user_by_username, save_local_session, get_local_session
 )
 
 router = APIRouter(prefix="/api", tags=["auth"])
@@ -26,23 +27,31 @@ BADGES = [
 
 async def compute_badges(user_id: str, clips: Optional[list] = None, parts: Optional[list] = None):
     if clips is None:
-        clips_resp = (
-            supabase.table("clips")
-            .select("*")
-            .eq("editor_id", user_id)
-            .eq("is_deleted", False)
-            .execute()
-        )
-        clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+        try:
+            clips_resp = (
+                supabase.table("clips")
+                .select("*")
+                .eq("editor_id", user_id)
+                .eq("is_deleted", False)
+                .execute()
+            )
+            clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+        except Exception as e:
+            logger.warning(f"compute_badges clips query failed: {e}")
+            clips = []
 
     if parts is None:
-        parts_resp = (
-            supabase.table("participations")
-            .select("*")
-            .eq("editor_id", user_id)
-            .execute()
-        )
-        parts = parts_resp.data if hasattr(parts_resp, "data") else parts_resp.get("data", [])
+        try:
+            parts_resp = (
+                supabase.table("participations")
+                .select("*")
+                .eq("editor_id", user_id)
+                .execute()
+            )
+            parts = parts_resp.data if hasattr(parts_resp, "data") else parts_resp.get("data", [])
+        except Exception as e:
+            logger.warning(f"compute_badges parts query failed: {e}")
+            parts = []
 
     earned = set()
     if clips:
@@ -74,11 +83,19 @@ async def compute_badges(user_id: str, clips: Optional[list] = None, parts: Opti
 
 async def build_public_profile(user: dict) -> dict:
     user_id = user["user_id"]
-    clips_resp = supabase.table("clips").select("*").eq("editor_id", user_id).eq("is_deleted", False).execute()
-    clips = clips_resp.data or []
+    try:
+        clips_resp = supabase.table("clips").select("*").eq("editor_id", user_id).eq("is_deleted", False).execute()
+        clips = clips_resp.data or []
+    except Exception as e:
+        logger.warning(f"build_public_profile clips query failed: {e}")
+        clips = []
 
-    parts_resp = supabase.table("participations").select("*, campaign:campaigns(*)").eq("editor_id", user_id).execute()
-    parts = parts_resp.data or []
+    try:
+        parts_resp = supabase.table("participations").select("*, campaign:campaigns(*)").eq("editor_id", user_id).execute()
+        parts = parts_resp.data or []
+    except Exception as e:
+        logger.warning(f"build_public_profile parts query failed: {e}")
+        parts = []
 
     badges = await compute_badges(user_id, clips=clips, parts=parts)
     doc = clean_doc(dict(user))
@@ -115,16 +132,26 @@ async def auth_session(request: Request, response: Response):
     data = r.json()
     email = data["email"]
     logger.debug(f"DEBUG AUTH: Logging in user email={email}")
-    existing_resp = supabase.table("users").select("*").eq("email", email).execute()
-    existing = existing_resp.data[0] if existing_resp.data else None
+    existing = None
+    try:
+        existing_resp = supabase.table("users").select("*").eq("email", email).execute()
+        existing = existing_resp.data[0] if existing_resp.data else None
+    except Exception as e:
+        logger.warning(f"Supabase lookup user by email failed, falling back to local: {e}")
+        existing = get_local_user_by_email(email)
+
     if existing:
         user = existing
-        supabase.table("users").update({
-            "name": data.get("name"),
-            "avatar_url": data.get("picture")
-        }).eq("user_id", user["user_id"]).execute()
-        user["name"] = data.get("name")
-        user["avatar_url"] = data.get("picture")
+        user["name"] = data.get("name") or user.get("name")
+        user["avatar_url"] = data.get("picture") or user.get("avatar_url")
+        try:
+            supabase.table("users").update({
+                "name": user["name"],
+                "avatar_url": user["avatar_url"]
+            }).eq("user_id", user["user_id"]).execute()
+        except Exception as e:
+            logger.warning(f"Supabase update user failed: {e}")
+        save_local_user(user)
     else:
         user = {
             "user_id": new_id("user"),
@@ -143,16 +170,26 @@ async def auth_session(request: Request, response: Response):
             "payout_upi": "",
             "created_at": now_iso(),
         }
-        supabase.table("users").insert(user).execute()
+        try:
+            supabase.table("users").insert(user).execute()
+        except Exception as e:
+            logger.warning(f"Supabase insert user failed: {e}")
+        save_local_user(user)
+
     token = data["session_token"]
     logger.debug(f"DEBUG AUTH: Generated session token={token}")
     expires = datetime.now(timezone.utc) + timedelta(days=7)
-    supabase.table("sessions").insert({
-        "session_token": token,
-        "user_id": user["user_id"],
-        "expires_at": expires.isoformat(),
-        "created_at": now_iso(),
-    }).execute()
+    try:
+        supabase.table("sessions").insert({
+            "session_token": token,
+            "user_id": user["user_id"],
+            "expires_at": expires.isoformat(),
+            "created_at": now_iso(),
+        }).execute()
+    except Exception as e:
+        logger.warning(f"Supabase insert session failed: {e}")
+    save_local_session(token, user["user_id"], expires.isoformat())
+
     response.set_cookie(
         "session_token",
         token,
@@ -172,7 +209,10 @@ async def auth_logout(
     session_token: Optional[str] = Cookie(None)
 ):
     if session_token:
-        supabase.table("sessions").delete().eq("session_token", session_token).execute()
+        try:
+            supabase.table("sessions").delete().eq("session_token", session_token).execute()
+        except Exception:
+            pass
     response.delete_cookie(
         "session_token",
         path="/",
@@ -200,9 +240,13 @@ async def set_role(
     user = await get_current_user(request, session_token, authorization)
     if payload.role not in ("EDITOR", "CREATOR"):
         raise HTTPException(400, "Invalid role. Must be EDITOR or CREATOR.")
-    supabase.table("users").update({"role": payload.role}).eq("user_id", user["user_id"]).execute()
-    invalidate_user_session_cache(user_id=user["user_id"])
+    try:
+        supabase.table("users").update({"role": payload.role}).eq("user_id", user["user_id"]).execute()
+    except Exception as e:
+        logger.warning(f"Supabase update role failed: {e}")
     user["role"] = payload.role
+    save_local_user(user)
+    invalidate_user_session_cache(user_id=user["user_id"])
     return clean_doc(user)
 
 @router.put("/auth/profile")
@@ -215,17 +259,25 @@ async def update_profile(
     user = await get_current_user(request, session_token, authorization)
     upd = {k: v for k, v in payload.model_dump(exclude_none=True).items()}
     if "username" in upd and upd["username"] != user.get("username"):
-        dup = supabase.table("users").select("user_id").eq("username", upd["username"]).neq("user_id", user["user_id"]).execute()
-        if dup.data:
-            raise HTTPException(400, "Username already taken")
+        try:
+            dup = supabase.table("users").select("user_id").eq("username", upd["username"]).neq("user_id", user["user_id"]).execute()
+            if dup.data:
+                raise HTTPException(400, "Username already taken")
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"Supabase check username failed: {e}")
     if "bio" in upd and len(upd["bio"]) > 160:
         raise HTTPException(400, "Bio too long (max 160)")
     if upd:
-        supabase.table("users").update(upd).eq("user_id", user["user_id"]).execute()
+        try:
+            supabase.table("users").update(upd).eq("user_id", user["user_id"]).execute()
+        except Exception as e:
+            logger.warning(f"Supabase update profile failed: {e}")
+        user.update(upd)
+        save_local_user(user)
         invalidate_user_session_cache(user_id=user["user_id"])
-    user2_resp = supabase.table("users").select("*").eq("user_id", user["user_id"]).execute()
-    user2 = user2_resp.data[0] if user2_resp.data else {}
-    return clean_doc(user2)
+    return clean_doc(user)
 
 @router.post("/profile/featured-clips")
 async def add_featured_clip(
@@ -241,7 +293,12 @@ async def add_featured_clip(
     item = dict(payload.model_dump())
     item["id"] = new_id("fc")
     fc.append(item)
-    supabase.table("users").update({"featured_clips": fc}).eq("user_id", user["user_id"]).execute()
+    try:
+        supabase.table("users").update({"featured_clips": fc}).eq("user_id", user["user_id"]).execute()
+    except Exception as e:
+        logger.warning(f"Supabase update featured_clips failed: {e}")
+    user["featured_clips"] = fc
+    save_local_user(user)
     return item
 
 @router.delete("/profile/featured-clips/{clip_id}")
@@ -253,7 +310,12 @@ async def remove_featured_clip(
 ):
     user = await get_current_user(request, session_token, authorization)
     fc = [c for c in (user.get("featured_clips") or []) if c.get("id") != clip_id]
-    supabase.table("users").update({"featured_clips": fc}).eq("user_id", user["user_id"]).execute()
+    try:
+        supabase.table("users").update({"featured_clips": fc}).eq("user_id", user["user_id"]).execute()
+    except Exception as e:
+        logger.warning(f"Supabase update featured_clips failed: {e}")
+    user["featured_clips"] = fc
+    save_local_user(user)
     return {"ok": True}
 
 @router.get("/profile/me/full")
@@ -267,8 +329,14 @@ async def my_full_profile(
 
 @router.get("/profile/by-username/{username}")
 async def profile_by_username(username: str):
-    resp = supabase.table("users").select("*").eq("username", username).execute()
-    user = resp.data[0] if resp.data else None
+    user = None
+    try:
+        resp = supabase.table("users").select("*").eq("username", username).execute()
+        user = resp.data[0] if resp.data else None
+    except Exception as e:
+        logger.warning(f"Supabase query profile by username failed: {e}")
+    if not user:
+        user = get_local_user_by_username(username)
     if not user:
         raise HTTPException(404, "User not found")
     public_profile = await build_public_profile(user)
@@ -285,8 +353,14 @@ async def profile_by_username(username: str):
 
 @router.get("/profile/by-id/{user_id}")
 async def profile_by_id(user_id: str):
-    resp = supabase.table("users").select("*").eq("user_id", user_id).execute()
-    user = resp.data[0] if resp.data else None
+    user = None
+    try:
+        resp = supabase.table("users").select("*").eq("user_id", user_id).execute()
+        user = resp.data[0] if resp.data else None
+    except Exception as e:
+        logger.warning(f"Supabase query profile by id failed: {e}")
+    if not user:
+        user = get_local_user_by_id(user_id)
     if not user:
         raise HTTPException(404, "User not found")
     public_profile = await build_public_profile(user)
@@ -303,8 +377,14 @@ async def profile_by_id(user_id: str):
 
 @router.get("/users/{user_id}")
 async def get_user_by_id(user_id: str):
-    resp = supabase.table("users").select("*").eq("user_id", user_id).execute()
-    user = resp.data[0] if resp.data else None
+    user = None
+    try:
+        resp = supabase.table("users").select("*").eq("user_id", user_id).execute()
+        user = resp.data[0] if resp.data else None
+    except Exception as e:
+        logger.warning(f"Supabase get_user_by_id failed: {e}")
+    if not user:
+        user = get_local_user_by_id(user_id)
     if not user:
         raise HTTPException(404, "User not found")
     return clean_doc(user)

@@ -26,13 +26,43 @@ export default function CreatorWallet() {
   const [txs, setTxs] = useState([]);
   const [filter, setFilter] = useState("ALL");
   const [showAdd, setShowAdd] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  const load = () => Promise.all([creatorWalletSummary().then(setSummary), walletTransactions().then(setTxs)]);
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [sum, t] = await Promise.all([
+        creatorWalletSummary().catch(() => ({ balance: 0, total_spend: 0, in_escrow: 0, pending_payouts: 0 })),
+        walletTransactions().catch(() => [])
+      ]);
+      setSummary(sum || { balance: 0, total_spend: 0, in_escrow: 0, pending_payouts: 0 });
+      setTxs(t || []);
+    } catch (err) {
+      console.error("Failed to load creator wallet:", err);
+      setError("Failed to load wallet data. Please check your connection and try again.");
+      setSummary({ balance: 0, total_spend: 0, in_escrow: 0, pending_payouts: 0 });
+      setTxs([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => { load(); }, []);
 
   const filtered = filter === "ALL" ? txs : txs.filter(t => t.type === filter);
 
-  if (!summary) return <p className="font-mono text-sm oc-pulse">LOADING…</p>;
+  if (loading && !summary) return <p className="font-mono text-sm oc-pulse p-8">LOADING…</p>;
+
+  if (error && !summary) {
+    return (
+      <div className="oc-card text-center py-12 border-2 border-black">
+        <p className="font-display text-lg font-black">{error}</p>
+        <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+      </div>
+    );
+  }
 
   return (
     <div data-testid="creator-wallet-page">

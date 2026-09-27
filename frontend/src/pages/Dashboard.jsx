@@ -55,12 +55,12 @@ export default function Dashboard() {
           ]);
           setData({ ...profileData, ...dashData, dashboard: dashData, all_clips: clipsData });
         } catch (e) {
-          console.error(e);
+          console.warn("Failed to load dashboard details:", e?.message || e);
           setError("Failed to load dashboard data. Please try again.");
         }
       })
       .catch(err => {
-        console.error(err);
+        console.warn("Failed to load dashboard data:", err?.message || err);
         setError("Failed to load dashboard data. Please try again.");
       })
       .finally(() => {

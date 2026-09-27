@@ -113,8 +113,9 @@ export default function Landing() {
   useEffect(() => {
     // Fetch active campaigns (status = ACTIVE)
     listCampaigns({ status: "ACTIVE" }).then((data) => {
-      // Ensure we have an array
-      const campaigns = Array.isArray(data) ? data : [];
+      // Ensure we have an array and only active/approved campaigns
+      const raw = Array.isArray(data) ? data : [];
+      const campaigns = raw.filter(c => ["active", "published", "approved"].includes(String(c?.status).trim().toLowerCase()));
       setLiveCampaigns(campaigns);
     });
   }, []);

@@ -315,37 +315,68 @@ async def list_campaigns(
     session_token: Optional[str] = Cookie(None),
     authorization: Optional[str] = Header(None)
 ):
+    caller_id = None
+    caller_role = None
+    try:
+        user = await get_current_user(request, session_token, authorization)
+        caller_id = user.get("user_id")
+        caller_role = user.get("role")
+    except Exception:
+        pass
+
+    is_admin = caller_role == "ADMIN"
+    is_creator = caller_role == "CREATOR"
+    is_editor_or_guest = caller_role == "EDITOR" or not caller_role
+
+    EXCLUDED_EDITOR_STATUSES = {"pending_review", "in_review", "draft", "rejected", "pending_approval", "cancelled"}
+    ALLOWED_EDITOR_STATUSES = {"active", "published", "approved"}
+
     query = supabase.table("campaigns").select("*")
 
     if status:
-        if status in ("DRAFT", "PENDING_APPROVAL", "REJECTED", "CANCELLED"):
-            user_role = None
-            try:
-                user = await get_current_user(request, session_token, authorization)
-                user_role = user.get("role")
-            except Exception:
-                pass
-            if user_role not in ("ADMIN", "CREATOR"):
+        status_clean = str(status).strip().lower()
+        if is_editor_or_guest:
+            # Explicitly exclude / filter out campaigns with status in ('pending_review', 'in_review', 'draft', 'rejected')
+            if status_clean in EXCLUDED_EDITOR_STATUSES:
                 raise HTTPException(403, "Access denied")
-        if status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED"):
-            query = query.eq("status", "DRAFT").eq("escrow_order_id", status)
+            if status_clean not in ALLOWED_EDITOR_STATUSES:
+                return []
+            query = query.in_("status", [status, status.upper(), status.lower(), status.capitalize()])
+        elif is_creator and not is_admin:
+            if status_clean in ("pending_review", "in_review", "draft", "rejected", "pending_approval", "cancelled"):
+                query = query.eq("creator_id", caller_id)
+            if status.upper() in ("PENDING_APPROVAL", "REJECTED", "CANCELLED"):
+                query = query.eq("status", "DRAFT").eq("escrow_order_id", status.upper())
+            else:
+                query = query.eq("status", status)
         else:
-            query = query.eq("status", status)
+            if status.upper() in ("PENDING_APPROVAL", "REJECTED", "CANCELLED"):
+                query = query.eq("status", "DRAFT").eq("escrow_order_id", status.upper())
+            else:
+                query = query.eq("status", status)
+    else:
+        if is_editor_or_guest:
+            # Ensure the query strictly returns campaigns with status in ('active', 'published', 'approved')
+            query = query.in_("status", ["ACTIVE", "active", "PUBLISHED", "published", "APPROVED", "approved"])
 
     if content_type:
         query = query.eq("content_type", content_type)
 
     if mine:
-        user = await get_current_user(request, session_token, authorization)
-        query = query.eq("creator_id", user["user_id"])
+        if not caller_id:
+            user = await get_current_user(request, session_token, authorization)
+            caller_id = user.get("user_id")
+        query = query.eq("creator_id", caller_id)
 
     enrolled_campaign_ids: Optional[list] = None
     if enrolled:
-        user = await get_current_user(request, session_token, authorization)
+        if not caller_id:
+            user = await get_current_user(request, session_token, authorization)
+            caller_id = user.get("user_id")
         parts_resp = (
             supabase.table("participations")
             .select("campaign_id")
-            .eq("editor_id", user["user_id"])
+            .eq("editor_id", caller_id)
             .execute()
         )
         enrolled_campaign_ids = [
@@ -363,34 +394,39 @@ async def list_campaigns(
     elif sort_by == "newest":
         query = query.order("created_at", desc=True)
 
-    result = query.execute()
-    docs = result.data or []
+    docs = []
+    try:
+        result = query.execute()
+        docs = result.data or []
+    except Exception as e:
+        logger.warning(f"Database query failed in list_campaigns: {e}")
+        docs = []
+
     docs = map_db_campaigns(docs)
     if status == "DRAFT":
         docs = [d for d in docs if d.get("status") == "DRAFT"]
 
-    caller_id = None
-    caller_role = None
-    try:
-        user = await get_current_user(request, session_token, authorization)
-        caller_id = user.get("user_id")
-        caller_role = user.get("role")
-    except Exception:
-        pass
-
     filtered_docs = []
     for d in docs:
-        d_status = d.get("status")
+        d_status = str(d.get("status", "")).strip().lower()
         d_creator_id = d.get("creator_id")
-        if d_status in ("DRAFT", "PENDING_APPROVAL", "REJECTED"):
-            if caller_role == "ADMIN" or (caller_role == "CREATOR" and caller_id == d_creator_id):
+
+        if d_status in ("pending_review", "in_review"):
+            # Only allow creators who own the campaign or admins to view campaigns in 'pending_review' status
+            if is_admin or (is_creator and caller_id == d_creator_id):
+                filtered_docs.append(d)
+        elif d_status in ("draft", "rejected", "pending_approval", "cancelled", "paused"):
+            if is_admin or (is_creator and caller_id == d_creator_id):
                 filtered_docs.append(d)
         else:
-            if caller_role == "EDITOR" or not caller_role:
-                if d_status in ("ACTIVE", "PENDING_REVIEW", "SETTLING", "COMPLETED", "CANCELLED", "AWAITING_FUNDING") or (enrolled and d.get("campaign_id") in (enrolled_campaign_ids or [])):
+            if is_editor_or_guest:
+                # Ensure strictly in ('active', 'published', 'approved')
+                # and explicitly exclude ('pending_review', 'in_review', 'draft', 'rejected')
+                if d_status in ALLOWED_EDITOR_STATUSES and d_status not in EXCLUDED_EDITOR_STATUSES:
                     filtered_docs.append(d)
             else:
                 filtered_docs.append(d)
+
     docs = filtered_docs
     if not docs:
         return []
@@ -477,12 +513,13 @@ async def get_campaign(
         pass
 
     status = campaign.get("status", "DRAFT")
-    if status in ("DRAFT", "PENDING_APPROVAL", "REJECTED"):
+    status_lower = str(status).strip().lower()
+    if status_lower in ("pending_review", "in_review", "draft", "pending_approval", "rejected", "cancelled", "paused"):
         if caller_role != "ADMIN" and (caller_role != "CREATOR" or caller_id != campaign.get("creator_id")):
             raise HTTPException(403, "Access denied")
     else:
         if caller_role == "EDITOR" or not caller_role:
-            if status not in ("ACTIVE", "PENDING_REVIEW", "SETTLING", "COMPLETED", "CANCELLED", "AWAITING_FUNDING"):
+            if status_lower not in ("active", "published", "approved"):
                 raise HTTPException(403, "Access denied")
 
     creator_resp = (
@@ -1553,23 +1590,29 @@ async def leaderboard_lifetime(
     except Exception:
         pass
 
-    users_resp = (
-        supabase.table("users")
-        .select("*")
-        .eq("role", "EDITOR")
-        .limit(1000)
-        .execute()
-    )
-    users = users_resp.data or []
+    users = []
+    clips = []
+    try:
+        users_resp = (
+            supabase.table("users")
+            .select("*")
+            .eq("role", "EDITOR")
+            .limit(1000)
+            .execute()
+        )
+        users = users_resp.data or []
 
-    clips_resp = (
-        supabase.table("clips")
-        .select("editor_id,ocv")
-        .eq("is_deleted", False)
-        .limit(10000)
-        .execute()
-    )
-    clips = clips_resp.data or []
+        clips_resp = (
+            supabase.table("clips")
+            .select("editor_id,ocv")
+            .eq("is_deleted", False)
+            .limit(10000)
+            .execute()
+        )
+        clips = clips_resp.data or []
+    except Exception as e:
+        logger.warning(f"Failed to fetch data in leaderboard_lifetime: {e}")
+        return {"rankings": [], "user_ranking": None}
 
     editor_ocvs = {}
     for c in clips:
@@ -1625,23 +1668,29 @@ async def leaderboard_monthly(
         pass
 
     start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    clips_resp = (
-        supabase.table("clips")
-        .select("editor_id,points,submitted_at,ocv")
-        .gte("submitted_at", start.isoformat())
-        .eq("is_deleted", False)
-        .execute()
-    )
-    clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
-    
-    users_resp = (
-        supabase.table("users")
-        .select("*")
-        .eq("role", "EDITOR")
-        .limit(1000)
-        .execute()
-    )
-    users = users_resp.data or []
+    clips = []
+    users = []
+    try:
+        clips_resp = (
+            supabase.table("clips")
+            .select("editor_id,points,submitted_at,ocv")
+            .gte("submitted_at", start.isoformat())
+            .eq("is_deleted", False)
+            .execute()
+        )
+        clips = clips_resp.data if hasattr(clips_resp, "data") else clips_resp.get("data", [])
+        
+        users_resp = (
+            supabase.table("users")
+            .select("*")
+            .eq("role", "EDITOR")
+            .limit(1000)
+            .execute()
+        )
+        users = users_resp.data or []
+    except Exception as e:
+        logger.warning(f"Failed to fetch data in leaderboard_monthly: {e}")
+        return {"rankings": [], "user_ranking": None}
 
     editor_stats = {}
     for clip in clips:
@@ -2042,14 +2091,20 @@ async def talent(
     min_retention: float = 0.0,
     sort_by: str = "elo_desc"
 ):
-    users_resp = (
-        supabase.table("users")
-        .select("*")
-        .eq("role", "EDITOR")
-        .limit(500)
-        .execute()
-    )
-    users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", [])
+    users = []
+    try:
+        users_resp = (
+            supabase.table("users")
+            .select("*")
+            .eq("role", "EDITOR")
+            .limit(500)
+            .execute()
+        )
+        users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", [])
+    except Exception as e:
+        logger.warning(f"Failed to fetch users in talent: {e}")
+        return []
+
     if not users:
         return []
 
