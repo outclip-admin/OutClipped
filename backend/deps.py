@@ -60,6 +60,12 @@ def campaign_ocv_value(bounty_pool: float, target_ocv: float) -> float:
         return 0.0
     return bounty_pool / target_ocv
 
+from services.settlement import (
+    calculate_editor_payout,
+    calculate_campaign_settlement_distribution,
+    get_campaign_max_payout_cap,
+)
+
 # ---------------- Storage (Async via httpx) ----------------
 _storage_key: Optional[str] = None
 

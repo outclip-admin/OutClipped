@@ -13,6 +13,11 @@ from deps import (
     enrich_campaign_ocv_metrics, add_notification, CampaignStatusIn, WithdrawalStatusIn,
     ApprovalDecisionIn, FundingDecisionIn, PayEditorIn
 )
+from services.settlement import (
+    calculate_editor_payout,
+    calculate_campaign_settlement_distribution,
+    get_campaign_max_payout_cap,
+)
 
 router = APIRouter(prefix="/api", tags=["admin"])
 
@@ -854,6 +859,7 @@ async def admin_get_settlement_workspace(
     total_campaign_ocv = sum(float(cl.get("ocv") or 0.0) for cl in active_clips)
     camp["total_ocv"] = round(total_campaign_ocv, 2)
     bounty = float(camp.get("bounty_pool") or 0.0)
+    max_cap = get_campaign_max_payout_cap(camp)
     camp["target_ocv"] = bounty * 10.0
     camp["completion_pct"] = round((total_campaign_ocv / camp["target_ocv"] * 100.0), 2) if camp["target_ocv"] > 0 else 0.0
     
@@ -889,7 +895,13 @@ async def admin_get_settlement_workspace(
         elif review_status == "REJECTED":
             rejected_count += 1
             
-        expected_reward = round(ed_ocv, 2)
+        expected_reward = calculate_editor_payout(
+            editor_valid_ocv=ed_ocv,
+            total_campaign_ocv=total_campaign_ocv,
+            campaign_bounty_pool=bounty,
+            max_payout_cap=max_cap,
+            editor_id=ed_id
+        )
         contribution_pct = round((ed_ocv / total_campaign_ocv * 100.0), 2) if total_campaign_ocv > 0 else 0.0
         
         rejection_reason = part.get("rejection_reason")
@@ -1091,9 +1103,9 @@ async def admin_finalize_settlement(
         ed_id = cl["editor_id"]
         editor_ocv[ed_id] = editor_ocv.get(ed_id, 0.0) + float(cl.get("ocv") or 0.0)
         
+    total_campaign_ocv = sum(editor_ocv.values())
     bounty = float(campaign.get("bounty_pool") or 0.0)
-    target_ocv = bounty * 10.0
-    ocv_val = campaign_ocv_value(bounty, target_ocv)
+    max_cap = get_campaign_max_payout_cap(campaign)
     
     approved_list = []
     rejected_list = []
@@ -1105,7 +1117,13 @@ async def admin_finalize_settlement(
         
         if review_st == "APPROVED":
             ed_ocv = editor_ocv.get(ed_id, 0.0)
-            amount = round(ed_ocv, 2)
+            amount = calculate_editor_payout(
+                editor_valid_ocv=ed_ocv,
+                total_campaign_ocv=total_campaign_ocv,
+                campaign_bounty_pool=bounty,
+                max_payout_cap=max_cap,
+                editor_id=ed_id
+            )
             approved_list.append({
                 "editor_id": ed_id,
                 "participation_id": p["participation_id"],

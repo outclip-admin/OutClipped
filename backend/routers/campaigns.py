@@ -21,6 +21,11 @@ from deps import (
     YOUTUBE_API_KEY, APP_NAME
 )
 from ocv_calculator import calculate_ocv_metrics
+from services.settlement import (
+    calculate_editor_payout,
+    calculate_campaign_settlement_distribution,
+    get_campaign_max_payout_cap,
+)
 
 router = APIRouter(prefix="/api", tags=["campaigns"])
 
@@ -90,7 +95,7 @@ async def recompute_campaign(campaign_id: str):
         .eq("campaign_id", campaign_id) \
         .execute()
 
-    camp_resp = supabase.table("campaigns").select("status, bounty_pool, creator_id, title").eq("campaign_id", campaign_id).single().execute()
+    camp_resp = supabase.table("campaigns").select("*").eq("campaign_id", campaign_id).single().execute()
     camp_data = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
     if camp_data and camp_data.get("status") == "ACTIVE":
         bounty = float(camp_data.get("bounty_pool") or 0.0)
@@ -148,12 +153,21 @@ async def recompute_campaign(campaign_id: str):
     sorted_parts = sorted(editor_ocv.items(), key=lambda x: x[1], reverse=True)
     rank_map = {eid: r for r, (eid, _) in enumerate(sorted_parts, start=1)}
 
+    camp_bounty_val = float((camp_data or {}).get("bounty_pool") or 0.0)
+    max_cap = get_campaign_max_payout_cap(camp_data)
+
     for eid in all_editor_ids:
         ed_ocv = editor_ocv.get(eid, 0.0)
         pts = editor_points.get(eid, 0.0)
         rank = rank_map.get(eid)
         share_pct = (ed_ocv / total_ocv * 100) if total_ocv > 0 else 0.0
-        payout_inr = round(ed_ocv, 2)
+        payout_inr = calculate_editor_payout(
+            editor_valid_ocv=ed_ocv,
+            total_campaign_ocv=total_ocv,
+            campaign_bounty_pool=camp_bounty_val,
+            max_payout_cap=max_cap,
+            editor_id=eid
+        )
         try:
             supabase.table("participations") \
                 .update({
@@ -204,13 +218,17 @@ async def complete_campaign_and_credit_wallets(campaign_id: str) -> dict:
         total_campaign_ocv += ocv
 
     bounty_pool_val = float(campaign.get("bounty_pool") or 0.0)
-    net_pool = bounty_pool_val
-    target_ocv_val = bounty_pool_val * 10.0
-    ocv_val = campaign_ocv_value(bounty_pool_val, target_ocv_val)
+    max_cap = get_campaign_max_payout_cap(campaign)
     payouts = []
 
     for editor_id, ocv in editor_ocv.items():
-        amount = round(min(ocv * ocv_val, net_pool), 2)
+        amount = calculate_editor_payout(
+            editor_valid_ocv=ocv,
+            total_campaign_ocv=total_campaign_ocv,
+            campaign_bounty_pool=bounty_pool_val,
+            max_payout_cap=max_cap,
+            editor_id=editor_id
+        )
         ocv_generated = round(ocv, 2)
         
         supabase.table("participations").update({
@@ -1479,20 +1497,14 @@ async def leaderboard_campaign(
 
     camp_resp = (
         supabase.table("campaigns")
-        .select("bounty_pool,total_points")
+        .select("*")
         .eq("campaign_id", campaign_id)
         .single()
         .execute()
     )
     camp = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
-    if camp:
-        camp_bounty = float(camp.get("bounty_pool") or 0.0)
-        camp_target_ocv = camp_bounty * 10.0
-        camp_ocv_val = campaign_ocv_value(camp_bounty, camp_target_ocv)
-    else:
-        camp_bounty = 0.0
-        camp_target_ocv = 0.0
-        camp_ocv_val = 0.0
+    camp_bounty = float((camp or {}).get("bounty_pool") or 0.0)
+    max_cap = get_campaign_max_payout_cap(camp)
 
     all_clips_resp = (
         supabase.table("clips")
@@ -1557,6 +1569,13 @@ async def leaderboard_campaign(
         best = max(clips, key=lambda x: x.get("points", 0), default=None)
         total_ocv = sum(float(c.get("ocv") or 0.0) for c in clips)
         share = (total_ocv / total_campaign_ocv) if total_campaign_ocv > 0 else 0.0
+        projected_payout = calculate_editor_payout(
+            editor_valid_ocv=total_ocv,
+            total_campaign_ocv=total_campaign_ocv,
+            campaign_bounty_pool=camp_bounty,
+            max_payout_cap=max_cap,
+            editor_id=p.get("editor_id")
+        )
 
         out.append(
             {
@@ -1567,8 +1586,8 @@ async def leaderboard_campaign(
                 "clips_submitted": len(clips),
                 "best_clip": {"points": best["points"], "views": best["views"]} if best else None,
                 "reward_share_pct": round(share * 100, 2),
-                "projected_payout": round(total_ocv, 2),
-                "projected_payout_inr": round(total_ocv, 2),
+                "projected_payout": projected_payout,
+                "projected_payout_inr": projected_payout,
                 "participation_id": p.get("participation_id"),
                 "payout_status": "PAID" if p.get("payout_status") == "COMPLETED" else "PENDING",
                 "payout_amount": p.get("payout_amount"),
@@ -1812,8 +1831,17 @@ async def dashboard(request: Request,
             my_campaign_clips = [c for c in clips if c.get("campaign_id") == campaign["campaign_id"]]
             my_clips = len(my_campaign_clips)
             total_ocv = sum(float(c.get("ocv") or 0.0) for c in my_campaign_clips)
+            bounty_val = float(campaign.get("bounty_pool") or 0.0)
+            camp_total_ocv = float(campaign.get("current_ocv") or campaign.get("total_ocv") or 0.0)
+            max_cap = get_campaign_max_payout_cap(campaign)
 
-            estimated_payout = round(total_ocv, 2)
+            estimated_payout = calculate_editor_payout(
+                editor_valid_ocv=total_ocv,
+                total_campaign_ocv=camp_total_ocv if camp_total_ocv > 0 else total_ocv,
+                campaign_bounty_pool=bounty_val,
+                max_payout_cap=max_cap,
+                editor_id=p.get("editor_id")
+            )
 
             p_enriched = dict(p)
             p_enriched["total_ocv"] = round(total_ocv, 2)
