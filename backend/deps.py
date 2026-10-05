@@ -60,6 +60,12 @@ def campaign_ocv_value(bounty_pool: float, target_ocv: float) -> float:
         return 0.0
     return bounty_pool / target_ocv
 
+from services.settlement import (
+    calculate_editor_payout,
+    calculate_campaign_settlement_distribution,
+    get_campaign_max_payout_cap,
+)
+
 # ---------------- Storage (Async via httpx) ----------------
 _storage_key: Optional[str] = None
 
@@ -533,32 +539,147 @@ def invalidate_user_session_cache(token: Optional[str] = None, user_id: Optional
     else:
         _USER_SESSION_CACHE.clear()
 
+# ---------------- Local SQLite Cache / Fallback Store ----------------
+import sqlite3
+import json
+
+LOCAL_DB_PATH = ROOT_DIR / "local_dev.db"
+
+def _init_local_db():
+    try:
+        with sqlite3.connect(LOCAL_DB_PATH) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS local_users (
+                    user_id TEXT PRIMARY KEY,
+                    email TEXT UNIQUE,
+                    data TEXT
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS local_sessions (
+                    session_token TEXT PRIMARY KEY,
+                    user_id TEXT,
+                    expires_at TEXT
+                )
+            """)
+            conn.commit()
+    except Exception as e:
+        logger.warning(f"Local db init failed: {e}")
+
+_init_local_db()
+
+def save_local_user(user: dict):
+    try:
+        user_id = user.get("user_id")
+        email = user.get("email")
+        data_str = json.dumps(user)
+        with sqlite3.connect(LOCAL_DB_PATH) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO local_users (user_id, email, data) VALUES (?, ?, ?)",
+                (user_id, email, data_str)
+            )
+            conn.commit()
+    except Exception as e:
+        logger.warning(f"save_local_user failed: {e}")
+
+def get_local_user_by_email(email: str) -> Optional[dict]:
+    try:
+        with sqlite3.connect(LOCAL_DB_PATH) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT data FROM local_users WHERE email = ?", (email,))
+            row = cursor.fetchone()
+            if row:
+                return json.loads(row[0])
+    except Exception as e:
+        logger.warning(f"get_local_user_by_email failed: {e}")
+    return None
+
+def get_local_user_by_id(user_id: str) -> Optional[dict]:
+    try:
+        with sqlite3.connect(LOCAL_DB_PATH) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT data FROM local_users WHERE user_id = ?", (user_id,))
+            row = cursor.fetchone()
+            if row:
+                return json.loads(row[0])
+    except Exception as e:
+        logger.warning(f"get_local_user_by_id failed: {e}")
+    return None
+
+def get_local_user_by_username(username: str) -> Optional[dict]:
+    try:
+        with sqlite3.connect(LOCAL_DB_PATH) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT data FROM local_users")
+            rows = cursor.fetchall()
+            for r in rows:
+                user = json.loads(r[0])
+                if user.get("username") == username:
+                    return user
+    except Exception as e:
+        logger.warning(f"get_local_user_by_username failed: {e}")
+    return None
+
+def save_local_session(token: str, user_id: str, expires_at: str):
+    try:
+        with sqlite3.connect(LOCAL_DB_PATH) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO local_sessions (session_token, user_id, expires_at) VALUES (?, ?, ?)",
+                (token, user_id, expires_at)
+            )
+            conn.commit()
+    except Exception as e:
+        logger.warning(f"save_local_session failed: {e}")
+
+def get_local_session(token: str) -> Optional[dict]:
+    try:
+        with sqlite3.connect(LOCAL_DB_PATH) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT user_id FROM local_sessions WHERE session_token = ?", (token,))
+            row = cursor.fetchone()
+            if row:
+                return get_local_user_by_id(row[0])
+    except Exception as e:
+        logger.warning(f"get_local_session failed: {e}")
+    return None
+
 def _fetch_user_by_token(token: str) -> Optional[dict]:
-    sess_resp = (
-        supabase.table("sessions")
-        .select("*")
-        .eq("session_token", token)
-        .maybe_single()
-        .execute()
-    )
-    if not sess_resp or not sess_resp.data:
-        return None
+    try:
+        sess_resp = (
+            supabase.table("sessions")
+            .select("*")
+            .eq("session_token", token)
+            .maybe_single()
+            .execute()
+        )
+        if sess_resp and sess_resp.data:
+            user_resp = (
+                supabase.table("users")
+                .select("*")
+                .eq("user_id", sess_resp.data["user_id"])
+                .maybe_single()
+                .execute()
+            )
+            if user_resp and user_resp.data:
+                user = dict(user_resp.data)
+                user["wallet_balance"] = float(user.get("wallet_balance") or 0.0)
+                user["total_earnings"] = float(user.get("total_earnings") or 0.0)
+                user["total_withdrawn"] = float(user.get("total_withdrawn") or 0.0)
+                save_local_user(user)
+                save_local_session(token, user["user_id"], sess_resp.data.get("expires_at", ""))
+                return user
+    except Exception as e:
+        logger.warning(f"Supabase session lookup failed: {e}")
 
-    user_resp = (
-        supabase.table("users")
-        .select("*")
-        .eq("user_id", sess_resp.data["user_id"])
-        .maybe_single()
-        .execute()
-    )
-    if not user_resp or not user_resp.data:
-        return None
+    # Fallback to local session store
+    local_user = get_local_session(token)
+    if local_user:
+        local_user["wallet_balance"] = float(local_user.get("wallet_balance") or 0.0)
+        local_user["total_earnings"] = float(local_user.get("total_earnings") or 0.0)
+        local_user["total_withdrawn"] = float(local_user.get("total_withdrawn") or 0.0)
+        return local_user
 
-    user = dict(user_resp.data)
-    user["wallet_balance"] = float(user.get("wallet_balance") or 0.0)
-    user["total_earnings"] = float(user.get("total_earnings") or 0.0)
-    user["total_withdrawn"] = float(user.get("total_withdrawn") or 0.0)
-    return user
+    return None
 
 async def get_current_user(request: Request,
                            session_token: Optional[str] = Cookie(None),
@@ -623,6 +744,8 @@ class StartYouTubeVerificationIn(BaseModel):
 class CashoutIn(BaseModel):
     amount: float
     simulate_failure: Optional[bool] = None
+    payout_method: Optional[str] = None
+    payout_details: Optional[dict] = None
 
 class CampaignStatusIn(BaseModel):
     status: str

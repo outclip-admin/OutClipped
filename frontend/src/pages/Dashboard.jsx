@@ -15,15 +15,18 @@ const fmtDate = (iso) => {
          d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
 };
 
-const Stat = ({ label, value, bg, color, tid, children, className = "" }) => (
-  <div className={`oc-card oc-card-offset relative overflow-visible ${className}`} style={{ background: bg, color, borderColor: "#000" }} data-testid={tid}>
-    <div className="relative z-10">
-      <p className="font-mono text-[10px] tracking-[0.25em] uppercase opacity-80">{label}</p>
-      <p className="font-display text-4xl md:text-5xl font-black mt-2">{value}</p>
+const Stat = ({ label, value, bg, color, tid, children, className = "" }) => {
+  const isDark = color === "#fff" || bg === "#2D2D2D" || bg === "#BF00FF";
+  return (
+    <div className={`oc-card oc-card-offset relative overflow-visible ${className}`} style={{ background: bg, color, borderColor: "#000" }} data-testid={tid}>
+      <div className="relative z-10">
+        <p className={`font-mono text-[10px] tracking-[0.25em] uppercase ${isDark ? "text-neutral-400 font-bold" : "opacity-80 font-bold"}`}>{label}</p>
+        <p className={`font-display text-4xl md:text-5xl font-black mt-2 ${isDark ? "text-white text-neutral-100 font-semibold" : ""}`}>{value}</p>
+      </div>
+      {children}
     </div>
-    {children}
-  </div>
-);
+  );
+};
 
 export default function Dashboard() {
   const [data, setData] = useState(null);
@@ -55,12 +58,12 @@ export default function Dashboard() {
           ]);
           setData({ ...profileData, ...dashData, dashboard: dashData, all_clips: clipsData });
         } catch (e) {
-          console.error(e);
+          console.warn("Failed to load dashboard details:", e?.message || e);
           setError("Failed to load dashboard data. Please try again.");
         }
       })
       .catch(err => {
-        console.error(err);
+        console.warn("Failed to load dashboard data:", err?.message || err);
         setError("Failed to load dashboard data. Please try again.");
       })
       .finally(() => {
@@ -176,10 +179,10 @@ const EditorDash = ({ data, onReload }) => {
           <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-5">
             {active_campaigns.map(({ campaign, participation, my_clips }) => (
               <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
-                 className="oc-card hover:translate-y-[-2px] transition-transform border-[#2CFF05]" data-testid={`active-camp-${campaign.campaign_id}`}>
-                <div className="flex items-start justify-between">
-                  <h4 className="font-display text-xl font-black">{campaign.title}</h4>
-                  <span className="oc-chip" style={{ background: "#2CFF05", color: "#000" }}>#{participation?.rank || "—"}</span>
+                 className="oc-card hover:translate-y-[-2px] transition-transform border-[#2CFF05] flex flex-col justify-between w-full max-w-full overflow-hidden" data-testid={`active-camp-${campaign.campaign_id}`}>
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <h4 className="font-display text-xl font-black break-words [overflow-wrap:anywhere] line-clamp-2 min-w-0 flex-1" title={campaign.title}>{campaign.title}</h4>
+                  <span className="oc-chip shrink-0" style={{ background: "#2CFF05", color: "#000" }}>#{participation?.rank || "—"}</span>
                 </div>
                 <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
@@ -199,10 +202,10 @@ const EditorDash = ({ data, onReload }) => {
           <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-5">
             {pending_review_campaigns.map(({ campaign, participation, my_clips }) => (
               <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
-                 className="oc-card hover:translate-y-[-2px] transition-transform border-[#E5A93C]" data-testid={`pending-camp-${campaign.campaign_id}`}>
-                <div className="flex items-start justify-between">
-                  <h4 className="font-display text-xl font-black">{campaign.title}</h4>
-                  <span className="oc-chip" style={{ background: "#E5A93C", color: "#000" }}>#{participation?.rank || "—"}</span>
+                 className="oc-card hover:translate-y-[-2px] transition-transform border-[#E5A93C] flex flex-col justify-between w-full max-w-full overflow-hidden" data-testid={`pending-camp-${campaign.campaign_id}`}>
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <h4 className="font-display text-xl font-black break-words [overflow-wrap:anywhere] line-clamp-2 min-w-0 flex-1" title={campaign.title}>{campaign.title}</h4>
+                  <span className="oc-chip shrink-0" style={{ background: "#E5A93C", color: "#000" }}>#{participation?.rank || "—"}</span>
                 </div>
                 <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
@@ -222,10 +225,10 @@ const EditorDash = ({ data, onReload }) => {
           <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-5">
             {completed_campaigns.map(({ campaign, participation, my_clips }) => (
               <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
-                 className="oc-card hover:translate-y-[-2px] transition-transform border-black" data-testid={`completed-camp-${campaign.campaign_id}`}>
-                <div className="flex items-start justify-between">
-                  <h4 className="font-display text-xl font-black">{campaign.title}</h4>
-                  <span className="oc-chip" style={{ background: "#000", color: "#2CFF05" }}>#{participation?.rank || "—"}</span>
+                 className="oc-card hover:translate-y-[-2px] transition-transform border-black flex flex-col justify-between w-full max-w-full overflow-hidden" data-testid={`completed-camp-${campaign.campaign_id}`}>
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <h4 className="font-display text-xl font-black break-words [overflow-wrap:anywhere] line-clamp-2 min-w-0 flex-1" title={campaign.title}>{campaign.title}</h4>
+                  <span className="oc-chip shrink-0" style={{ background: "#000", color: "#2CFF05" }}>#{participation?.rank || "—"}</span>
                 </div>
                 <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
@@ -289,12 +292,12 @@ const CreatorDash = ({ data, navigate }) => {
             <div className="space-y-3">
               {my_campaigns.map(c => (
                 <a key={c.campaign_id} href={`/app/campaigns/${c.campaign_id}`}
-                   className="flex items-center justify-between p-4 border-2 border-black rounded-lg hover:bg-[#2CFF05] transition-colors group">
-                  <div>
-                    <p className="font-display text-lg font-black">{c.title}</p>
-                    <p className="font-mono text-[10px] text-[#2D2D2D] tracking-[0.2em] mt-1">{c.status} · {c.content_type}</p>
+                   className="flex items-center justify-between p-4 border-2 border-black rounded-lg hover:bg-[#2CFF05] transition-colors group gap-3 min-w-0">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-display text-lg font-black truncate">{c.title}</p>
+                    <p className="font-mono text-[10px] text-[#2D2D2D] tracking-[0.2em] mt-1 truncate">{c.status} · {c.content_type}</p>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <p className="font-display font-black text-2xl">₹{fmt(c.bounty_pool)}</p>
                     <p className="font-mono text-[10px] text-[#2D2D2D]">BOUNTY</p>
                   </div>
@@ -307,16 +310,16 @@ const CreatorDash = ({ data, navigate }) => {
           {top_editors.length === 0 ? <p className="font-mono text-xs tracking-[0.2em] py-8 text-center">NO DATA YET</p> :
             <ol className="space-y-3">
               {top_editors.map((t, i) => (
-                <li key={t.editor.user_id} className="flex items-center gap-3 p-3 rounded-lg"
+                <li key={t.editor.user_id} className="flex items-center gap-3 p-3 rounded-lg min-w-0"
                     style={{ background: i === 0 ? "#2CFF05" : i === 1 ? "#BF00FF" : "#2D2D2D", color: i === 0 ? "#000" : "#fff" }}>
-                  <span className="font-display font-black text-2xl">#{i + 1}</span>
+                  <span className="font-display font-black text-2xl shrink-0">#{i + 1}</span>
                   <img src={t.editor.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${t.editor.name}`}
-                       className="w-9 h-9 rounded-full border-2 border-black" alt="" />
+                       className="w-9 h-9 rounded-full border-2 border-black shrink-0" alt="" />
                   <div className="flex-1 min-w-0">
                     <p className="font-bold truncate">{t.editor.name}</p>
                     <p className="font-mono text-[10px] opacity-80">{fmtOcv(t.ocv)} OCV</p>
                   </div>
-                  <ArrowUpRight size={18} />
+                  <ArrowUpRight size={18} className="shrink-0" />
                 </li>
               ))}
             </ol>}

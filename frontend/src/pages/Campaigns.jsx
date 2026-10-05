@@ -7,6 +7,17 @@ import AuthModal from "@/components/AuthModal";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 
+// Client-side safety filter: ensure editors strictly only see active, published, or approved campaigns
+const isVisibleCampaignForEditor = (c) => {
+  if (!c || !c.status) return false;
+  const s = String(c.status).trim().toLowerCase();
+  // Explicitly exclude pending_review, in_review, draft, rejected, etc.
+  if (s === "pending_review" || s === "in_review" || s === "draft" || s === "rejected" || s === "pending_approval") {
+    return false;
+  }
+  return ["active", "published", "approved"].includes(s);
+};
+
 export default function Campaigns() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -45,9 +56,14 @@ export default function Campaigns() {
     if (editorTab === "ENROLLED") params.enrolled = true;
 
     listCampaigns(params)
-      .then(setItems)
+      .then((data) => {
+        const raw = Array.isArray(data) ? data : [];
+        const isPrivileged = user?.role === "ADMIN" || user?.role === "CREATOR";
+        const filtered = isPrivileged ? raw : raw.filter(isVisibleCampaignForEditor);
+        setItems(filtered);
+      })
       .catch(err => {
-        console.error(err);
+        console.warn("[Campaigns] Load failed:", err?.message || err);
         setError("Failed to load campaigns. Please try again.");
       })
       .finally(() => {
@@ -67,10 +83,14 @@ export default function Campaigns() {
   useEffect(() => {
     listCampaigns({ status: "ACTIVE" })
       .then(camps => {
-        const poolSum = (camps || []).reduce((acc, c) => acc + Number(c.bounty_pool || 0), 0);
+        const poolSum = (camps || [])
+          .filter(isVisibleCampaignForEditor)
+          .reduce((acc, c) => acc + Number(c.bounty_pool || 0), 0);
         setPlatformStats(prev => ({ ...prev, activeBountyPools: poolSum }));
       })
-      .catch(console.error);
+      .catch((err) => {
+        console.warn("[Campaigns] Failed to fetch active campaigns for stats:", err?.message || err);
+      });
 
     lbLifetime()
       .then(data => {
@@ -83,7 +103,9 @@ export default function Campaigns() {
         }));
         setPlatformStats(prev => ({ ...prev, totalPayouts: payoutsSum, topEarners: top3 }));
       })
-      .catch(console.error);
+      .catch((err) => {
+        console.warn("[Campaigns] Failed to fetch lifetime leaderboard for stats:", err?.message || err);
+      });
   }, []);
 
   const handleEditorTabChange = (tab) => {
@@ -127,18 +149,18 @@ export default function Campaigns() {
           <h2 className="font-display text-3xl font-black mt-2">₹ {fmt(platformStats.activeBountyPools)}</h2>
         </div>
         {/* Metric 3 */}
-        <div className="oc-card bg-gradient-to-br from-[#BF00FF] to-[#9900CC] border-2 border-black rounded-2xl p-5 text-white shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] flex flex-col justify-between">
-          <span className="font-mono text-[9px] tracking-[0.25em] uppercase font-bold text-white/80">TOP EARNERS (LIFETIME)</span>
+        <div className="oc-card bg-white border-2 border-black rounded-2xl p-5 text-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] flex flex-col justify-between">
+          <span className="font-mono text-[9px] tracking-[0.25em] uppercase font-bold text-neutral-500">TOP EARNERS (LIFETIME)</span>
           <div className="mt-2 space-y-1">
             {platformStats.topEarners.length > 0 ? (
               platformStats.topEarners.map((e, idx) => (
                 <div key={idx} className="flex items-center justify-between text-xs font-mono">
-                  <span className="truncate max-w-[150px]">#{e.rank} @{e.username}</span>
-                  <span className="font-bold text-[#2CFF05]">{Number(e.ocv).toFixed(1)} OCV</span>
+                  <span className="truncate max-w-[150px] text-neutral-900 font-medium">#{e.rank} @{e.username}</span>
+                  <span className="font-bold text-[#00a3ff]">{Number(e.ocv).toFixed(1)} OCV</span>
                 </div>
               ))
             ) : (
-              <p className="text-xs font-mono opacity-80">Loading top clippers...</p>
+              <p className="text-xs font-mono text-neutral-500">Loading top clippers...</p>
             )}
           </div>
         </div>
@@ -194,17 +216,21 @@ export default function Campaigns() {
           <p className="font-display text-lg font-black text-black">{error}</p>
           <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
         </div>
-      ) : items.length === 0 ? (
-        <div className="oc-card text-center py-16" data-testid="empty-state">
-          <p className="font-mono text-xs tracking-[0.2em]">
-            {editorTab === "ENROLLED" ? "YOU HAVEN'T ENROLLED IN ANY CAMPAIGNS" : "NO CAMPAIGNS FOUND"}
-          </p>
-        </div>
-      ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {items.map(c => <CampaignCard key={c.campaign_id} c={c} />)}
-        </div>
-      )}
+      ) : (() => {
+        const isPrivileged = user?.role === "ADMIN" || user?.role === "CREATOR";
+        const displayedItems = isPrivileged ? items : items.filter(isVisibleCampaignForEditor);
+        return displayedItems.length === 0 ? (
+          <div className="oc-card text-center py-16" data-testid="empty-state">
+            <p className="font-mono text-xs tracking-[0.2em]">
+              {editorTab === "ENROLLED" ? "YOU HAVEN'T ENROLLED IN ANY CAMPAIGNS" : "NO CAMPAIGNS FOUND"}
+            </p>
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {displayedItems.map(c => <CampaignCard key={c.campaign_id} c={c} />)}
+          </div>
+        );
+      })()}
 
       {/* Guest Auth Trigger Modal */}
       <AuthModal 
@@ -230,20 +256,20 @@ const CampaignCard = ({ c }) => {
   const progress = c.progress_percentage !== undefined ? c.progress_percentage : 0;
 
   return (
-    <a href={`/campaigns/${c.campaign_id}`} className="oc-card hover:translate-y-[-3px] transition-all block w-full max-w-full overflow-hidden flex flex-col justify-between h-full" data-testid={`camp-card-${c.campaign_id}`}>
+    <a href={`/campaigns/${c.campaign_id}`} className="oc-card hover:translate-y-[-3px] transition-all block w-full max-w-full overflow-hidden flex flex-col justify-between h-full min-w-0" data-testid={`camp-card-${c.campaign_id}`}>
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <span className="oc-chip" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
-          <span className="oc-chip" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
+          <span className="oc-chip shrink-0" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
+          <span className="oc-chip shrink-0" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
         </div>
         
-        <h3 className="font-display text-2xl font-black leading-tight break-words">{c.title}</h3>
+        <h3 className="font-display text-2xl font-black leading-tight break-words break-all [overflow-wrap:anywhere] line-clamp-2" title={c.title}>{c.title}</h3>
         
         {c.creator && (
           <div className="flex items-center gap-2 mt-3 min-w-0">
             <img src={c.creator.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${c.creator.name}`}
                  className="w-6 h-6 rounded-full border border-black shrink-0" alt="" />
-            <p className="text-sm text-[#2D2D2D] truncate">{c.creator.name || c.creator.username}</p>
+            <p className="text-sm text-[#2D2D2D] truncate min-w-0 flex-1">{c.creator.name || c.creator.username}</p>
           </div>
         )}
         
@@ -253,7 +279,7 @@ const CampaignCard = ({ c }) => {
             <p className="font-display text-3xl font-black leading-none mt-1">₹{fmt(c.bounty_pool)}</p>
           </div>
           
-          <div className="flex-1 w-full min-w-[120px]">
+          <div className="flex-1 w-full min-w-0">
             <div className="flex items-center justify-between mb-1 text-[9px] font-mono text-[#2D2D2D]">
               <span>PROGRESS</span>
               <span className="font-bold">{progress.toFixed(0)}%</span>
@@ -266,13 +292,13 @@ const CampaignCard = ({ c }) => {
 
         {/* Live campaign details (OCV Rate and Target OCV / Views) */}
         <div className="mt-4 pt-3 border-t border-dashed border-gray-300 grid grid-cols-2 gap-3 text-[11px] font-mono">
-          <div>
-            <span className="text-gray-500 block text-[9px] tracking-wider uppercase">OCV RATE</span>
-            <span className="font-bold text-black">₹{(c.ocv_value || 0.10).toFixed(2)} / OCV</span>
+          <div className="min-w-0">
+            <span className="text-gray-500 block text-[9px] tracking-wider uppercase truncate">OCV RATE</span>
+            <span className="font-bold text-black truncate block">₹{(c.ocv_value || 0.10).toFixed(2)} / OCV</span>
           </div>
-          <div>
-            <span className="text-gray-500 block text-[9px] tracking-wider uppercase">TARGET OCV</span>
-            <span className="font-bold text-black">{fmt(c.target_ocv || (c.bounty_pool * 10))}</span>
+          <div className="min-w-0">
+            <span className="text-gray-500 block text-[9px] tracking-wider uppercase truncate">TARGET OCV</span>
+            <span className="font-bold text-black truncate block">{fmt(c.target_ocv || (c.bounty_pool * 10))}</span>
           </div>
         </div>
       </div>

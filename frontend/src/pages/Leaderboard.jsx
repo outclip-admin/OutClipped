@@ -41,7 +41,7 @@ export default function Leaderboard() {
         }
       })
       .catch(err => {
-        console.error(err);
+        console.warn("Failed to load rankings:", err?.message || err);
         setError("Failed to load rankings. Please try again.");
       })
       .finally(() => {
@@ -135,14 +135,14 @@ export default function Leaderboard() {
                 const palette = [{ bg: "#2CFF05", fg: "#000" }, { bg: "#BF00FF", fg: "#fff" }, { bg: "#2D2D2D", fg: "#fff" }][i];
                 const ocv = tab === "LIFETIME" ? r.lifetime_ocv : r.monthly_ocv;
                 return (
-                  <div key={r.editor.user_id} className="oc-card oc-card-offset" style={{ background: palette.bg, color: palette.fg }}
+                  <div key={r.editor.user_id} className="oc-card oc-card-offset w-full max-w-full overflow-hidden" style={{ background: palette.bg, color: palette.fg }}
                     data-testid={`podium-${i + 1}`}>
                     <p className="font-display font-black text-5xl">#{r.rank}</p>
-                    <div className="mt-4 flex items-center gap-3">
-                      <img src={r.editor.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor.name}`} className="w-12 h-12 rounded-full border-2 border-black" alt="" />
-                      <div className="min-w-0">
-                        <p className="font-bold truncate">{r.editor.name}</p>
-                        <p className="font-mono text-[10px] opacity-80 truncate">@{r.editor.username}</p>
+                    <div className="mt-4 flex items-center gap-3 min-w-0">
+                      <img src={r.editor.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor.name}`} className="w-12 h-12 rounded-full border-2 border-black shrink-0" alt="" />
+                      <div className="min-w-0 flex-1">
+                        <p className="font-bold truncate" title={r.editor.name}>{r.editor.name}</p>
+                        <p className="font-mono text-[10px] opacity-80 truncate" title={`@${r.editor.username}`}>@{r.editor.username}</p>
                       </div>
                     </div>
                     <div className="mt-4 space-y-1">
@@ -159,14 +159,14 @@ export default function Leaderboard() {
               const ocv = tab === "LIFETIME" ? r.lifetime_ocv : r.monthly_ocv;
               const isMe = r.editor?.user_id === user?.user_id;
               return (
-                <li key={r.editor.user_id} className="flex items-center gap-4 p-3 rounded-lg border-2 border-black"
+                <li key={r.editor.user_id} className="flex items-center gap-4 p-3 rounded-lg border-2 border-black min-w-0"
                   style={{ background: isMe ? "#000" : "#fff", color: isMe ? "#2CFF05" : "#000" }} data-testid={`lb-${r.rank}`}>
-                  <span className="font-display font-black text-2xl w-12">#{r.rank}</span>
-                  <img src={r.editor.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor.name}`} className="w-9 h-9 rounded-full border-2 border-black" alt="" />
+                  <span className="font-display font-black text-2xl w-12 shrink-0">#{r.rank}</span>
+                  <img src={r.editor.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor.name}`} className="w-9 h-9 rounded-full border-2 border-black shrink-0" alt="" />
                   <div className="flex-1 min-w-0">
-                    <p className="font-bold truncate">{r.editor.name} {isMe && <span className="font-mono text-[10px]">(YOU)</span>}</p>
+                    <p className="font-bold truncate" title={r.editor.name}>{r.editor.name} {isMe && <span className="font-mono text-[10px] shrink-0">(YOU)</span>}</p>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <p className="font-display font-black text-lg">{Number(ocv || 0).toFixed(2)} OCV</p>
                   </div>
                 </li>
@@ -179,10 +179,10 @@ export default function Leaderboard() {
       {/* Floating sticky card for the current logged-in editor */}
       {!loading && !error && userRanking && (
         <div 
-          className="sticky bottom-4 left-0 right-0 z-20 mt-6 sm:mt-8 shadow-2xl p-4 rounded-xl border-4 border-black bg-black text-[#2CFF05] flex items-center justify-between gap-4 transition-all w-full"
+          className="sticky bottom-4 left-0 right-0 z-20 mt-6 sm:mt-8 shadow-2xl p-4 rounded-xl border-4 border-black bg-black text-[#2CFF05] flex items-center justify-between gap-4 transition-all w-full max-w-full overflow-hidden"
           data-testid="sticky-my-rank"
         >
-          <div className="flex items-center gap-4 min-w-0">
+          <div className="flex items-center gap-4 min-w-0 flex-1">
             <span className="font-display font-black text-xl text-white shrink-0">
               {userRanking.rank ? `#${userRanking.rank}` : "Not Ranked Yet"}
             </span>
@@ -191,8 +191,8 @@ export default function Leaderboard() {
               className="w-10 h-10 rounded-full border-2 border-[#2CFF05] shrink-0" 
               alt="" 
             />
-            <div className="min-w-0">
-              <p className="font-bold text-white truncate">{userRanking.editor.name} <span className="font-mono text-[10px] text-[#2CFF05]">(YOU)</span></p>
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-white truncate">{userRanking.editor.name} <span className="font-mono text-[10px] text-[#2CFF05] shrink-0">(YOU)</span></p>
               <p className="font-mono text-[10px] text-[#888] truncate">@{userRanking.editor.username}</p>
             </div>
           </div>

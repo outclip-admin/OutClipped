@@ -26,13 +26,43 @@ export default function CreatorWallet() {
   const [txs, setTxs] = useState([]);
   const [filter, setFilter] = useState("ALL");
   const [showAdd, setShowAdd] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  const load = () => Promise.all([creatorWalletSummary().then(setSummary), walletTransactions().then(setTxs)]);
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [sum, t] = await Promise.all([
+        creatorWalletSummary().catch(() => ({ balance: 0, total_spend: 0, in_escrow: 0, pending_payouts: 0 })),
+        walletTransactions().catch(() => [])
+      ]);
+      setSummary(sum || { balance: 0, total_spend: 0, in_escrow: 0, pending_payouts: 0 });
+      setTxs(t || []);
+    } catch (err) {
+      console.error("Failed to load creator wallet:", err);
+      setError("Failed to load wallet data. Please check your connection and try again.");
+      setSummary({ balance: 0, total_spend: 0, in_escrow: 0, pending_payouts: 0 });
+      setTxs([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => { load(); }, []);
 
   const filtered = filter === "ALL" ? txs : txs.filter(t => t.type === filter);
 
-  if (!summary) return <p className="font-mono text-sm oc-pulse">LOADING…</p>;
+  if (loading && !summary) return <p className="font-mono text-sm oc-pulse p-8">LOADING…</p>;
+
+  if (error && !summary) {
+    return (
+      <div className="oc-card text-center py-12 border-2 border-black">
+        <p className="font-display text-lg font-black">{error}</p>
+        <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+      </div>
+    );
+  }
 
   return (
     <div data-testid="creator-wallet-page">
@@ -77,17 +107,17 @@ export default function CreatorWallet() {
               const meta = TX_META[tx.type] || { Icon: Receipt, color: "#000", label: tx.type };
               const positive = tx.amount > 0;
               return (
-                <li key={tx.tx_id} className="border-2 border-black rounded-lg p-3 flex items-center gap-3" data-testid={`tx-${tx.tx_id}`}>
-                  <div className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0"
+                <li key={tx.tx_id} className="border-2 border-black rounded-lg p-3 flex items-center gap-3 w-full max-w-full overflow-hidden" data-testid={`tx-${tx.tx_id}`}>
+                  <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
                        style={{ background: meta.color, color: meta.color === "#2CFF05" ? "#000" : "#fff" }}>
                     <meta.Icon size={16} />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="font-display font-black text-sm leading-tight">{meta.label}</p>
+                    <p className="font-display font-black text-sm leading-tight truncate">{meta.label}</p>
                     <p className="font-mono text-[10px] text-[#2D2D2D] truncate">{tx.description}</p>
-                    <p className="font-mono text-[9px] text-[#2D2D2D] mt-0.5">{fmtDate(tx.created_at)}</p>
+                    <p className="font-mono text-[9px] text-[#2D2D2D] mt-0.5 truncate">{fmtDate(tx.created_at)}</p>
                   </div>
-                  <p className="font-display font-black text-lg flex-shrink-0"
+                  <p className="font-display font-black text-lg shrink-0"
                      style={{ color: positive ? "#2CFF05" : "#000" }}>
                     {positive ? "+" : ""}₹{fmt(Math.abs(tx.amount))}
                   </p>
@@ -104,10 +134,10 @@ export default function CreatorWallet() {
 }
 
 const BigStat = ({ color, fg, label, value, icon: Icon, tid }) => (
-  <div className="oc-card oc-card-offset" style={{ background: color, color: fg, borderColor: "#000" }} data-testid={tid}>
+  <div className="oc-card oc-card-offset min-w-0 overflow-hidden" style={{ background: color, color: fg, borderColor: "#000" }} data-testid={tid}>
     <Icon size={18} />
-    <p className="font-mono text-[10px] tracking-[0.25em] mt-3 opacity-80">{label}</p>
-    <p className="font-display text-3xl font-black mt-1.5">{value}</p>
+    <p className="font-mono text-[10px] tracking-[0.25em] mt-3 opacity-80 truncate">{label}</p>
+    <p className="font-display text-3xl font-black mt-1.5 truncate">{value}</p>
   </div>
 );
 
@@ -123,7 +153,7 @@ const AddFundsModal = ({ onClose, onDone }) => {
   };
   return (
     <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="add-funds-modal">
-      <div className="oc-card bg-white w-full max-w-md">
+      <div className="oc-card bg-white w-full max-w-md max-h-[90vh] overflow-y-auto">
         <h2 className="font-display text-2xl font-black">Add funds to wallet</h2>
         <p className="text-sm text-[#2D2D2D] mt-2">Mock top-up — credits your balance instantly. Real Razorpay ships when keys are configured.</p>
         <label className="block mt-5">

@@ -479,18 +479,18 @@ export default function AdminDashboard() {
                           <tbody>
                             {pendingCamps.map((c) => (
                               <tr key={c.campaign_id} className="border-b border-gray-100 hover:bg-gray-50/50" data-testid={`pending-campaign-row-${c.campaign_id}`}>
-                                <td className="py-4">
+                                <td className="py-4 min-w-[200px] max-w-[280px]">
                                   <button
                                     onClick={() => setSelectedCampaign(c)}
-                                    className="font-bold hover:underline text-left text-sm"
+                                    className="font-bold hover:underline text-left text-sm line-clamp-2 break-words [overflow-wrap:anywhere] block"
                                   >
                                     {c.title}
                                   </button>
                                 </td>
-                                <td className="py-4 text-xs font-semibold">{c.creator_name || "—"}</td>
+                                <td className="py-4 text-xs font-semibold truncate max-w-[150px]">{c.creator_name || "—"}</td>
                                 <td className="py-4 text-right font-bold text-sm">₹{fmt(c.bounty_pool)}</td>
                                 <td className="py-4 text-center font-mono text-[11px]">{fmtDate(c.created_at)}</td>
-                                <td className="py-4 text-right">
+                                <td className="py-4 text-right shrink-0">
                                   <div className="flex gap-2 justify-end">
                                     <button
                                       disabled={actionBusyId !== null}
@@ -540,18 +540,18 @@ export default function AdminDashboard() {
                           <tbody>
                             {activeCamps.map((c) => (
                               <tr key={c.campaign_id} className="border-b border-gray-100 hover:bg-gray-50/50">
-                                <td className="py-4">
+                                <td className="py-4 min-w-[200px] max-w-[280px]">
                                   <button
                                     onClick={() => setSelectedCampaign(c)}
-                                    className="font-bold hover:underline text-left text-sm"
+                                    className="font-bold hover:underline text-left text-sm line-clamp-2 break-words [overflow-wrap:anywhere] block"
                                   >
                                     {c.title}
                                   </button>
                                 </td>
-                                <td className="py-4 text-xs font-semibold">{c.creator_name || "—"}</td>
+                                <td className="py-4 text-xs font-semibold truncate max-w-[150px]">{c.creator_name || "—"}</td>
                                 <td className="py-4 text-right font-bold text-sm">₹{fmt(c.bounty_pool)}</td>
                                 <td className="py-4 text-center font-mono text-[11px]">{fmtDate(c.created_at)}</td>
-                                <td className="py-4 text-right">
+                                <td className="py-4 text-right shrink-0">
                                   <div className="flex gap-2 justify-end">
                                     <button
                                       disabled={actionBusyId !== null}
@@ -596,20 +596,20 @@ export default function AdminDashboard() {
                             c.username.toLowerCase().includes(searchQuery.toLowerCase())
                           )
                           .map((c) => (
-                            <div key={c.user_id} className="border-2 border-black rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-                              <div className="flex items-center gap-3">
+                            <div key={c.user_id} className="border-2 border-black rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 w-full max-w-full overflow-hidden">
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
                                 <img
                                   src={c.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${c.name}`}
-                                  className="w-10 h-10 rounded-full border-2 border-black"
+                                  className="w-10 h-10 rounded-full border-2 border-black shrink-0"
                                   alt=""
                                 />
-                                <div>
-                                  <p className="font-bold text-base leading-tight">{c.name}</p>
-                                  <p className="font-mono text-xs text-gray-500">@{c.username || "no-username"}</p>
+                                <div className="min-w-0 flex-1">
+                                  <p className="font-bold text-base leading-tight truncate">{c.name}</p>
+                                  <p className="font-mono text-xs text-gray-500 truncate">@{c.username || "no-username"}</p>
                                 </div>
                               </div>
 
-                              <div className="flex gap-8 text-center">
+                              <div className="flex gap-8 text-center shrink-0">
                                 <div>
                                   <span className="font-mono text-[9px] text-gray-400 block uppercase">Campaigns</span>
                                   <span className="font-bold text-sm">{c.campaigns_count}</span>
@@ -620,7 +620,7 @@ export default function AdminDashboard() {
                                 </div>
                               </div>
 
-                              <div className="flex gap-2">
+                              <div className="flex gap-2 shrink-0">
                                 <button
                                   onClick={() => setSelectedCreator(c)}
                                   className="p-1 px-3 bg-black text-white rounded text-xs font-bold hover:bg-gray-800"
@@ -671,9 +671,9 @@ export default function AdminDashboard() {
                           <tbody>
                             {withdrawalRequests.map((r) => (
                               <tr key={r.request_id} className="border-b border-gray-100 hover:bg-gray-50/50" data-testid={`withdrawal-row-${r.request_id}`}>
-                                <td className="py-4 font-bold text-sm">
-                                  {r.editor_name}
-                                  <span className="font-mono text-xs font-normal text-gray-400 block">@{r.editor_username}</span>
+                                <td className="py-4 font-bold text-sm min-w-[180px] max-w-[240px]">
+                                  <span className="block truncate">{r.editor_name}</span>
+                                  <span className="font-mono text-xs font-normal text-gray-400 block truncate">@{r.editor_username}</span>
                                 </td>
                                 <td className="py-4 text-right font-display font-bold text-sm">₹{fmt(r.amount)}</td>
                                 <td className="py-4 text-center font-mono text-[11px] text-gray-500">{fmtDate(r.created_at)}</td>
@@ -727,20 +727,20 @@ export default function AdminDashboard() {
                             e.username.toLowerCase().includes(searchQuery.toLowerCase())
                           )
                           .map((e) => (
-                            <div key={e.user_id} className="border-2 border-black rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-                              <div className="flex items-center gap-3">
+                            <div key={e.user_id} className="border-2 border-black rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 w-full max-w-full overflow-hidden">
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
                                 <img
                                   src={e.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${e.name}`}
-                                  className="w-10 h-10 rounded-full border-2 border-black"
+                                  className="w-10 h-10 rounded-full border-2 border-black shrink-0"
                                   alt=""
                                 />
-                                <div>
-                                  <p className="font-bold text-base leading-tight">{e.name}</p>
-                                  <p className="font-mono text-xs text-gray-500">@{e.username || "no-username"}</p>
+                                <div className="min-w-0 flex-1">
+                                  <p className="font-bold text-base leading-tight truncate">{e.name}</p>
+                                  <p className="font-mono text-xs text-gray-500 truncate">@{e.username || "no-username"}</p>
                                 </div>
                               </div>
 
-                              <div className="flex gap-6 text-center">
+                              <div className="flex gap-6 text-center shrink-0">
                                 <div>
                                   <span className="font-mono text-[9px] text-gray-400 block uppercase">Total Earned</span>
                                   <span className="font-bold text-sm">₹{fmt(e.total_earnings)}</span>
@@ -751,7 +751,7 @@ export default function AdminDashboard() {
                                 </div>
                               </div>
 
-                              <div className="flex gap-2">
+                              <div className="flex gap-2 shrink-0">
                                 <button
                                   onClick={() => setSelectedEditor(e)}
                                   className="p-1 px-3 bg-black text-white rounded text-xs font-bold hover:bg-gray-800"
@@ -809,24 +809,24 @@ export default function AdminDashboard() {
                         .map((e, idx) => (
                           <div
                             key={e.user_id}
-                            className={`border-2 border-black rounded-xl p-3 flex items-center justify-between transition-all ${
+                            className={`border-2 border-black rounded-xl p-3 flex items-center justify-between transition-all w-full max-w-full overflow-hidden ${
                               idx === 0 ? "bg-[#2CFF05]/10 border-[#2CFF05]" : idx === 1 ? "bg-purple-50" : ""
                             }`}
                           >
-                            <div className="flex items-center gap-3">
-                              <span className="font-display font-black text-lg w-6 text-center">#{idx + 1}</span>
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <span className="font-display font-black text-lg w-6 text-center shrink-0">#{idx + 1}</span>
                               <img
                                 src={e.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${e.name}`}
-                                className="w-8 h-8 rounded-full border border-black"
+                                className="w-8 h-8 rounded-full border border-black shrink-0"
                                 alt=""
                               />
-                              <div>
-                                <p className="font-bold text-sm leading-tight">{e.name}</p>
-                                <p className="font-mono text-[10px] text-gray-500">@{e.username}</p>
+                              <div className="min-w-0 flex-1">
+                                <p className="font-bold text-sm leading-tight truncate">{e.name}</p>
+                                <p className="font-mono text-[10px] text-gray-500 truncate">@{e.username}</p>
                               </div>
                             </div>
                             
-                            <div className="text-right">
+                            <div className="text-right shrink-0">
                               {leaderboardRankBy === "earnings" ? (
                                 <p className="font-display font-bold text-sm">₹{fmt(e.total_earnings)}</p>
                               ) : (
@@ -849,7 +849,7 @@ export default function AdminDashboard() {
       {/* ======================================================== */}
       {selectedCampaign && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border-2 border-black rounded-2xl w-full max-w-lg p-6 shadow-[8px_8px_0_0_#000] relative animate-in fade-in zoom-in duration-200">
+          <div className="bg-white border-2 border-black rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 shadow-[8px_8px_0_0_#000] relative animate-in fade-in zoom-in duration-200">
             <button
               onClick={() => setSelectedCampaign(null)}
               className="absolute top-4 right-4 p-1 hover:bg-gray-100 rounded-full border border-black"
@@ -860,7 +860,7 @@ export default function AdminDashboard() {
             <span className="font-mono text-[9px] text-[#BF00FF] tracking-wider block uppercase mb-1">
               Campaign review
             </span>
-            <h3 className="font-display text-xl font-black mb-4 leading-tight">{selectedCampaign.title}</h3>
+            <h3 className="font-display text-xl font-black mb-4 leading-tight break-words [overflow-wrap:anywhere]">{selectedCampaign.title}</h3>
 
             <div className="space-y-4 text-sm mb-6">
               <div className="grid grid-cols-2 gap-4">
@@ -938,7 +938,7 @@ export default function AdminDashboard() {
       {/* ======================================================== */}
       {selectedCreator && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border-2 border-black rounded-2xl w-full max-w-xl p-6 shadow-[8px_8px_0_0_#000] relative max-h-[85vh] flex flex-col animate-in fade-in zoom-in duration-200">
+          <div className="bg-white border-2 border-black rounded-2xl w-full max-w-xl p-6 shadow-[8px_8px_0_0_#000] relative max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-200">
             <button
               onClick={() => setSelectedCreator(null)}
               className="absolute top-4 right-4 p-1 hover:bg-gray-100 rounded-full border border-black"
@@ -946,12 +946,12 @@ export default function AdminDashboard() {
               <X size={16} />
             </button>
 
-            <header className="mb-4">
+            <header className="mb-4 min-w-0">
               <span className="font-mono text-[9px] text-[#BF00FF] tracking-wider block uppercase">
                 Creator Management Profile
               </span>
-              <h3 className="font-display text-xl font-black">{selectedCreator.name}</h3>
-              <p className="text-xs text-gray-500 font-mono">@{selectedCreator.username || "no-username"} · {selectedCreator.email}</p>
+              <h3 className="font-display text-xl font-black truncate">{selectedCreator.name}</h3>
+              <p className="text-xs text-gray-500 font-mono truncate">@{selectedCreator.username || "no-username"} · {selectedCreator.email}</p>
             </header>
 
             <div className="grid grid-cols-2 gap-4 mb-4">
@@ -1010,7 +1010,7 @@ export default function AdminDashboard() {
       {/* ======================================================== */}
       {selectedEditor && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border-2 border-black rounded-2xl w-full max-w-xl p-6 shadow-[8px_8px_0_0_#000] relative max-h-[85vh] flex flex-col animate-in fade-in zoom-in duration-200">
+          <div className="bg-white border-2 border-black rounded-2xl w-full max-w-xl p-6 shadow-[8px_8px_0_0_#000] relative max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-200">
             <button
               onClick={() => setSelectedEditor(null)}
               className="absolute top-4 right-4 p-1 hover:bg-gray-100 rounded-full border border-black"
@@ -1018,12 +1018,12 @@ export default function AdminDashboard() {
               <X size={16} />
             </button>
 
-            <header className="mb-4">
+            <header className="mb-4 min-w-0">
               <span className="font-mono text-[9px] text-[#BF00FF] tracking-wider block uppercase">
                 Editor Profile Summary
               </span>
-              <h3 className="font-display text-xl font-black">{selectedEditor.name}</h3>
-              <p className="text-xs text-gray-500 font-mono">@{selectedEditor.username || "no-username"} · {selectedEditor.email}</p>
+              <h3 className="font-display text-xl font-black truncate">{selectedEditor.name}</h3>
+              <p className="text-xs text-gray-500 font-mono truncate">@{selectedEditor.username || "no-username"} · {selectedEditor.email}</p>
             </header>
 
             <div className="grid grid-cols-4 gap-2 mb-4 text-center">

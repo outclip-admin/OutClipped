@@ -334,10 +334,10 @@ export default function CampaignSettlementDashboard() {
 
         {/* CAMPAIGN OVERVIEW */}
         <div className="oc-card" data-testid="campaign-overview">
-          <header className="mb-6">
+          <header className="mb-6 min-w-0">
             <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">WORKSPACE</p>
-            <h2 className="font-display text-3xl font-black mt-1" data-testid="workspace-title">{campaign.title}</h2>
-            <p className="text-sm text-[#2D2D2D] mt-1">Creator: <span className="font-bold" data-testid="workspace-creator">{campaign.creator_name}</span></p>
+            <h2 className="font-display text-3xl font-black mt-1 break-words [overflow-wrap:anywhere]" data-testid="workspace-title">{campaign.title}</h2>
+            <p className="text-sm text-[#2D2D2D] mt-1 truncate">Creator: <span className="font-bold" data-testid="workspace-creator">{campaign.creator_name}</span></p>
           </header>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
@@ -507,11 +507,13 @@ export default function CampaignSettlementDashboard() {
                         <td className="py-4 px-4 font-mono font-bold text-[#2CFF05]">
                           #{editor.rank || "—"}
                         </td>
-                        <td className="py-4 px-4 flex items-center gap-3">
-                          <EditorAvatar url={editor.avatar_url} name={editor.name} />
-                          <div>
-                            <p className="font-bold text-sm leading-snug">{editor.name}</p>
-                            <a href={`/u/${editor.username}`} target="_blank" rel="noreferrer" className="text-xs text-zinc-500 hover:text-[#2CFF05] font-mono leading-none">
+                        <td className="py-4 px-4 flex items-center gap-3 min-w-[200px]">
+                          <div className="shrink-0">
+                            <EditorAvatar url={editor.avatar_url} name={editor.name} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="font-bold text-sm leading-snug truncate" title={editor.name}>{editor.name}</p>
+                            <a href={`/u/${editor.username}`} target="_blank" rel="noreferrer" className="text-xs text-zinc-500 hover:text-[#2CFF05] font-mono leading-none block truncate">
                               @{editor.username}
                             </a>
                           </div>
@@ -618,9 +620,9 @@ export default function CampaignSettlementDashboard() {
 
                                           <div className="flex-grow min-w-0 flex flex-col justify-between">
                                             <div>
-                                              <div className="flex items-start justify-between gap-1">
-                                                <p className="text-xs font-bold truncate text-white" title={clip.title}>{clip.title || "Untitled Clip"}</p>
-                                                <span className={`px-1.5 py-0.5 text-[8px] font-bold font-mono rounded-full uppercase flex-shrink-0 ${isRejected ? "bg-red-500/20 text-red-400 border border-red-500/40" : isApproved ? "bg-green-500/20 text-green-400 border border-green-500/40" : "bg-amber-500/20 text-amber-400 border border-amber-500/40"}`}>
+                                              <div className="flex items-start justify-between gap-1 min-w-0">
+                                                <p className="text-xs font-bold truncate text-white min-w-0 flex-1" title={clip.title}>{clip.title || "Untitled Clip"}</p>
+                                                <span className={`px-1.5 py-0.5 text-[8px] font-bold font-mono rounded-full uppercase shrink-0 ${isRejected ? "bg-red-500/20 text-red-400 border border-red-500/40" : isApproved ? "bg-green-500/20 text-green-400 border border-green-500/40" : "bg-amber-500/20 text-amber-400 border border-amber-500/40"}`}>
                                                   {isRejected ? "REJECTED" : (clip.status || "APPROVED")}
                                                 </span>
                                               </div>
@@ -707,7 +709,7 @@ export default function CampaignSettlementDashboard() {
         {/* REJECTION MODAL */}
         {rejectingEditorId && (
           <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="rejection-modal">
-            <div className="bg-white text-black w-full max-w-md rounded-2xl border-4 border-black overflow-hidden p-6 relative shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
+            <div className="bg-white text-black w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border-4 border-black p-6 relative shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
               <h2 className="font-display text-2xl font-black mb-1">Reject Editor Contribution</h2>
               <p className="text-xs text-gray-500 mb-4">Select a reason to record this rejection and block editor payout.</p>
               
@@ -767,7 +769,7 @@ export default function CampaignSettlementDashboard() {
         {/* FINALIZE CONFIRMATION MODAL */}
         {showConfirmModal && (
           <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="confirm-settlement-modal">
-            <div className="bg-white text-black w-full max-w-md rounded-2xl border-4 border-black overflow-hidden p-6 relative shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
+            <div className="bg-white text-black w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border-4 border-black p-6 relative shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
               <h2 className="font-display text-2xl font-black mb-1">Finalize Settlement</h2>
               <p className="text-sm font-semibold text-zinc-700 mb-4">You are about to permanently settle this campaign.</p>
               
@@ -865,28 +867,28 @@ export default function CampaignSettlementDashboard() {
           <div
             key={rep.settlement_id}
             onClick={() => setSelectedCampId(rep.campaign_id)}
-            className="oc-card cursor-pointer group hover:border-[#BF00FF] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all duration-300 border-2 border-black flex flex-col justify-between"
+            className="oc-card cursor-pointer group hover:border-[#BF00FF] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all duration-300 border-2 border-black flex flex-col justify-between w-full max-w-full overflow-hidden"
             data-testid={`report-card-${rep.settlement_id}`}
           >
             <div>
               <div className="flex justify-between items-start gap-2 mb-4">
-                <span className="inline-block px-2 py-0.5 text-[9px] font-mono font-bold bg-[#2CFF05] text-black rounded border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
+                <span className="inline-block px-2 py-0.5 text-[9px] font-mono font-bold bg-[#2CFF05] text-black rounded border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] shrink-0">
                   SETTLED
                 </span>
-                <span className="text-xs font-bold font-mono text-[#BF00FF] group-hover:translate-x-1 transition-transform">
+                <span className="text-xs font-bold font-mono text-[#BF00FF] group-hover:translate-x-1 transition-transform shrink-0">
                   View Report &rarr;
                 </span>
               </div>
               
-              <h3 className="font-display font-black text-xl line-clamp-1" data-testid={`report-title-${rep.settlement_id}`}>
+              <h3 className="font-display font-black text-xl line-clamp-2 break-words [overflow-wrap:anywhere]" data-testid={`report-title-${rep.settlement_id}`}>
                 {rep.campaign_title}
               </h3>
-              <p className="text-xs text-zinc-500 mt-1">Creator: <span className="font-bold text-zinc-700">{rep.creator_name}</span></p>
+              <p className="text-xs text-zinc-500 mt-1 truncate">Creator: <span className="font-bold text-zinc-700">{rep.creator_name}</span></p>
               
               <div className="border-t border-[#2D2D2D] my-4 pt-4 grid grid-cols-2 gap-4 text-sm font-mono">
-                <div>
+                <div className="min-w-0">
                   <p className="text-[9px] text-zinc-500 uppercase font-bold">Settlement ID</p>
-                  <p className="font-bold text-xs truncate" title={rep.settlement_id} data-testid={`report-id-${rep.settlement_id}`}>
+                  <p className="font-mono break-all text-xs select-all text-zinc-300" title={rep.settlement_id} data-testid={`report-id-${rep.settlement_id}`}>
                     {rep.settlement_id}
                   </p>
                 </div>
@@ -955,21 +957,21 @@ export default function CampaignSettlementDashboard() {
                 <div 
                   key={camp.campaign_id} 
                   onClick={() => setSelectedCampId(camp.campaign_id)} 
-                  className="oc-card cursor-pointer group hover:border-[#2CFF05] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all duration-300 border-2 border-black flex flex-col justify-between" 
+                  className="oc-card cursor-pointer group hover:border-[#2CFF05] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all duration-300 border-2 border-black flex flex-col justify-between w-full max-w-full overflow-hidden" 
                   data-testid={`campaign-card-${camp.campaign_id}`}
                 >
                   <div>
                     <div className="flex justify-between items-start gap-2 mb-4">
-                      <span className="inline-block px-2 py-0.5 text-[9px] font-mono font-bold bg-[#E5A93C] text-black rounded border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
+                      <span className="inline-block px-2 py-0.5 text-[9px] font-mono font-bold bg-[#E5A93C] text-black rounded border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] shrink-0">
                         PENDING REVIEW
                       </span>
-                      <span className="text-xs font-bold font-mono text-[#2CFF05] group-hover:translate-x-1 transition-transform">
+                      <span className="text-xs font-bold font-mono text-[#2CFF05] group-hover:translate-x-1 transition-transform shrink-0">
                         Open Workspace &rarr;
                       </span>
                     </div>
                     
-                    <h3 className="font-display font-black text-xl line-clamp-1" data-testid={`campaign-title-${camp.campaign_id}`}>{camp.title}</h3>
-                    <p className="text-xs text-zinc-500 mt-1">Creator: <span className="font-bold text-zinc-700" data-testid={`campaign-creator-${camp.campaign_id}`}>{camp.creator_name}</span></p>
+                    <h3 className="font-display font-black text-xl line-clamp-2 break-words [overflow-wrap:anywhere]" data-testid={`campaign-title-${camp.campaign_id}`}>{camp.title}</h3>
+                    <p className="text-xs text-zinc-500 mt-1 truncate">Creator: <span className="font-bold text-zinc-700" data-testid={`campaign-creator-${camp.campaign_id}`}>{camp.creator_name}</span></p>
                     
                     <div className="border-t border-[#2D2D2D] my-4 pt-4 grid grid-cols-2 gap-4 text-sm font-mono">
                       <div>

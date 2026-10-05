@@ -142,12 +142,12 @@ export const Sidebar = () => {
                 </button>
               )}
               {user && (
-                <div className="mt-4 px-3 py-2 flex items-center gap-3 rounded-xl bg-[#2D2D2D]" data-testid="sidebar-user">
+                <div className="mt-4 px-3 py-2 flex items-center gap-3 rounded-xl bg-[#2D2D2D] min-w-0" data-testid="sidebar-user">
                   <img src={user.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${user.name}`}
-                       className="w-9 h-9 rounded-full border-2 border-[#2CFF05]" alt="" />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{user.name}</p>
-                    <p className="text-[10px] font-mono uppercase tracking-wider text-[#2CFF05]">{user.role || "NEW"}</p>
+                       className="w-9 h-9 rounded-full border-2 border-[#2CFF05] shrink-0" alt="" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold truncate" title={user.name}>{user.name}</p>
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-[#2CFF05] truncate">{user.role || "NEW"}</p>
                   </div>
                 </div>
               )}

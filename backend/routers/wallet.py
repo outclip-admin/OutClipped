@@ -2,10 +2,12 @@
 import os
 import uuid
 import logging
+import re
 from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Request, HTTPException, Cookie, Header
+from pydantic import BaseModel
 
 from deps import (
     supabase, logger, get_current_user, require_role, clean_doc, new_id, now_iso,
@@ -106,6 +108,7 @@ async def create_razorpay_payout(user: dict, bank_details: dict, amount: float, 
 from routers.admin import map_withdrawal_db_row
 
 @router.post("/wallet/cashout")
+@router.post("/wallet/request-payout")
 async def cashout(
     payload: CashoutIn,
     request: Request,
@@ -132,104 +135,50 @@ async def cashout(
         .select("status")
         .eq("user_id", user["user_id"])
         .neq("amount", 1.0)
-        .in_("status", ["Requested", "Processing", "PENDING", "PROCESSING"])
+        .in_("status", ["Requested", "Processing", "PENDING", "PROCESSING", "pending_manual_transfer"])
         .execute()
     )
     if active_resp.data:
         raise HTTPException(400, "A withdrawal request is already processing. Please wait until it completes.")
         
     socials = user.get("socials") or {}
-    bank_details = socials.get("bank_details")
-    if not bank_details:
-        raise HTTPException(400, "Payout account does not exist. Please configure payout details first.")
+    bank_details = socials.get("bank_details") or payload.payout_details or {}
+    if not bank_details or not (bank_details.get("upi_id") or bank_details.get("bank_account_number")):
+        upi_direct = user.get("upi_id")
+        if upi_direct:
+            bank_details = {
+                "payout_method": "UPI",
+                "upi_id": upi_direct,
+                "verified": user.get("payout_status") in ("verified", "VERIFIED")
+            }
+        else:
+            raise HTTPException(400, "Payout account does not exist. Please configure payout details first.")
         
-    payout_method = bank_details.get("payout_method")
+    payout_method = payload.payout_method or bank_details.get("payout_method") or "UPI"
     if payout_method == "UPI":
-        if not bank_details.get("upi_id") or not bank_details.get("upi_id").strip():
+        upi = bank_details.get("upi_id") or user.get("upi_id")
+        if not upi or not str(upi).strip():
             raise HTTPException(400, "Payout account details are incomplete.")
     else:
-        if not bank_details.get("bank_account_number") or not bank_details.get("bank_account_number").strip():
+        if not bank_details.get("bank_account_number") or not str(bank_details.get("bank_account_number")).strip():
             raise HTTPException(400, "Payout account details are incomplete.")
             
-    if not bank_details.get("verified"):
+    is_verified = bank_details.get("verified") or user.get("payout_status") in ("verified", "VERIFIED")
+    if not is_verified:
         raise HTTPException(400, "Payout account is not verified. Please verify your payout details first.")
         
-    calc = calculate_payout_fees(amt, payout_method)
-    charge = calc["transfer_charge"]
-    gst = calc["gst"]
-    net_amt = calc["net_amount"]
-    
-    if net_amt <= 0:
-        raise HTTPException(400, f"Withdrawal amount ₹{amt} is too low to cover Razorpay charges.")
+    # Under manual verification architecture, manual UPI/bank transfers have 0 gateway fees
+    charge = 0.0
+    gst = 0.0
+    net_amt = round(amt, 2)
         
     new_balance = round(bal - amt, 2)
     supabase.table("users").update({"wallet_balance": new_balance}).eq("user_id", user["user_id"]).execute()
     
     withdrawal_id = new_id("wd")
-    payout_id = f"pout_mock_{uuid.uuid4().hex[:12]}"
+    payout_id = f"manual_{uuid.uuid4().hex[:12]}"
     db_status = "Requested"
     payment_ref = None
-    
-    try:
-        if payload.simulate_failure:
-            raise Exception("Mocked Razorpay payout failure")
-            
-        p_res = await create_razorpay_payout(user, bank_details, amt, payout_method, withdrawal_id)
-        payout_id = p_res["payout_id"]
-        rz_status = p_res["status"]
-        payment_ref = p_res.get("utr")
-        
-        if rz_status == "processed":
-            db_status = "Paid"
-            payment_ref = payment_ref or "UTR_SUCCESS"
-        elif rz_status in ("failed", "rejected"):
-            db_status = "Failed"
-            raise Exception(f"Razorpay payout status was rejected: {rz_status}")
-        elif rz_status in ("processing", "queued"):
-            db_status = "Processing"
-        else:
-            db_status = "Requested"
-            
-    except Exception as payout_err:
-        logger.warning(f"Razorpay payout failed. Restoring wallet balance. Error: {str(payout_err)}")
-        supabase.table("users").update({"wallet_balance": bal}).eq("user_id", user["user_id"]).execute()
-        
-        failed_rec = {
-            "withdrawal_id": withdrawal_id,
-            "user_id": user["user_id"],
-            "amount": round(amt, 2),
-            "status": "Failed",
-            "razorpay_payout_id": payout_id,
-            "payment_reference": f"FAILED: {str(payout_err)}",
-            "payout_method": payout_method,
-            "fee_amount": charge,
-            "gst_amount": gst,
-            "net_amount": net_amt,
-            "created_at": now_iso()
-        }
-        try:
-            supabase.table("withdrawals").insert(failed_rec).execute()
-        except Exception:
-            legacy_rec = {
-                "withdrawal_id": withdrawal_id,
-                "user_id": user["user_id"],
-                "amount": round(amt, 2),
-                "status": "REJECTED",
-                "razorpay_payout_id": f"Failed:{payout_method}",
-                "payment_reference": f"FAILED: {str(payout_err)}",
-                "created_at": now_iso()
-            }
-            supabase.table("withdrawals").insert(legacy_rec).execute()
-            
-        from deps import add_notification
-        add_notification(
-            user_id=user["user_id"],
-            n_type="WITHDRAWAL_FAILED",
-            title="Withdrawal Failed",
-            description=f"Your withdrawal request of ₹{amt:.2f} failed: {str(payout_err)}",
-            related_entity={"type": "wallet"}
-        )
-        raise HTTPException(400, f"Withdrawal execution failed: {str(payout_err)}")
 
     tx_rec = {
         "tx_id": new_id("tx"),
@@ -460,15 +409,20 @@ async def list_withdrawals(
     authorization: Optional[str] = Header(None)
 ):
     user = await get_current_user(request, session_token, authorization)
-    resp = (
-        supabase.table("withdrawals")
-        .select("*")
-        .eq("user_id", user["user_id"])
-        .order("created_at", desc=True)
-        .limit(200)
-        .execute()
-    )
-    docs = resp.data or []
+    docs = []
+    try:
+        resp = (
+            supabase.table("withdrawals")
+            .select("*")
+            .eq("user_id", user["user_id"])
+            .order("created_at", desc=True)
+            .limit(200)
+            .execute()
+        )
+        docs = resp.data or []
+    except Exception as e:
+        logger.warning(f"Could not load withdrawals from Supabase: {e}")
+        docs = []
     
     try:
         tx_resp = (
@@ -509,22 +463,32 @@ async def get_earnings(
     if user.get("role") != "EDITOR":
         raise HTTPException(403, "Editor account required")
         
-    parts_resp = (
-        supabase.table("participations")
-        .select("*, campaign:campaigns(title, status, bounty_pool)")
-        .eq("editor_id", user["user_id"])
-        .execute()
-    )
-    parts = parts_resp.data or []
+    parts = []
+    try:
+        parts_resp = (
+            supabase.table("participations")
+            .select("*, campaign:campaigns(title, status, bounty_pool)")
+            .eq("editor_id", user["user_id"])
+            .execute()
+        )
+        parts = parts_resp.data or []
+    except Exception as e:
+        logger.warning(f"Could not load participations from Supabase: {e}")
+        parts = []
 
-    clips_resp = (
-        supabase.table("clips")
-        .select("campaign_id")
-        .eq("editor_id", user["user_id"])
-        .eq("is_deleted", False)
-        .execute()
-    )
-    clips = clips_resp.data or []
+    clips = []
+    try:
+        clips_resp = (
+            supabase.table("clips")
+            .select("campaign_id")
+            .eq("editor_id", user["user_id"])
+            .eq("is_deleted", False)
+            .execute()
+        )
+        clips = clips_resp.data or []
+    except Exception as e:
+        logger.warning(f"Could not load clips from Supabase: {e}")
+        clips = []
     submitted_campaign_ids = {c["campaign_id"] for c in clips if c.get("campaign_id")}
 
     filtered_parts = []
@@ -565,6 +529,11 @@ async def get_earnings(
     bank_ifsc = bank_details.get("bank_ifsc")
     verified = bank_details.get("verified", False)
 
+    db_upi = user.get("upi_id") or upi_id
+    db_status = user.get("payout_status") or ("verified" if verified else "unverified")
+    pending_payout_val = float(user.get("pending_payout") or 0.0)
+    total_ocv_val = float(user.get("total_ocv") or 0.0)
+
     return {
         "paid_earnings": round(user.get("total_earnings") or 0.0, 2),
         "pending_earnings": round(pending_earnings, 2),
@@ -572,20 +541,61 @@ async def get_earnings(
         "withdrawable_balance": round(user.get("wallet_balance") or 0.0, 2),
         "pending_settlement": round(pending_earnings, 2),
         "total_earnings": round(user.get("total_earnings") or 0.0, 2),
+        "pending_payout": round(pending_payout_val, 2),
+        "total_ocv": round(total_ocv_val, 2),
+        "payout_status": db_status,
         "payout_method": payout_method,
-        "upi_id": upi_id,
+        "upi_id": db_upi,
         "bank_name": bank_name,
         "bank_account_number": bank_account_number,
         "bank_account_name": bank_account_name,
         "bank_ifsc": bank_ifsc,
         "bank_details": {
             "payout_method": payout_method,
-            "upi_id": upi_id,
+            "upi_id": db_upi,
             "bank_name": bank_name,
             "bank_account_number": bank_account_number,
             "bank_account_name": bank_account_name,
             "bank_ifsc": bank_ifsc,
-            "verified": verified
+            "verified": (db_status == "verified" or verified)
         },
         "history": history
     }
+
+class SaveUpiIn(BaseModel):
+    upi_id: str
+
+@router.post("/wallet/save-upi")
+async def save_upi(
+    payload: SaveUpiIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None)
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "EDITOR")
+
+    clean_upi = payload.upi_id.strip() if payload.upi_id else ""
+    upi_pattern = r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$"
+    if not re.match(upi_pattern, clean_upi):
+        raise HTTPException(400, "Invalid UPI ID format")
+
+    socials = user.get("socials") or {}
+    bank_details = socials.get("bank_details") or {}
+    bank_details["payout_method"] = "UPI"
+    bank_details["upi_id"] = clean_upi
+    bank_details["verified"] = False
+    socials["bank_details"] = bank_details
+
+    supabase.table("users").update({
+        "upi_id": clean_upi,
+        "payout_upi": clean_upi,
+        "payout_status": "pending_verification",
+        "socials": socials
+    }).eq("user_id", user["user_id"]).execute()
+
+    return {
+        "success": True,
+        "message": "Done! please wait while we verify"
+    }
+

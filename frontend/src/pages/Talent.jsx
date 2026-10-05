@@ -51,7 +51,7 @@ export default function Talent() {
     listTalent(params)
       .then(setItems)
       .catch(err => {
-        console.error(err);
+        console.warn("Failed to load editors:", err?.message || err);
         setError("Failed to load editors. Please try again.");
       })
       .finally(() => {
@@ -183,25 +183,25 @@ export default function Talent() {
 }
 
 const EditorCard = ({ ed, onHire }) => (
-  <div className="oc-card flex flex-col" data-testid={`talent-${ed.user_id}`}>
-    <div className="flex items-start gap-4">
+  <div className="oc-card flex flex-col w-full max-w-full overflow-hidden" data-testid={`talent-${ed.user_id}`}>
+    <div className="flex items-start gap-4 min-w-0">
       <img src={ed.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${ed.name}`}
-        className="w-16 h-16 rounded-xl border-2 border-black flex-shrink-0" alt="" />
+        className="w-16 h-16 rounded-xl border-2 border-black shrink-0" alt="" />
       <div className="flex-1 min-w-0">
         <p className="font-display text-lg font-black truncate">{ed.name}</p>
         <p className="font-mono text-[10px] text-[#BF00FF] truncate">@{ed.username}</p>
-        <div className="flex items-center gap-2 mt-2">
-          <span className="oc-chip" style={{ background: TIER_BG[ed.tier], color: ed.tier === "PLATINUM" ? "#000" : "#fff" }}>
+        <div className="flex items-center gap-2 mt-2 flex-wrap">
+          <span className="oc-chip shrink-0" style={{ background: TIER_BG[ed.tier], color: ed.tier === "PLATINUM" ? "#000" : "#fff" }}>
             {ed.tier}
           </span>
-          <span className="oc-chip" style={{ background: "#000", color: "#2CFF05" }}>
+          <span className="oc-chip shrink-0" style={{ background: "#000", color: "#2CFF05" }}>
             <Award size={10} /> ELO {ed.elo}
           </span>
         </div>
       </div>
     </div>
 
-    {ed.bio && <p className="text-xs text-[#2D2D2D] mt-3 line-clamp-2">{ed.bio}</p>}
+    {ed.bio && <p className="text-xs text-[#2D2D2D] mt-3 line-clamp-2 break-words break-all [overflow-wrap:anywhere]">{ed.bio}</p>}
 
     <div className="mt-4 grid grid-cols-2 gap-2">
       <Stat icon={Eye} label="LIFETIME VIEWS" value={fmtViews(ed.lifetime_views)} />

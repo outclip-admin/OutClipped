@@ -150,17 +150,19 @@ const CreatorCampaignCard = ({ c, onClone, navigate }) => {
   const progress = c.progress_percentage !== undefined ? c.progress_percentage : Math.min(100, ((c.current_ocv || c.total_ocv || 0) / target) * 100);
 
   return (
-    <div className="oc-card" data-testid={`creator-camp-${c.campaign_id}`}>
-      <div className="flex items-start justify-between mb-3">
-        <span className="oc-chip" style={{ background: sBg, color: sFg }}>{status.replace("_", " ")}</span>
-        <span className="oc-chip" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
-      </div>
-      <h3 className="font-display text-xl font-black leading-tight">{c.title}</h3>
+    <div className="oc-card w-full max-w-full overflow-hidden flex flex-col justify-between" data-testid={`creator-camp-${c.campaign_id}`}>
+      <div>
+        <div className="flex items-start justify-between mb-3 gap-2 flex-wrap">
+          <span className="oc-chip shrink-0" style={{ background: sBg, color: sFg }}>{status.replace("_", " ")}</span>
+          <span className="oc-chip shrink-0" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
+        </div>
+        <h3 className="font-display text-xl font-black leading-tight break-words [overflow-wrap:anywhere] line-clamp-2" title={c.title}>{c.title}</h3>
 
-      <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-        <Stat label="BUDGET" value={`₹${fmt(c.bounty_pool)}`} />
-        <Stat label="OCV" value={fmtOcv(c.current_ocv || c.total_ocv || 0)} />
-        <Stat label="EDITORS" value={c.participant_count || 0} />
+        <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <Stat label="BUDGET" value={`₹${fmt(c.bounty_pool)}`} />
+          <Stat label="OCV" value={fmtOcv(c.current_ocv || c.total_ocv || 0)} />
+          <Stat label="EDITORS" value={c.participant_count || 0} />
+        </div>
       </div>
 
       <div className="mt-4">
