@@ -456,6 +456,10 @@ async def create_campaign(
     try:
         user = await get_current_user(request, session_token, authorization)
         await require_role(user, "CREATOR")
+        if not payload.title or not payload.title.strip():
+            raise HTTPException(400, "Campaign Name is required")
+        if not payload.content_type or not payload.content_type.strip():
+            raise HTTPException(400, "Content Category is required")
         if payload.bounty_pool < 1000:
             raise HTTPException(400, "Campaign budget must be at least ₹1000")
         bounty = float(payload.bounty_pool)
@@ -522,6 +526,11 @@ async def update_campaign(
         if campaign.get("status") != "DRAFT":
             raise HTTPException(400, "Only draft campaigns can be updated")
             
+        if not payload.title or not payload.title.strip():
+            raise HTTPException(400, "Campaign Name is required")
+        if not payload.content_type or not payload.content_type.strip():
+            raise HTTPException(400, "Content Category is required")
+
         if payload.bounty_pool < 1000:
             raise HTTPException(400, "Campaign budget must be at least ₹1000")
             

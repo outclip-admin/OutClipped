@@ -27,9 +27,11 @@ export default function CreateCampaign() {
   const queryParams = new URLSearchParams(location.search);
   const editId = queryParams.get("edit");
 
+  const [submittedAttempt, setSubmittedAttempt] = useState(false);
+
   const [form, setForm] = useState({
     // step 1
-    title: "", content_type: "GAMING", description: "",
+    title: "", content_type: "", description: "",
     // step 2 - brief
     brief: {
       objective: "", target_audience: "", content_style: "",
@@ -55,13 +57,17 @@ export default function CreateCampaign() {
     source_video_urls: [],
   });
 
+  const isTitleValid = Boolean(form.title && form.title.trim());
+  const isCategoryValid = Boolean(form.content_type && form.content_type.trim());
+  const isStep1Valid = isTitleValid && isCategoryValid;
+
   useEffect(() => {
     if (editId) {
       getCampaign(editId)
         .then((res) => {
           setForm({
             title: res.title || "",
-            content_type: res.content_type || "GAMING",
+            content_type: res.content_type || "",
             description: res.description || "",
             brief: res.brief || {
               objective: "", target_audience: "", content_style: "",
@@ -98,6 +104,11 @@ export default function CreateCampaign() {
   const setA  = (k, v) => setForm(s => ({ ...s, assets: { ...s.assets, [k]: v } }));
 
   const submit = async (publish) => {
+    if (!isStep1Valid) {
+      setSubmittedAttempt(true);
+      setStep(1);
+      return;
+    }
     setBusy(true);
     try {
       const drive_links = (form.assets.drive_links || "")
@@ -140,7 +151,15 @@ export default function CreateCampaign() {
       <div className="flex items-center gap-2 mb-6 sm:mb-8 max-w-4xl overflow-x-auto">
         {STEPS.map((s, i) => (
           <React.Fragment key={s.id}>
-            <button onClick={() => s.id < step && setStep(s.id)}
+            <button onClick={() => {
+                      if (s.id < step) {
+                        setStep(s.id);
+                      } else if (!isStep1Valid) {
+                        setSubmittedAttempt(true);
+                      } else {
+                        setStep(s.id);
+                      }
+                    }}
                     className={`flex items-center gap-2 px-4 py-2.5 rounded-full border-2 border-black flex-shrink-0
                                 ${step === s.id ? "bg-[#2CFF05] text-black" : step > s.id ? "bg-black text-white" : "bg-white text-[#2D2D2D]"}`}
                     data-testid={`step-${s.id}`}>
@@ -156,11 +175,35 @@ export default function CreateCampaign() {
         {step === 1 && (
           <div className="space-y-4">
             <h2 className="font-display text-2xl font-black">Campaign information</h2>
-            <Field label="CAMPAIGN NAME"><input value={form.title} onChange={e => setF("title", e.target.value)} className="oc-input" data-testid="f-title" /></Field>
+            <Field label="CAMPAIGN NAME">
+              <input
+                value={form.title}
+                onChange={e => setF("title", e.target.value)}
+                className={`oc-input ${submittedAttempt && !isTitleValid ? "border-red-600 focus:border-red-600" : ""}`}
+                data-testid="f-title"
+                placeholder="e.g. Creator Clip Challenge"
+              />
+              {submittedAttempt && !isTitleValid && (
+                <p className="font-mono text-[11px] text-red-600 font-bold mt-1" data-testid="err-title">
+                  Campaign Name is required.
+                </p>
+              )}
+            </Field>
             <Field label="CONTENT CATEGORY">
-              <select value={form.content_type} onChange={e => setF("content_type", e.target.value)} className="oc-input" data-testid="f-type">
-                {TYPES.map(t => <option key={t}>{t}</option>)}
+              <select
+                value={form.content_type}
+                onChange={e => setF("content_type", e.target.value)}
+                className={`oc-input ${submittedAttempt && !isCategoryValid ? "border-red-600 focus:border-red-600" : ""}`}
+                data-testid="f-type"
+              >
+                <option value="">Select a category...</option>
+                {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
               </select>
+              {submittedAttempt && !isCategoryValid && (
+                <p className="font-mono text-[11px] text-red-600 font-bold mt-1" data-testid="err-type">
+                  Content Category is required.
+                </p>
+              )}
             </Field>
             <Field label="CAMPAIGN DESCRIPTION">
               <textarea rows={5} value={form.description} onChange={e => setF("description", e.target.value)}
@@ -258,11 +301,25 @@ export default function CreateCampaign() {
 
       <div className="mt-6 flex gap-3 max-w-4xl">
         {step > 1 && <button onClick={() => setStep(step - 1)} className="oc-btn oc-btn-ghost" data-testid="prev-step">Back</button>}
-        {step < 4 && <button onClick={() => setStep(step + 1)} className="oc-btn oc-btn-primary" data-testid="next-step">Continue →</button>}
+        {step < 4 && (
+          <button
+            onClick={() => {
+              if (step === 1 && !isStep1Valid) {
+                setSubmittedAttempt(true);
+                return;
+              }
+              setStep(step + 1);
+            }}
+            className="oc-btn oc-btn-primary"
+            data-testid="next-step"
+          >
+            Continue →
+          </button>
+        )}
         {step === 4 && (
           <>
-            <button onClick={() => submit(false)} disabled={busy || !form.title || form.bounty_pool < 1000} className="oc-btn oc-btn-ghost" data-testid="save-draft">Save as draft</button>
-            <button onClick={() => submit(true)} disabled={busy || !form.title || form.bounty_pool < 1000} className="oc-btn oc-btn-primary" data-testid="publish-now">
+            <button onClick={() => submit(false)} disabled={busy || !isStep1Valid || form.bounty_pool < 1000} className="oc-btn oc-btn-ghost" data-testid="save-draft">Save as draft</button>
+            <button onClick={() => submit(true)} disabled={busy || !isStep1Valid || form.bounty_pool < 1000} className="oc-btn oc-btn-primary" data-testid="publish-now">
               {busy ? "Proceeding…" : "Pay & Publish"}
             </button>
           </>
