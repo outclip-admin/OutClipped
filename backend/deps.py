@@ -52,7 +52,88 @@ supabase: Client = create_client(
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("outclip")
-IS_DEV = os.environ.get("ENV", "development").lower() in ("dev", "development", "local", "test")
+
+# ---------------- Runtime environment & Private beta founder allowlist ----------------
+# Development behaviour must be opted into explicitly with ENV=development|dev|local|test.
+# A missing/unknown ENV is treated as PRODUCTION (fail closed). Render always sets RENDER=true,
+# so a Render deployment is always production regardless of ENV.
+_DEV_ENV_NAMES = ("dev", "development", "local", "test")
+
+def parse_email_allowlist(raw: Optional[str]) -> frozenset:
+    """Parse a comma-separated list of emails into a normalised frozenset."""
+    if not raw:
+        return frozenset()
+    return frozenset(e.strip().lower() for e in raw.split(",") if e and e.strip())
+
+def normalize_email(email: Any) -> str:
+    if not isinstance(email, str):
+        return ""
+    return email.strip().lower()
+
+_ENV_NAME: str = ""
+RUNNING_ON_RENDER: bool = False
+IS_PRODUCTION: bool = True
+IS_DEV: bool = False
+LOCAL_FALLBACK_ENABLED: bool = False
+FOUNDER_ALLOWLIST_EMAILS: frozenset = frozenset()
+AUTH_REQUIRE_EMAIL_VERIFIED: bool = False
+
+def refresh_security_config_from_env(*, log_state: bool = False) -> None:
+    """Load runtime environment mode and founder allowlist from environment variables."""
+    global _ENV_NAME, RUNNING_ON_RENDER, IS_PRODUCTION, IS_DEV
+    global LOCAL_FALLBACK_ENABLED, FOUNDER_ALLOWLIST_EMAILS, AUTH_REQUIRE_EMAIL_VERIFIED
+
+    _ENV_NAME = (os.environ.get("ENV") or "").strip().lower()
+    RUNNING_ON_RENDER = (os.environ.get("RENDER") or "").strip().lower() == "true"
+    IS_PRODUCTION = RUNNING_ON_RENDER or _ENV_NAME not in _DEV_ENV_NAMES
+    IS_DEV = not IS_PRODUCTION
+
+    # The tracked SQLite store (backend/local_dev.db) is a local-development convenience only.
+    # It must never be used as an authentication or data fallback in production.
+    LOCAL_FALLBACK_ENABLED = not IS_PRODUCTION
+
+    FOUNDER_ALLOWLIST_EMAILS = parse_email_allowlist(os.environ.get("FOUNDER_ALLOWLIST_EMAILS"))
+
+    # Optional strict mode: require the identity provider to positively assert email_verified=True.
+    AUTH_REQUIRE_EMAIL_VERIFIED = (os.environ.get("AUTH_REQUIRE_EMAIL_VERIFIED") or "").strip().lower() == "true"
+
+    if log_state:
+        if IS_PRODUCTION and not FOUNDER_ALLOWLIST_EMAILS:
+            logger.critical(
+                "FOUNDER_ALLOWLIST_EMAILS is missing or empty in production. "
+                "All logins and authenticated requests will be rejected (fail closed)."
+            )
+        elif not IS_PRODUCTION and not FOUNDER_ALLOWLIST_EMAILS:
+            logger.warning("FOUNDER_ALLOWLIST_EMAILS not set: allowlist NOT enforced (development mode only).")
+
+refresh_security_config_from_env(log_state=True)
+
+def check_email_allowed(email: Any) -> None:
+    """Raise unless the given (server-verified) email may use the private beta.
+
+    Production: allowlist is mandatory; a missing/empty allowlist rejects everyone (503).
+    Development: allowlist enforced if configured, otherwise everyone is allowed.
+    """
+    allowlist = FOUNDER_ALLOWLIST_EMAILS
+    if not allowlist:
+        if IS_PRODUCTION:
+            raise HTTPException(503, "Access control is not configured.")
+        return
+    if normalize_email(email) not in allowlist:
+        raise HTTPException(403, "Access restricted to authorized private beta accounts.")
+
+def check_email_allowed_configured() -> None:
+    """Production with a missing/empty allowlist rejects everything (fail closed)."""
+    if IS_PRODUCTION and not FOUNDER_ALLOWLIST_EMAILS:
+        raise HTTPException(503, "Access control is not configured.")
+
+def is_email_allowed(email: Any) -> bool:
+    try:
+        check_email_allowed(email)
+        return True
+    except HTTPException:
+        return False
+
 
 def campaign_ocv_value(bounty_pool: float, target_ocv: float) -> float:
     """Returns the ₹ value of 1 OCV for this campaign (bounty_pool / target_ocv)."""
@@ -545,7 +626,12 @@ import json
 
 LOCAL_DB_PATH = ROOT_DIR / "local_dev.db"
 
+# NOTE: every local store helper below is a no-op when LOCAL_FALLBACK_ENABLED is False (production),
+# so the tracked SQLite file can never authenticate a session or serve stale user data in production.
+
 def _init_local_db():
+    if not LOCAL_FALLBACK_ENABLED:
+        return
     try:
         with sqlite3.connect(LOCAL_DB_PATH) as conn:
             conn.execute("""
@@ -569,6 +655,8 @@ def _init_local_db():
 _init_local_db()
 
 def save_local_user(user: dict):
+    if not LOCAL_FALLBACK_ENABLED:
+        return
     try:
         user_id = user.get("user_id")
         email = user.get("email")
@@ -583,6 +671,8 @@ def save_local_user(user: dict):
         logger.warning(f"save_local_user failed: {e}")
 
 def get_local_user_by_email(email: str) -> Optional[dict]:
+    if not LOCAL_FALLBACK_ENABLED:
+        return None
     try:
         with sqlite3.connect(LOCAL_DB_PATH) as conn:
             cursor = conn.cursor()
@@ -595,6 +685,8 @@ def get_local_user_by_email(email: str) -> Optional[dict]:
     return None
 
 def get_local_user_by_id(user_id: str) -> Optional[dict]:
+    if not LOCAL_FALLBACK_ENABLED:
+        return None
     try:
         with sqlite3.connect(LOCAL_DB_PATH) as conn:
             cursor = conn.cursor()
@@ -607,6 +699,8 @@ def get_local_user_by_id(user_id: str) -> Optional[dict]:
     return None
 
 def get_local_user_by_username(username: str) -> Optional[dict]:
+    if not LOCAL_FALLBACK_ENABLED:
+        return None
     try:
         with sqlite3.connect(LOCAL_DB_PATH) as conn:
             cursor = conn.cursor()
@@ -621,6 +715,8 @@ def get_local_user_by_username(username: str) -> Optional[dict]:
     return None
 
 def save_local_session(token: str, user_id: str, expires_at: str):
+    if not LOCAL_FALLBACK_ENABLED:
+        return
     try:
         with sqlite3.connect(LOCAL_DB_PATH) as conn:
             conn.execute(
@@ -632,18 +728,49 @@ def save_local_session(token: str, user_id: str, expires_at: str):
         logger.warning(f"save_local_session failed: {e}")
 
 def get_local_session(token: str) -> Optional[dict]:
+    record = get_local_session_record(token)
+    return record[0] if record else None
+
+def get_local_session_record(token: str):
+    """Return (user, expires_at) for a local dev session, or None. Disabled in production."""
+    if not LOCAL_FALLBACK_ENABLED:
+        return None
     try:
         with sqlite3.connect(LOCAL_DB_PATH) as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT user_id FROM local_sessions WHERE session_token = ?", (token,))
+            cursor.execute("SELECT user_id, expires_at FROM local_sessions WHERE session_token = ?", (token,))
             row = cursor.fetchone()
             if row:
-                return get_local_user_by_id(row[0])
+                user = get_local_user_by_id(row[0])
+                if user:
+                    return user, row[1]
     except Exception as e:
         logger.warning(f"get_local_session failed: {e}")
     return None
 
-def _fetch_user_by_token(token: str) -> Optional[dict]:
+def _session_expiry_epoch(expires_at: Any) -> Optional[float]:
+    """Parse a stored expires_at into a UTC epoch. Returns None if missing/unparseable."""
+    try:
+        dt = parse_dt(expires_at) if expires_at else None
+    except Exception:
+        dt = None
+    return dt.timestamp() if dt else None
+
+def _normalize_user_numbers(user: dict) -> dict:
+    user["wallet_balance"] = float(user.get("wallet_balance") or 0.0)
+    user["total_earnings"] = float(user.get("total_earnings") or 0.0)
+    user["total_withdrawn"] = float(user.get("total_withdrawn") or 0.0)
+    return user
+
+class SessionStoreUnavailable(Exception):
+    """Raised when the authoritative session store (Supabase) cannot be queried."""
+
+def _fetch_session_by_token(token: str):
+    """Return (user, expires_at) for a session token, or None if no such session.
+
+    Production: Supabase is authoritative. Lookup failures raise SessionStoreUnavailable and
+    there is NO SQLite fallback. Development: falls back to the local SQLite store.
+    """
     try:
         sess_resp = (
             supabase.table("sessions")
@@ -661,49 +788,119 @@ def _fetch_user_by_token(token: str) -> Optional[dict]:
                 .execute()
             )
             if user_resp and user_resp.data:
-                user = dict(user_resp.data)
-                user["wallet_balance"] = float(user.get("wallet_balance") or 0.0)
-                user["total_earnings"] = float(user.get("total_earnings") or 0.0)
-                user["total_withdrawn"] = float(user.get("total_withdrawn") or 0.0)
+                user = _normalize_user_numbers(dict(user_resp.data))
+                expires_at = sess_resp.data.get("expires_at")
                 save_local_user(user)
-                save_local_session(token, user["user_id"], sess_resp.data.get("expires_at", ""))
-                return user
+                save_local_session(token, user["user_id"], expires_at or "")
+                return user, expires_at
+            return None
+        if not LOCAL_FALLBACK_ENABLED:
+            return None
     except Exception as e:
-        logger.warning(f"Supabase session lookup failed: {e}")
+        logger.warning(f"Supabase session lookup failed: {type(e).__name__}")
+        if not LOCAL_FALLBACK_ENABLED:
+            raise SessionStoreUnavailable() from e
 
-    # Fallback to local session store
-    local_user = get_local_session(token)
-    if local_user:
-        local_user["wallet_balance"] = float(local_user.get("wallet_balance") or 0.0)
-        local_user["total_earnings"] = float(local_user.get("total_earnings") or 0.0)
-        local_user["total_withdrawn"] = float(local_user.get("total_withdrawn") or 0.0)
-        return local_user
-
+    # Development only: fallback to local session store
+    record = get_local_session_record(token)
+    if record:
+        return _normalize_user_numbers(record[0]), record[1]
     return None
+
+def _fetch_user_by_token(token: str) -> Optional[dict]:
+    """Backwards-compatible helper: returns the user for a token, or None (no validation)."""
+    try:
+        record = _fetch_session_by_token(token)
+    except SessionStoreUnavailable:
+        return None
+    return record[0] if record else None
+
+def _extract_candidate_tokens(session_token: Optional[str], authorization: Optional[str]) -> List[str]:
+    """Explicit Bearer token first, then cookie, so a stale cookie cannot shadow a valid bearer token."""
+    candidates: List[str] = []
+    if authorization and authorization.startswith("Bearer "):
+        bearer = authorization.split(" ", 1)[1].strip()
+        if bearer:
+            candidates.append(bearer)
+    if session_token and session_token not in candidates:
+        candidates.append(session_token)
+    return candidates
+
+def _cached_user_for_token(token: str, now: float) -> Optional[dict]:
+    entry = _USER_SESSION_CACHE.get(token)
+    if not entry:
+        return None
+    cached_user, expire_at = entry
+    if now >= expire_at:
+        _USER_SESSION_CACHE.pop(token, None)
+        return None
+    # Re-check allowlist on every request so allowlist removals take effect immediately.
+    if not is_email_allowed(cached_user.get("email")):
+        _USER_SESSION_CACHE.pop(token, None)
+        return None
+    return dict(cached_user)
+
+async def _resolve_valid_session(token: str, now: float) -> Optional[dict]:
+    """Return the user for a valid, unexpired, allowlisted session; None otherwise.
+
+    Raises HTTPException(503) when the session store is unavailable in production or
+    when production access control is not configured.
+    """
+    cached = _cached_user_for_token(token, now)
+    if cached is not None:
+        return cached
+
+    try:
+        record = await asyncio.to_thread(_fetch_session_by_token, token)
+    except SessionStoreUnavailable:
+        raise HTTPException(503, "Authentication service temporarily unavailable.")
+    if not record:
+        return None
+    user, expires_at = record
+
+    expiry = _session_expiry_epoch(expires_at)
+    if expiry is None or expiry <= now:
+        # Missing/unparseable/expired expiry => reject (fail closed).
+        return None
+
+    check_email_allowed(user.get("email"))  # raises 403 / 503
+
+    _USER_SESSION_CACHE[token] = (user, min(now + CACHE_TTL_SECONDS, expiry))
+    return dict(user)
 
 async def get_current_user(request: Request,
                            session_token: Optional[str] = Cookie(None),
                            authorization: Optional[str] = Header(None)):
-    token = session_token
-    if not token and authorization and authorization.startswith("Bearer "):
-        token = authorization.split(" ", 1)[1]
-
-    if not token:
+    candidates = _extract_candidate_tokens(session_token, authorization)
+    if not candidates:
         raise HTTPException(401, "Not authenticated")
+
+    # Production with no allowlist: reject everything before touching the session store.
+    check_email_allowed_configured()
 
     now = time.time()
-    if token in _USER_SESSION_CACHE:
-        cached_user, expire_at = _USER_SESSION_CACHE[token]
-        if now < expire_at:
-            return dict(cached_user)
-
-    user = await asyncio.to_thread(_fetch_user_by_token, token)
-    if not user:
+    forbidden: Optional[HTTPException] = None
+    for token in candidates:
+        try:
+            user = await _resolve_valid_session(token, now)
+        except HTTPException as exc:
+            if exc.status_code == 403:
+                forbidden = exc
+                continue
+            raise
+        if user:
+            return user
         _USER_SESSION_CACHE.pop(token, None)
-        raise HTTPException(401, "Not authenticated")
 
-    _USER_SESSION_CACHE[token] = (user, now + CACHE_TTL_SECONDS)
-    return dict(user)
+    if forbidden is not None:
+        raise forbidden
+    raise HTTPException(401, "Not authenticated")
+
+async def require_private_beta_user(request: Request,
+                                    session_token: Optional[str] = Cookie(None),
+                                    authorization: Optional[str] = Header(None)):
+    """Router/route-level dependency: requires a valid, unexpired session of an allowlisted user."""
+    return await get_current_user(request, session_token, authorization)
 
 async def require_role(user: dict, role: str):
     if user.get("role") != role and user.get("role") != "ADMIN":

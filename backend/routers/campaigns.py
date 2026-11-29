@@ -3,6 +3,7 @@ import os
 import re
 import math
 import uuid
+import secrets
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Tuple
@@ -28,6 +29,10 @@ from services.settlement import (
 )
 
 router = APIRouter(prefix="/api", tags=["campaigns"])
+
+# Internal machine-to-machine endpoints. Mounted WITHOUT the private-beta session dependency because
+# they authenticate with INTERNAL_SYNC_TOKEN (X-Internal-Key) or an ADMIN session inside the handler.
+internal_router = APIRouter(prefix="/api", tags=["internal"])
 
 def _tier(ocv: float) -> str:
     if ocv >= 50.0: return "DIAMOND"
@@ -2433,16 +2438,16 @@ async def sync_clips_internal() -> dict:
         "affected_editors": list(affected_editors)
     }
 
-@router.post("/internal/sync-clips")
+@internal_router.post("/internal/sync-clips")
 async def sync_clips_endpoint(
     request: Request,
     authorization: Optional[str] = Header(None),
     x_internal_key: Optional[str] = Header(None)
 ):
     is_authorized = False
-    secret_key = os.environ.get("INTERNAL_SYNC_TOKEN")
+    secret_key = (os.environ.get("INTERNAL_SYNC_TOKEN") or "").strip()
     
-    if secret_key and x_internal_key == secret_key:
+    if secret_key and x_internal_key and secrets.compare_digest(x_internal_key.strip(), secret_key):
         is_authorized = True
         
     if not is_authorized:

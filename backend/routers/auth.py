@@ -1,20 +1,28 @@
 # backend/routers/auth.py
 import uuid
+import secrets
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List
 
 import httpx
-from fastapi import APIRouter, Request, Response, HTTPException, Cookie, Header
+from fastapi import APIRouter, Request, Response, HTTPException, Cookie, Header, Depends
 
+import deps
 from deps import (
     supabase, logger, get_current_user, clean_doc, new_id, now_iso,
-    EMERGENT_AUTH_SESSION_URL, SetRoleIn, UpdateProfileIn, FeaturedClipIn, IS_DEV,
+    EMERGENT_AUTH_SESSION_URL, SetRoleIn, UpdateProfileIn, FeaturedClipIn,
     invalidate_user_session_cache, save_local_user, get_local_user_by_email,
-    get_local_user_by_id, get_local_user_by_username, save_local_session, get_local_session
+    get_local_user_by_id, get_local_user_by_username, save_local_session, get_local_session,
+    normalize_email, check_email_allowed, check_email_allowed_configured, require_private_beta_user,
 )
 
 router = APIRouter(prefix="/api", tags=["auth"])
+
+SESSION_TTL_DAYS = 7
+
+# Route-level guard for profile/user lookups that previously had no authentication.
+PRIVATE_BETA = [Depends(require_private_beta_user)]
 
 BADGES = [
     {"id": "first_blood", "name": "First Blood", "icon": "🏆", "description": "Submitted your first clip"},
@@ -121,26 +129,82 @@ async def build_public_profile(user: dict) -> dict:
 
 @router.post("/auth/session")
 async def auth_session(request: Request, response: Response):
-    body = await request.json()
-    session_id = body.get("session_id")
-    if not session_id:
+    try:
+        body = await request.json()
+    except Exception:
         raise HTTPException(400, "session_id required")
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        r = await client.get(EMERGENT_AUTH_SESSION_URL, headers={"X-Session-ID": session_id})
+    session_id = body.get("session_id") if isinstance(body, dict) else None
+    if not session_id or not isinstance(session_id, str):
+        raise HTTPException(400, "session_id required")
+
+    # Production without an allowlist: refuse all logins before doing anything else.
+    check_email_allowed_configured()
+
+    # Identity comes ONLY from the server-side Emergent session-data response, never from the client.
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.get(EMERGENT_AUTH_SESSION_URL, headers={"X-Session-ID": session_id})
+    except httpx.HTTPError:
+        raise HTTPException(503, "Identity provider temporarily unavailable.")
     if r.status_code != 200:
         raise HTTPException(401, "Invalid session_id")
-    data = r.json()
-    email = data["email"]
-    logger.debug(f"DEBUG AUTH: Logging in user email={email}")
+    try:
+        data = r.json()
+    except Exception:
+        raise HTTPException(401, "Invalid session_id")
+    if not isinstance(data, dict):
+        raise HTTPException(401, "Invalid session_id")
+
+    raw_email = data.get("email") if isinstance(data.get("email"), str) else ""
+    email = normalize_email(raw_email)
+    if not email or "@" not in email:
+        raise HTTPException(401, "Identity provider did not return an email address.")
+
+    # Email verification policy (enforced before allowlist/DB access; no env override):
+    # - If either verification claim is present and not explicitly True, reject login (403).
+    # - If a positive email_verified=true or verified_email=true claim exists, accept verification.
+    # - If both claims are absent, permit ONLY gmail.com and googlemail.com; reject custom domains (403).
+    has_email_verified = "email_verified" in data
+    has_verified_email = "verified_email" in data
+
+    def _is_true_claim(val) -> bool:
+        return val is True or (isinstance(val, str) and val.strip().lower() == "true")
+
+    if has_email_verified and not _is_true_claim(data["email_verified"]):
+        raise HTTPException(403, "Email address is not verified.")
+    if has_verified_email and not _is_true_claim(data["verified_email"]):
+        raise HTTPException(403, "Email address is not verified.")
+
+    if not has_email_verified and not has_verified_email:
+        if deps.AUTH_REQUIRE_EMAIL_VERIFIED:
+            raise HTTPException(403, "Email address verification could not be confirmed.")
+        email_domain = email.rsplit("@", 1)[-1]
+        if email_domain not in ("gmail.com", "googlemail.com"):
+            logger.warning(
+                "Rejected login for custom-domain account missing email_verified claim (domain=%s).",
+                email_domain,
+            )
+            raise HTTPException(403, "Email address verification is required for custom-domain accounts.")
+
+    # Allowlist check BEFORE any lookup, fallback, user creation/update or session creation.
+    try:
+        check_email_allowed(email)
+    except HTTPException:
+        logger.warning("Rejected login for non-allowlisted account.")
+        raise
+
     existing = None
     try:
-        existing_resp = supabase.table("users").select("*").eq("email", email).execute()
-        existing = existing_resp.data[0] if existing_resp.data else None
+        existing = _lookup_user_by_email(email, raw_email.strip())
     except Exception as e:
+        if not deps.LOCAL_FALLBACK_ENABLED:
+            logger.error(f"Supabase user lookup failed during login: {type(e).__name__}")
+            raise HTTPException(503, "Authentication service temporarily unavailable.")
         logger.warning(f"Supabase lookup user by email failed, falling back to local: {e}")
-        existing = get_local_user_by_email(email)
+        existing = get_local_user_by_email(email) or get_local_user_by_email(raw_email.strip())
 
     if existing:
+        # Preserve user_id, role, balances and all other data. Only refresh display name/avatar.
         user = existing
         user["name"] = data.get("name") or user.get("name")
         user["avatar_url"] = data.get("picture") or user.get("avatar_url")
@@ -150,7 +214,7 @@ async def auth_session(request: Request, response: Response):
                 "avatar_url": user["avatar_url"]
             }).eq("user_id", user["user_id"]).execute()
         except Exception as e:
-            logger.warning(f"Supabase update user failed: {e}")
+            logger.warning(f"Supabase update user failed: {type(e).__name__}")
         save_local_user(user)
     else:
         user = {
@@ -173,12 +237,15 @@ async def auth_session(request: Request, response: Response):
         try:
             supabase.table("users").insert(user).execute()
         except Exception as e:
+            if not deps.LOCAL_FALLBACK_ENABLED:
+                logger.error(f"Supabase insert user failed during login: {type(e).__name__}")
+                raise HTTPException(503, "Authentication service temporarily unavailable.")
             logger.warning(f"Supabase insert user failed: {e}")
         save_local_user(user)
 
-    token = data["session_token"]
-    logger.debug(f"DEBUG AUTH: Generated session token={token}")
-    expires = datetime.now(timezone.utc) + timedelta(days=7)
+    # OutClipped-owned, cryptographically random session token (the Emergent token is not reused).
+    token = secrets.token_urlsafe(32)
+    expires = datetime.now(timezone.utc) + timedelta(days=SESSION_TTL_DAYS)
     try:
         supabase.table("sessions").insert({
             "session_token": token,
@@ -187,37 +254,73 @@ async def auth_session(request: Request, response: Response):
             "created_at": now_iso(),
         }).execute()
     except Exception as e:
+        if not deps.LOCAL_FALLBACK_ENABLED:
+            logger.error(f"Supabase insert session failed during login: {type(e).__name__}")
+            raise HTTPException(503, "Authentication service temporarily unavailable.")
         logger.warning(f"Supabase insert session failed: {e}")
     save_local_session(token, user["user_id"], expires.isoformat())
 
+    is_dev = deps.IS_DEV
     response.set_cookie(
         "session_token",
         token,
         httponly=True,
-        secure=False if IS_DEV else True,
-        samesite="lax" if IS_DEV else "none",
+        secure=False if is_dev else True,
+        samesite="lax" if is_dev else "none",
         path="/",
-        max_age=7 * 24 * 60 * 60
+        max_age=SESSION_TTL_DAYS * 24 * 60 * 60
     )
     res_data = clean_doc(user)
     res_data["session_token"] = token
     return res_data
 
+def _lookup_user_by_email(email: str, raw_email: str) -> Optional[dict]:
+    """Find an existing user by email, case-insensitively, preferring an exact stored match.
+
+    Raises on Supabase errors so the caller can fail closed in production.
+    """
+    for candidate in dict.fromkeys([email, raw_email]):
+        if not candidate:
+            continue
+        resp = supabase.table("users").select("*").eq("email", candidate).execute()
+        if resp.data:
+            return resp.data[0]
+    # Case-insensitive match for legacy rows stored with different casing. ILIKE wildcards can only
+    # broaden the match, so results are filtered to exact normalised equality in Python.
+    resp = supabase.table("users").select("*").ilike("email", email).execute()
+    matches = [u for u in (resp.data or []) if normalize_email(u.get("email")) == email]
+    if not matches:
+        return None
+    if len(matches) > 1:
+        logger.warning("Multiple user rows share the same normalised email; using the oldest.")
+        matches.sort(key=lambda u: str(u.get("created_at") or ""))
+    return matches[0]
+
 @router.post("/auth/logout")
 async def auth_logout(
     response: Response,
-    session_token: Optional[str] = Cookie(None)
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
 ):
+    tokens = set()
     if session_token:
+        tokens.add(session_token)
+    if authorization and authorization.startswith("Bearer "):
+        bearer = authorization.split(" ", 1)[1].strip()
+        if bearer:
+            tokens.add(bearer)
+    for tok in tokens:
+        invalidate_user_session_cache(token=tok)
         try:
-            supabase.table("sessions").delete().eq("session_token", session_token).execute()
+            supabase.table("sessions").delete().eq("session_token", tok).execute()
         except Exception:
             pass
+    is_dev = deps.IS_DEV
     response.delete_cookie(
         "session_token",
         path="/",
-        secure=False if IS_DEV else True,
-        samesite="lax" if IS_DEV else "none"
+        secure=False if is_dev else True,
+        samesite="lax" if is_dev else "none"
     )
     return {"ok": True}
 
@@ -238,6 +341,8 @@ async def set_role(
     authorization: Optional[str] = Header(None),
 ):
     user = await get_current_user(request, session_token, authorization)
+    if user.get("role") == "ADMIN":
+        raise HTTPException(403, "Admin accounts cannot change their own role.")
     if payload.role not in ("EDITOR", "CREATOR"):
         raise HTTPException(400, "Invalid role. Must be EDITOR or CREATOR.")
     try:
@@ -327,7 +432,7 @@ async def my_full_profile(
     user = await get_current_user(request, session_token, authorization)
     return await build_public_profile(user)
 
-@router.get("/profile/by-username/{username}")
+@router.get("/profile/by-username/{username}", dependencies=PRIVATE_BETA)
 async def profile_by_username(username: str):
     user = None
     try:
@@ -351,7 +456,7 @@ async def profile_by_username(username: str):
         public_profile["socials"] = {}
     return public_profile
 
-@router.get("/profile/by-id/{user_id}")
+@router.get("/profile/by-id/{user_id}", dependencies=PRIVATE_BETA)
 async def profile_by_id(user_id: str):
     user = None
     try:
@@ -375,7 +480,7 @@ async def profile_by_id(user_id: str):
         public_profile["socials"] = {}
     return public_profile
 
-@router.get("/users/{user_id}")
+@router.get("/users/{user_id}", dependencies=PRIVATE_BETA)
 async def get_user_by_id(user_id: str):
     user = None
     try:

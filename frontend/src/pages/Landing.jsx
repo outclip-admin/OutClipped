@@ -111,14 +111,22 @@ export default function Landing() {
   const [liveCampaigns, setLiveCampaigns] = useState([]);
 
   useEffect(() => {
-    // Fetch active campaigns (status = ACTIVE)
-    listCampaigns({ status: "ACTIVE" }).then((data) => {
-      // Ensure we have an array and only active/approved campaigns
-      const raw = Array.isArray(data) ? data : [];
-      const campaigns = raw.filter(c => ["active", "published", "approved"].includes(String(c?.status).trim().toLowerCase()));
-      setLiveCampaigns(campaigns);
-    });
-  }, []);
+    if (!user) {
+      setLiveCampaigns([]);
+      return;
+    }
+    // Fetch active campaigns (status = ACTIVE) once authenticated
+    listCampaigns({ status: "ACTIVE" })
+      .then((data) => {
+        // Ensure we have an array and only active/approved campaigns
+        const raw = Array.isArray(data) ? data : [];
+        const campaigns = raw.filter(c => ["active", "published", "approved"].includes(String(c?.status).trim().toLowerCase()));
+        setLiveCampaigns(campaigns);
+      })
+      .catch(() => {
+        setLiveCampaigns([]);
+      });
+  }, [user]);
 
   // Build ticker items based on the number of active campaigns
   const ticker = (() => {

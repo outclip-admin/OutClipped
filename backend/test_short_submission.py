@@ -114,55 +114,59 @@ def test_enrich_campaign_ocv_metrics_capping():
 
 def test_submit_short_endpoint_capping_and_validation():
     from fastapi.testclient import TestClient
-    from server import app
+    from server import app, require_private_beta_user
 
     client = TestClient(app)
 
-    # 1. Unauthenticated / No verified channel user -> 403
-    with patch("routers.campaigns.get_current_user") as mock_user, \
-         patch("routers.campaigns.require_role") as mock_role, \
-         patch("routers.campaigns.supabase") as mock_supa:
+    # 1. Authenticated editor without verified channel -> 403
+    mock_editor = {"user_id": "editor_1", "verified_yt_channels": []}
+    app.dependency_overrides[require_private_beta_user] = lambda: mock_editor
+    try:
+        with patch("routers.campaigns.get_current_user", new=AsyncMock(return_value=mock_editor)), \
+             patch("routers.campaigns.require_role", new=AsyncMock(return_value=True)), \
+             patch("routers.campaigns.supabase") as mock_supa:
 
-        mock_user.return_value = {"user_id": "editor_1", "verified_yt_channels": []}
-        mock_role.return_value = True
+            mock_supa.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value.data = {
+                "campaign_id": "camp_1",
+                "status": "ACTIVE",
+                "escrow_funded": True,
+                "bounty_pool": 2000.0,
+                "target_ocv": 20000.0,
+            }
+            mock_supa.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [{"participation_id": "part_1"}]
 
-        mock_supa.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value.data = {
-            "campaign_id": "camp_1",
-            "status": "ACTIVE",
-            "escrow_funded": True,
-            "bounty_pool": 2000.0,
-            "target_ocv": 20000.0,
-        }
-        mock_supa.table.return_value.select.return_value.eq.return_value.execute.return_value.data = [{"participation_id": "part_1"}]
-
-        resp = client.post("/api/campaigns/camp_1/submit-short", json={"short_url": "https://youtube.com/shorts/dQw4w9WgXcQ"})
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == "You must verify your YouTube channel before submitting Shorts."
+            resp = client.post("/api/campaigns/camp_1/submit-short", json={"short_url": "https://youtube.com/shorts/dQw4w9WgXcQ"})
+            assert resp.status_code == 403
+            assert resp.json()["detail"] == "You must verify your YouTube channel before submitting Shorts."
+    finally:
+        app.dependency_overrides.pop(require_private_beta_user, None)
 
 
 def test_delete_clip_success():
     from fastapi.testclient import TestClient
-    from server import app
+    from server import app, require_private_beta_user
 
     client = TestClient(app)
 
-    with patch("routers.campaigns.get_current_user") as mock_user, \
-         patch("routers.campaigns.supabase") as mock_supa, \
-         patch("routers.campaigns.recompute_campaign") as mock_recompute:
+    mock_editor = {"user_id": "editor_1", "role": "EDITOR"}
+    app.dependency_overrides[require_private_beta_user] = lambda: mock_editor
+    try:
+        with patch("routers.campaigns.get_current_user", new=AsyncMock(return_value=mock_editor)), \
+             patch("routers.campaigns.supabase") as mock_supa, \
+             patch("routers.campaigns.recompute_campaign", new=AsyncMock(return_value=None)):
 
-        mock_user.return_value = {"user_id": "editor_1", "role": "EDITOR"}
-        mock_recompute.return_value = None
+            mock_supa.table.return_value.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value.data = {
+                "clip_id": "clip_123",
+                "editor_id": "editor_1",
+                "campaign_id": "camp_1"
+            }
+            mock_supa.table.return_value.update.return_value.eq.return_value.execute.return_value.data = [{"clip_id": "clip_123"}]
 
-        mock_supa.table.return_value.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value.data = {
-            "clip_id": "clip_123",
-            "editor_id": "editor_1",
-            "campaign_id": "camp_1"
-        }
-        mock_supa.table.return_value.update.return_value.eq.return_value.execute.return_value.data = [{"clip_id": "clip_123"}]
-
-        resp = client.delete("/api/clips/clip_123")
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "success"
+            resp = client.delete("/api/clips/clip_123")
+            assert resp.status_code == 200
+            assert resp.json()["status"] == "success"
+    finally:
+        app.dependency_overrides.pop(require_private_beta_user, None)
 
 
 def test_resubmit_deleted_clip_allowed():
