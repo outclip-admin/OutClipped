@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 import httpx
 from dotenv import load_dotenv
 from fastapi import Request, Response, HTTPException, Cookie, Header
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 from supabase import create_client, Client
 
 from ocv_calculator import calculate_ocv_metrics
@@ -202,6 +202,8 @@ def map_db_campaign(c: dict) -> dict:
             c["status"] = "PAUSED"
         elif escrow == "PENDING_REVIEW":
             c["status"] = "PENDING_REVIEW"
+        elif escrow == "COMPLETED":
+            c["status"] = "COMPLETED"
     return c
 
 def map_db_campaigns(camps: list) -> list:
@@ -227,7 +229,11 @@ def parse_dt(v):
 def clean_doc(d):
     if not d:
         return d
-    d.pop('_id', None)
+    if isinstance(d, dict):
+        cleaned = dict(d)
+        cleaned.pop('_id', None)
+        cleaned.pop('yt_verification_code', None)
+        return cleaned
     return d
 
 def clean_public_user(d):
@@ -237,6 +243,9 @@ def clean_public_user(d):
     public_d.pop('_id', None)
     public_d.pop('email', None)
     public_d.pop('payout_upi', None)
+    public_d.pop('upi_id', None)
+    public_d.pop('payout_status', None)
+    public_d.pop('pending_payout', None)
     public_d.pop('yt_verification_code', None)
     public_d.pop('wallet_balance', None)
     public_d.pop('total_withdrawn', None)
@@ -410,9 +419,10 @@ async def fetch_youtube_channel(url_or_handle: str):
     if not channel_id and not handle and url_or_handle.startswith("UC") and len(url_or_handle) == 24:
         channel_id = url_or_handle
         
-    if YOUTUBE_API_KEY:
+    yt_key = (os.environ.get("YOUTUBE_API_KEY") or YOUTUBE_API_KEY or "").strip()
+    if yt_key and not yt_key.startswith("AIzaSyMOCK"):
         try:
-            params = {"part": "snippet", "key": YOUTUBE_API_KEY}
+            params = {"part": "snippet", "key": yt_key}
             if channel_id:
                 params["id"] = channel_id
             elif handle:
@@ -441,114 +451,99 @@ async def fetch_youtube_channel(url_or_handle: str):
         except Exception as e:
             logger.warning(f"YouTube channel fetch failed: {e}")
             
-    # Mock / Fallback
-    res_cid = channel_id or "UCcmV1rN_n79xld1cPti4QUA"
-    res_handle = handle or "dhruv_bangera"
+    # No mock fallback: an unresolved channel is reported as unresolved, never fabricated.
+    return None
+
+def _parse_yt_count(stats: dict, key: str) -> Optional[int]:
+    """Return a non-negative int for a YouTube statistics field, or None when the field is absent
+    (e.g. likes/comments hidden by the uploader) or malformed. Absent is NOT the same as zero."""
+    raw = stats.get(key) if isinstance(stats, dict) else None
+    if raw is None:
+        return None
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return None
+
+def _youtube_video_record(item: dict) -> Optional[dict]:
+    if not isinstance(item, dict):
+        return None
+    vid = item.get("id")
+    if not isinstance(vid, str) or not vid:
+        return None
+    s = item.get("statistics") if isinstance(item.get("statistics"), dict) else {}
+    sn = item.get("snippet") if isinstance(item.get("snippet"), dict) else {}
+    st = item.get("status") if isinstance(item.get("status"), dict) else {}
     return {
-        "channel_id": res_cid,
-        "title": f"Channel {res_handle}",
-        "handle": f"@{res_handle}",
-        "thumbnail": "https://yt3.ggpht.com/a/default-user=s800-c-k-c0x00ffffff-no-rj",
+        "video_id": vid,
+        "title": sn.get("title", ""),
+        "channel_id": sn.get("channelId"),
+        "channel_title": sn.get("channelTitle"),
+        "views": _parse_yt_count(s, "viewCount"),
+        "likes": _parse_yt_count(s, "likeCount"),
+        "comments": _parse_yt_count(s, "commentCount"),
+        "published_at": sn.get("publishedAt"),
+        "privacy_status": str(st.get("privacyStatus") or "").strip().lower() or None,
+        "upload_status": str(st.get("uploadStatus") or "").strip().lower() or None,
     }
 
 async def fetch_youtube_stats(url: str):
-    """Return live YouTube video stats or deterministic mock fallback if needed."""
+    """Return live YouTube video stats from the YouTube Data API, or None if unavailable.
+
+    Never fabricates data: a missing API key, API error, rate limit or unavailable video all yield None.
+    """
     vid = yt_video_id(url)
     if not vid:
         return None
-    
-    if YOUTUBE_API_KEY:
-        try:
-            logger.debug(f"Fetching YouTube stats for video ID: {vid}")
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                r = await client.get(
-                    "https://www.googleapis.com/youtube/v3/videos",
-                    params={"id": vid, "part": "statistics,snippet", "key": YOUTUBE_API_KEY}
-                )
-                r.raise_for_status()
-                items = r.json().get("items", [])
-                if items:
-                    s = items[0].get("statistics", {})
-                    sn = items[0].get("snippet", {})
-                    res = {
-                        "video_id": vid,
-                        "title": sn.get("title", ""),
-                        "channel_id": sn.get("channelId"),
-                        "channel_title": sn.get("channelTitle"),
-                        "views": int(s.get("viewCount", 0)),
-                        "likes": int(s.get("likeCount", 0)),
-                        "comments": int(s.get("commentCount", 0)),
-                        "published_at": sn.get("publishedAt"),
-                    }
-                    logger.debug(f"YouTube API success: {res}")
-                    return res
-                else:
-                    logger.debug(f"Video ID {vid} not found in YouTube API. Falling back to mock details.")
-        except Exception as e:
-            logger.warning(f"YouTube fetch failed: {e}. Falling back to mock details.")
-            
-    logger.debug(f"Returning mock stats for video ID: {vid}")
-    return {
-        "video_id": vid,
-        "title": f"Mock Video {vid}",
-        "channel_id": "UCcmV1rN_n79xld1cPti4QUA",
-        "channel_title": "Dhruv Bangera",
-        "views": 1500,
-        "likes": 120,
-        "comments": 15,
-        "published_at": "2026-06-10T12:00:00Z",
-    }
+    stats_map, ok = await fetch_youtube_stats_batch([vid])
+    rec = stats_map.get(vid) if ok else None
+    if not rec:
+        return None
+    return {**rec, "views": rec["views"] or 0, "likes": rec["likes"] or 0, "comments": rec["comments"] or 0}
 
-async def fetch_youtube_stats_batch(video_ids: list[str]) -> tuple[dict[str, dict], bool]:
+async def fetch_youtube_stats_batch(video_ids: list[str], api_key: Optional[str] = None) -> tuple[dict[str, dict], bool]:
+    """Fetch authoritative stats for up to 50 videos from the YouTube Data API.
+
+    Returns (stats_map, success). success is False for a missing/mock API key, HTTP errors
+    (including 403 quota / 429 rate limit), timeouts and malformed payloads; in that case
+    stats_map is empty and callers MUST NOT modify stored metrics. When success is True, a
+    requested video id that is absent from stats_map is unavailable (deleted/private).
+    Individual count fields are None when YouTube did not return them.
+    """
     if not video_ids:
         return {}, True
-    
-    video_ids = video_ids[:50]
-    
-    if not YOUTUBE_API_KEY:
-        res = {}
-        for vid in video_ids:
-            res[vid] = {
-                "video_id": vid,
-                "title": f"Mock Video {vid}",
-                "channel_id": "UCcmV1rN_n79xld1cPti4QUA",
-                "channel_title": "Dhruv Bangera",
-                "views": 1500,
-                "likes": 120,
-                "comments": 15,
-                "published_at": "2026-06-10T12:00:00Z"
-            }
-        return res, True
-        
+
+    video_ids = list(video_ids)[:50]
+    key = (api_key if api_key is not None else (os.environ.get("YOUTUBE_API_KEY") or YOUTUBE_API_KEY or "")).strip()
+    if not key or key.startswith("AIzaSyMOCK"):
+        logger.error("YouTube stats unavailable: YOUTUBE_API_KEY is not configured.")
+        return {}, False
+
     try:
-        ids_str = ",".join(video_ids)
         async with httpx.AsyncClient(timeout=15.0) as client:
             r = await client.get(
                 "https://www.googleapis.com/youtube/v3/videos",
-                params={"id": ids_str, "part": "statistics,snippet", "key": YOUTUBE_API_KEY}
+                params={"id": ",".join(video_ids), "part": "statistics,snippet,status", "key": key},
             )
             r.raise_for_status()
-            items = r.json().get("items", [])
-            
-            res = {}
-            for item in items:
-                vid = item.get("id")
-                s = item.get("statistics", {})
-                sn = item.get("snippet", {})
-                res[vid] = {
-                    "video_id": vid,
-                    "title": sn.get("title", ""),
-                    "channel_id": sn.get("channelId"),
-                    "channel_title": sn.get("channelTitle"),
-                    "views": int(s.get("viewCount", 0)),
-                    "likes": int(s.get("likeCount", 0)),
-                    "comments": int(s.get("commentCount", 0)),
-                    "published_at": sn.get("publishedAt"),
-                }
-            return res, True
-    except Exception as e:
-        logger.warning(f"YouTube batch fetch failed: {e}")
+            payload = r.json()
+    except httpx.HTTPStatusError as e:
+        logger.warning(f"YouTube batch fetch failed: HTTP {e.response.status_code}")
         return {}, False
+    except Exception as e:
+        logger.warning(f"YouTube batch fetch failed: {type(e).__name__}")
+        return {}, False
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+        logger.warning("YouTube batch fetch returned a malformed payload.")
+        return {}, False
+
+    res: dict[str, dict] = {}
+    for item in payload["items"]:
+        rec = _youtube_video_record(item)
+        if rec and rec["video_id"] in video_ids:
+            res[rec["video_id"]] = rec
+    return res, True
 
 # ---------------- Notifications ----------------
 _MISSING_TABLE_MSG = "NOTIFICATIONS TABLE MISSING: Please run backend/create_notifications_table.sql migration. Notification was NOT stored."
@@ -921,13 +916,17 @@ class UpdateProfileIn(BaseModel):
     socials: Optional[dict] = None
 
 class FeaturedClipIn(BaseModel):
-    title: str
-    platform: str
+    # views / points / ocv are accepted for backwards compatibility but IGNORED: the server
+    # derives them from the editor's own verified submissions (see add_featured_clip).
+    model_config = ConfigDict(extra="ignore")
+
+    title: str = Field(..., min_length=1, max_length=200)
+    platform: str = Field(..., max_length=40)
     views: int = 0
     points: float = 0
     ocv: Optional[float] = 0.0
-    thumbnail_url: Optional[str] = None
-    video_url: Optional[str] = None
+    thumbnail_url: Optional[str] = Field(None, max_length=500)
+    video_url: Optional[str] = Field(None, max_length=500)
 
 class JoinCampaignIn(BaseModel):
     youtube_channel: str
@@ -978,28 +977,32 @@ class CreateCampaignIn(BaseModel):
     description: str
     clip_guidelines: str = ""
     bounty_pool: float = Field(..., ge=1000.0)
-    max_clips_per_editor: int = 10
+    max_clips_per_editor: int = Field(10, ge=1, le=100)
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     source_video_urls: List[str] = []
     allowed_platforms: List[str] = ["YOUTUBE_SHORTS", "TIKTOK", "INSTAGRAM_REELS"]
     brief: Optional[dict] = None
     assets: Optional[dict] = None
-    editor_pool_pct: float = 60.0
-    performance_pool_pct: float = 30.0
-    bonus_pool_pct: float = 10.0
+    editor_pool_pct: float = Field(60.0, ge=0.0, le=100.0)
+    performance_pool_pct: float = Field(30.0, ge=0.0, le=100.0)
+    bonus_pool_pct: float = Field(10.0, ge=0.0, le=100.0)
     min_duration_days: int = 7
     early_close_penalty_pct: float = 20.0
 
+    @model_validator(mode="after")
+    def _pools_must_total_100(self):
+        total = self.editor_pool_pct + self.performance_pool_pct + self.bonus_pool_pct
+        if abs(total - 100.0) > 0.01:
+            raise ValueError("editor_pool_pct, performance_pool_pct and bonus_pool_pct must total 100")
+        return self
+
 class SubmitClipIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     campaign_id: str
-    platform: str
+    platform: Optional[str] = "YOUTUBE_SHORTS"
     clip_url: str
-    views: int = 0
-    likes: int = 0
-    comments: int = 0
-    shares: int = 0
-    uploaded_at: Optional[str] = None
 
 class CreatorApplyIn(BaseModel):
     name: str

@@ -14,15 +14,23 @@ export const API_BASE = BACKEND_URL.endsWith("/api") ? BACKEND_URL : `${BACKEND_
 // ── In-Memory Fast Cache & Deduplication ─────────────────────────────────────
 const _CACHE = new Map();
 const _IN_FLIGHT = new Map();
+let _cacheEpoch = 0;
 const DEFAULT_TTL_MS = 25_000; // 25 seconds fast cache
 
 export function clearApiCache(prefix = "") {
+  _cacheEpoch += 1;
   if (!prefix) {
     _CACHE.clear();
+    _IN_FLIGHT.clear();
   } else {
     for (const key of _CACHE.keys()) {
       if (key.startsWith(prefix) || key.includes(prefix)) {
         _CACHE.delete(key);
+      }
+    }
+    for (const key of _IN_FLIGHT.keys()) {
+      if (key.startsWith(prefix) || key.includes(prefix)) {
+        _IN_FLIGHT.delete(key);
       }
     }
   }
@@ -78,10 +86,13 @@ export async function cachedGet(url, config = {}, ttlMs = DEFAULT_TTL_MS) {
     return _IN_FLIGHT.get(cacheKey);
   }
 
+  const reqEpoch = _cacheEpoch;
   const promise = api
     .get(url, config)
     .then((r) => {
-      _CACHE.set(cacheKey, { data: r.data, timestamp: Date.now() });
+      if (_cacheEpoch === reqEpoch) {
+        _CACHE.set(cacheKey, { data: r.data, timestamp: Date.now() });
+      }
       _IN_FLIGHT.delete(cacheKey);
       return r.data;
     })
@@ -121,6 +132,7 @@ export const openGoogleLoginPopup = (onSuccess, onError) => {
     if (event.origin !== window.location.origin) return;
     if (event.data?.type === "OAUTH_AUTH_SUCCESS") {
       window.removeEventListener("message", handleMessage);
+      clearApiCache();
       if (onSuccess) onSuccess(event.data.user);
     } else if (event.data?.type === "OAUTH_AUTH_ERROR") {
       window.removeEventListener("message", handleMessage);
@@ -143,7 +155,7 @@ export const openGoogleLoginPopup = (onSuccess, onError) => {
 // Auth
 export const authMe = () => cachedGet("/auth/me", {}, 5000);
 export const authSession = (session_id) => api.post("/auth/session", { session_id }).then(r => r.data);
-export const authLogout = () => api.post("/auth/logout").then(r => r.data);
+export const authLogout = () => api.post("/auth/logout").then(r => r.data).finally(() => { localStorage.removeItem("session_token"); clearApiCache(); });
 export const setRole = (role) => api.post("/auth/set-role", { role }).then(r => r.data);
 export const updateProfile = (data) => api.put("/auth/profile", data).then(r => r.data);
 

@@ -3,19 +3,244 @@ import os
 import re
 import uuid
 import logging
-from typing import Optional
+from typing import Optional, List
 
 import httpx
+import deps
 from fastapi import APIRouter, Request, HTTPException, Cookie, Header
 
 from deps import (
     supabase, logger, get_current_user, require_role, clean_doc, new_id, now_iso,
     fetch_youtube_channel, fetch_youtube_stats, VerifyYouTubeIn, StartYouTubeVerificationIn,
     BankDetailsIn, CreatorApplyIn, add_notification, get_notifications,
-    mark_notification_read, mark_all_notifications_read
+    mark_notification_read, mark_all_notifications_read,
+    invalidate_user_session_cache, get_local_user_by_id, save_local_user,
+    YOUTUBE_API_KEY,
 )
 
 router = APIRouter(prefix="/api", tags=["social"])
+
+_INITIAL_SOCIAL_YT_KEY = YOUTUBE_API_KEY
+_VALID_YT_CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{2,}$")
+_SOCIAL_YT_CHANNEL_ID_URL_RE = re.compile(r"youtube\.com/channel/(UC[A-Za-z0-9_-]{2,})", re.IGNORECASE)
+_SOCIAL_YT_HANDLE_URL_RE = re.compile(r"youtube\.com/@([A-Za-z0-9._-]+)", re.IGNORECASE)
+
+
+def _is_valid_yt_channel_id(value: object) -> bool:
+    return isinstance(value, str) and bool(_VALID_YT_CHANNEL_ID_RE.fullmatch(value.strip()))
+
+
+def _get_social_youtube_api_key() -> str:
+    if YOUTUBE_API_KEY != _INITIAL_SOCIAL_YT_KEY:
+        return (YOUTUBE_API_KEY or "").strip()
+    return (os.environ.get("YOUTUBE_API_KEY") or "").strip()
+
+
+def _map_sa_row_to_channel_doc(sa: dict) -> dict:
+    acc_id = str(sa.get("account_id") or "").strip()
+    return {
+        "id": sa.get("id") or acc_id,
+        "channel_id": acc_id,
+        "title": sa.get("account_name") or sa.get("account_handle") or "",
+        "handle": sa.get("account_handle") or "",
+        "thumbnail": sa.get("avatar_url"),
+        "verified": True,
+        "verified_at": sa.get("verified_at") or sa.get("created_at"),
+    }
+
+
+def _fetch_all_user_youtube_rows(user_id: str) -> List[dict]:
+    uid = str(user_id or "").strip()
+    if not uid:
+        return []
+    try:
+        sa_resp = supabase.table("social_accounts").select("*").eq("user_id", uid).execute()
+        sa_records = sa_resp.data if hasattr(sa_resp, "data") else (sa_resp.get("data") or [])
+    except Exception as sa_err:
+        logger.error(f"Failed to query social_accounts for user {uid}: {type(sa_err).__name__}")
+        raise HTTPException(
+            status_code=503,
+            detail="Channel verification service is temporarily unavailable.",
+        )
+
+    owned: List[dict] = []
+    for sa in (sa_records or []):
+        if not isinstance(sa, dict):
+            continue
+        if str(sa.get("user_id") or "").strip() != uid:
+            continue
+        if str(sa.get("platform") or "").strip().lower() not in ("youtube", "yt"):
+            continue
+        acc_id = str(sa.get("account_id") or "").strip()
+        if _is_valid_yt_channel_id(acc_id):
+            owned.append(sa)
+
+    return owned
+
+
+def _fetch_user_verified_youtube_rows(user_id: str) -> List[dict]:
+    return [sa for sa in _fetch_all_user_youtube_rows(user_id) if sa.get("verified") is True]
+
+
+def _is_mirror_synced_with_active_rows(raw_mirror: object, active_rows: List[dict]) -> bool:
+    if not isinstance(raw_mirror, list):
+        return False
+    expected_ids = {
+        str(sa.get("account_id") or "").strip()
+        for sa in active_rows
+        if _is_valid_yt_channel_id(sa.get("account_id"))
+    }
+    mirror_ids: List[str] = []
+    for entry in raw_mirror:
+        if not isinstance(entry, dict):
+            return False
+        if entry.get("verified") is False:
+            return False
+        cid = str(entry.get("channel_id") or "").strip()
+        if not _is_valid_yt_channel_id(cid):
+            return False
+        mirror_ids.append(cid)
+
+    return len(mirror_ids) == len(expected_ids) and set(mirror_ids) == expected_ids
+
+
+def _fetch_channel_ownership_rows(channel_id: str) -> List[dict]:
+    try:
+        resp = supabase.table("social_accounts").select("*").eq("account_id", channel_id).execute()
+        rows = resp.data if hasattr(resp, "data") else (resp.get("data") or [])
+    except Exception as sa_err:
+        logger.error(f"Failed to check social_accounts ownership for {channel_id}: {type(sa_err).__name__}")
+        raise HTTPException(
+            status_code=503,
+            detail="Channel verification service is temporarily unavailable.",
+        )
+
+    return [
+        r for r in (rows or [])
+        if isinstance(r, dict) and str(r.get("platform") or "").strip().lower() in ("youtube", "yt")
+    ]
+
+
+def _sync_user_verified_yt_mirror(user_id: str, extra_user_updates: Optional[dict] = None) -> List[dict]:
+    try:
+        active_rows = _fetch_user_verified_youtube_rows(user_id)
+        mirror = [_map_sa_row_to_channel_doc(sa) for sa in active_rows]
+        upd = {"verified_yt_channels": mirror}
+        if extra_user_updates:
+            upd.update(extra_user_updates)
+        try:
+            supabase.table("users").update(upd).eq("user_id", user_id).execute()
+        except Exception as u_err:
+            logger.error(f"Failed to update users mirror for {user_id}: {type(u_err).__name__}")
+            raise HTTPException(
+                status_code=503,
+                detail="Channel verification service is temporarily unavailable.",
+            )
+
+        if deps.LOCAL_FALLBACK_ENABLED:
+            local_u = get_local_user_by_id(user_id)
+            if local_u:
+                local_u.update(upd)
+                save_local_user(local_u)
+
+        return mirror
+    finally:
+        invalidate_user_session_cache(user_id=user_id)
+
+
+async def _resolve_youtube_channel_authoritative(
+    raw_input: Optional[str],
+    expected_channel_id: Optional[str] = None,
+) -> dict:
+    api_key = _get_social_youtube_api_key()
+    if not api_key or api_key.startswith("AIzaSyMOCK"):
+        logger.error("YouTube channel verification rejected: YOUTUBE_API_KEY is not configured.")
+        raise HTTPException(
+            status_code=503,
+            detail="YouTube verification service is unavailable. Please try again later.",
+        )
+
+    cleaned = (raw_input or "").strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="YouTube channel URL or @handle is required.")
+
+    parsed_id: Optional[str] = None
+    parsed_handle: Optional[str] = None
+
+    m_id = _SOCIAL_YT_CHANNEL_ID_URL_RE.search(cleaned)
+    if m_id:
+        parsed_id = m_id.group(1)
+    elif _is_valid_yt_channel_id(cleaned):
+        parsed_id = cleaned
+    else:
+        m_h = _SOCIAL_YT_HANDLE_URL_RE.search(cleaned)
+        if m_h:
+            parsed_handle = m_h.group(1)
+        elif cleaned.startswith("@"):
+            parsed_handle = cleaned.lstrip("@").strip()
+        elif not cleaned.lower().startswith(("http://", "https://")):
+            parsed_handle = cleaned
+
+    if not parsed_id and not parsed_handle:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not resolve YouTube channel. Paste full channel URL or @handle.",
+        )
+
+    params = {"part": "snippet", "key": api_key}
+    if parsed_id:
+        params["id"] = parsed_id
+    else:
+        params["forHandle"] = f"@{parsed_handle}"
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get("https://www.googleapis.com/youtube/v3/channels", params=params)
+            resp.raise_for_status()
+            payload_json = resp.json()
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        logger.warning("YouTube channels API timeout during social verification")
+        raise HTTPException(status_code=502, detail="YouTube verification timed out. Please try again.")
+    except httpx.HTTPStatusError as exc:
+        logger.warning(f"YouTube channels API HTTP {exc.response.status_code} during social verification")
+        raise HTTPException(status_code=502, detail="Failed to resolve channel with YouTube.")
+    except Exception as exc:
+        logger.warning(f"YouTube channels API error ({type(exc).__name__}) during social verification")
+        raise HTTPException(status_code=502, detail="Failed to resolve channel with YouTube.")
+
+    items = (payload_json or {}).get("items") if isinstance(payload_json, dict) else None
+    if not items:
+        raise HTTPException(status_code=400, detail="YouTube channel not found.")
+
+    item_0 = items[0] if isinstance(items[0], dict) else {}
+    resolved_id = str(item_0.get("id") or "").strip()
+    if not _is_valid_yt_channel_id(resolved_id):
+        raise HTTPException(status_code=400, detail="Could not resolve a valid YouTube channel ID.")
+
+    if expected_channel_id and _is_valid_yt_channel_id(expected_channel_id) and resolved_id != expected_channel_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Channel does not match the pending verification code. Please start verification again.",
+        )
+
+    snippet = item_0.get("snippet") or {}
+    if not isinstance(snippet, dict):
+        snippet = {}
+
+    custom_url = str(snippet.get("customUrl") or "").strip()
+    handle_out = custom_url or (f"@{parsed_handle}" if parsed_handle else "")
+    thumbnail = ((snippet.get("thumbnails") or {}).get("default") or {}).get("url")
+
+    return {
+        "channel_id": resolved_id,
+        "title": snippet.get("title") or handle_out or resolved_id,
+        "handle": handle_out,
+        "thumbnail": thumbnail,
+        "description": str(snippet.get("description") or ""),
+    }
+
 
 @router.get("/social/verified-channels")
 async def get_verified_channels(
@@ -24,8 +249,9 @@ async def get_verified_channels(
     authorization: Optional[str] = Header(None),
 ):
     user = await get_current_user(request, session_token, authorization)
-    channels = user.get("verified_yt_channels") or []
-    return {"youtube": channels}
+    rows = _fetch_user_verified_youtube_rows(user["user_id"])
+    return {"youtube": [_map_sa_row_to_channel_doc(sa) for sa in rows]}
+
 
 @router.post("/social/verify-youtube")
 async def add_verified_youtube(
@@ -37,144 +263,149 @@ async def add_verified_youtube(
     user = await get_current_user(request, session_token, authorization)
     user_id = user["user_id"]
     try:
-        channel = await fetch_youtube_channel(payload.youtube_channel)
+        try:
+            u_resp = (
+                supabase.table("users")
+                .select("user_id, yt_verification_code, verified_yt_channels")
+                .eq("user_id", user_id)
+                .maybe_single()
+                .execute()
+            )
+            u_row = u_resp.data if hasattr(u_resp, "data") else (u_resp.get("data") if isinstance(u_resp, dict) else None)
+        except Exception as u_err:
+            logger.error(f"Failed to read yt_verification_code for {user_id}: {type(u_err).__name__}")
+            raise HTTPException(
+                status_code=503,
+                detail="Channel verification service is temporarily unavailable.",
+            )
 
-        if not channel:
-            raise HTTPException(400, "Could not resolve YouTube channel.")
+        if not u_row:
+            raise HTTPException(status_code=404, detail="User not found.")
 
-        db_code = user.get("yt_verification_code")
-
-        if not db_code:
-            raise HTTPException(400, "Generate a verification code first.")
+        db_code = u_row.get("yt_verification_code")
+        if not db_code or not isinstance(db_code, str):
+            raise HTTPException(status_code=400, detail="Generate a verification code first.")
 
         if ":" in db_code:
-            verification_code, ch_id = db_code.split(":", 1)
+            verification_code, code_ch_id = db_code.split(":", 1)
         else:
-            verification_code = db_code
-            ch_id = None
+            verification_code, code_ch_id = db_code, ""
 
-        description = ""
-        api_key = os.getenv("YOUTUBE_API_KEY")
-        if api_key:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                if not ch_id and channel.get("handle"):
-                    try:
-                        h_val = channel.get("handle")
-                        if h_val and not h_val.startswith("@"):
-                            h_val = f"@{h_val}"
-                        resp = await client.get(
-                            "https://www.googleapis.com/youtube/v3/channels",
-                            params={"part": "snippet", "forHandle": h_val, "key": api_key}
-                        )
-                        resp.raise_for_status()
-                        channel_data = resp.json()
-                        items = channel_data.get("items", [])
-                        if items:
-                            ch_id = items[0].get("id")
-                            channel["channel_id"] = ch_id
-                            description = items[0]["snippet"].get("description", "")
-                            snippet = items[0]["snippet"]
-                            if snippet.get("title"):
-                                channel["title"] = snippet["title"]
-                            if snippet.get("thumbnails", {}).get("default", {}).get("url"):
-                                channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
-                    except Exception as e:
-                        logger.warning(f"Failed to resolve channel via forHandle: {e}")
-                elif ch_id:
-                    try:
-                        resp = await client.get(
-                            "https://www.googleapis.com/youtube/v3/channels",
-                            params={"part": "snippet", "id": ch_id, "key": api_key}
-                        )
-                        resp.raise_for_status()
-                        channel_data = resp.json()
-                        items = channel_data.get("items", [])
-                        if items:
-                            description = items[0]["snippet"].get("description", "")
-                            snippet = items[0]["snippet"]
-                            if snippet.get("title"):
-                                channel["title"] = snippet["title"]
-                            if snippet.get("thumbnails", {}).get("default", {}).get("url"):
-                                channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
-                            channel["channel_id"] = ch_id
-                    except Exception as e:
-                        logger.warning(f"Failed to fetch channel description: {e}")
+        verification_code = verification_code.strip()
+        code_ch_id = code_ch_id.strip()
+        if not verification_code:
+            raise HTTPException(status_code=400, detail="Generate a verification code first.")
+
+        resolved = await _resolve_youtube_channel_authoritative(
+            payload.youtube_channel,
+            expected_channel_id=code_ch_id if code_ch_id else None,
+        )
+        ch_id = resolved["channel_id"]
+        if not _is_valid_yt_channel_id(ch_id):
+            raise HTTPException(status_code=400, detail="Invalid YouTube channel ID.")
+
+        if verification_code not in resolved["description"]:
+            raise HTTPException(status_code=400, detail="Verification code not found in channel description.")
+
+        existing_rows = _fetch_channel_ownership_rows(ch_id)
+        for row in existing_rows:
+            row_owner = str(row.get("user_id") or "").strip()
+            if row_owner and row_owner != user_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="This YouTube channel is already registered to another account.",
+                )
+
+        own_rows = [r for r in existing_rows if str(r.get("user_id") or "").strip() == user_id]
+        verified_own_rows = [r for r in own_rows if r.get("verified") is True]
+        if verified_own_rows:
+            active_rows = _fetch_user_verified_youtube_rows(user_id)
+            if _is_mirror_synced_with_active_rows(u_row.get("verified_yt_channels"), active_rows):
+                raise HTTPException(status_code=400, detail="This channel is already verified.")
+            # Authoritative social_accounts write succeeded on a prior attempt, but mirror/code update failed.
+            # Resynchronize mirror and clear verification code without mutating social_accounts.
+            saved_sa = verified_own_rows[0]
         else:
-            if not ch_id:
-                ch_id = channel.get("channel_id")
+            verified_ts = now_iso()
+            if own_rows:
+                target_sa = own_rows[0]
+                sa_id = target_sa.get("id") or new_id("sa")
+                upd_sa = {
+                    "platform": "youtube",
+                    "account_id": ch_id,
+                    "account_name": resolved["title"],
+                    "account_handle": resolved["handle"],
+                    "avatar_url": resolved["thumbnail"],
+                    "verified": True,
+                    "verified_at": verified_ts,
+                }
+                try:
+                    supabase.table("social_accounts").update(upd_sa).eq("id", sa_id).eq("user_id", user_id).execute()
+                except Exception as write_err:
+                    logger.error(f"Failed to reactivate social_accounts row {sa_id}: {type(write_err).__name__}")
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Failed to save verified YouTube channel.",
+                    )
+                saved_sa = {**target_sa, **upd_sa, "id": sa_id, "user_id": user_id}
+            else:
+                sa_id = new_id("sa")
+                doc_sa = {
+                    "id": sa_id,
+                    "user_id": user_id,
+                    "platform": "youtube",
+                    "account_id": ch_id,
+                    "account_name": resolved["title"],
+                    "account_handle": resolved["handle"],
+                    "avatar_url": resolved["thumbnail"],
+                    "verified": True,
+                    "verified_at": verified_ts,
+                }
+                try:
+                    supabase.table("social_accounts").insert(doc_sa).execute()
+                except Exception as write_err:
+                    err_text = str(write_err).lower()
+                    if "23505" in err_text or "duplicate" in err_text or "unique" in err_text:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="This YouTube channel is already registered to another account.",
+                        )
+                    logger.error(f"Failed to insert social_accounts row for {user_id}: {type(write_err).__name__}")
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Failed to save verified YouTube channel.",
+                    )
+                saved_sa = doc_sa
 
-        if verification_code not in description:
-            raise HTTPException(400, "Verification code not found in channel description.")
-
-        try:
-            users_resp = supabase.table("users").select("user_id, verified_yt_channels").execute()
-            all_users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", []) or []
-            ch_handle = (channel.get("handle") or "").lower()
-            for u in all_users:
-                u_channels = u.get("verified_yt_channels") or []
-                for uc in u_channels:
-                    if (ch_id and uc.get("channel_id") == ch_id) or \
-                       (ch_handle and (uc.get("handle") or "").lower() == ch_handle):
-                        raise HTTPException(400, "This channel is already verified.")
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.warning(f"Error checking duplicate channel verification: {e}")
-
-        channels = list(user.get("verified_yt_channels") or [])
-        
-        existing_ids = {c.get("channel_id") for c in channels if c.get("channel_id")}
-        existing_handles = {(c.get("handle") or "").lower() for c in channels}
-        if ch_id and ch_id in existing_ids:
-            raise HTTPException(400, "This channel is already verified.")
-        if channel.get("handle") and channel["handle"].lower() in existing_handles:
-            raise HTTPException(400, "This channel is already verified.")
-
-        channel["channel_id"] = ch_id
-        channel["verified_at"] = now_iso()
-        channel["id"] = new_id("ytch")
-        channels.append(channel)
-
-        supabase.table("users").update({
-            "verified_yt_channels": channels,
-            "yt_verification_code": None
-        }).eq("user_id", user_id).execute()
-
-        try:
-            doc_sa = {
-                "id": new_id("sa"),
-                "user_id": user_id,
-                "platform": "youtube",
-                "account_id": ch_id or "",
-                "account_name": channel.get("title") or channel.get("handle") or "",
-                "account_handle": channel.get("handle") or "",
-                "avatar_url": channel.get("thumbnail"),
-                "verified": True,
-                "verified_at": now_iso(),
-            }
-            supabase.table("social_accounts").upsert(doc_sa, on_conflict="platform,account_id").execute()
-        except Exception as sa_err:
-            logger.warning(f"Failed to upsert to social_accounts table: {sa_err}")
+        _sync_user_verified_yt_mirror(user_id, extra_user_updates={"yt_verification_code": None})
+        channel_doc = _map_sa_row_to_channel_doc(saved_sa)
 
         add_notification(
             user_id=user_id,
             n_type="SOCIAL_VERIFIED",
             title="Social Account Verified",
-            description=f"Your YouTube channel '{channel.get('title', payload.youtube_channel)}' was verified successfully!",
-            related_entity={"type": "social"}
+            description=f"Your YouTube channel '{channel_doc.get('title', payload.youtube_channel)}' was verified successfully!",
+            related_entity={"type": "social"},
         )
 
-        return {"ok": True, "channel": channel}
+        return {"ok": True, "channel": channel_doc}
+    except HTTPException as http_exc:
+        if http_exc.status_code < 500:
+            add_notification(
+                user_id=user_id,
+                n_type="SOCIAL_VERIFICATION_FAILED",
+                title="Social Verification Failed",
+                description=f"Verification failed: {http_exc.detail}",
+                related_entity={"type": "social"},
+            )
+        raise http_exc
     except Exception as exc:
-        detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-        add_notification(
-            user_id=user_id,
-            n_type="SOCIAL_VERIFICATION_FAILED",
-            title="Social Verification Failed",
-            description=f"Verification failed: {detail}",
-            related_entity={"type": "social"}
+        logger.error(f"Unhandled error in add_verified_youtube: {type(exc).__name__}", exc_info=True)
+        raise HTTPException(
+            status_code=503,
+            detail="Channel verification service is temporarily unavailable.",
         )
-        raise exc
+
 
 @router.post("/social/start-youtube-verification")
 async def start_youtube_verification(
@@ -184,90 +415,71 @@ async def start_youtube_verification(
     authorization: Optional[str] = Header(None),
 ):
     user = await get_current_user(request, session_token, authorization)
+    user_id = user["user_id"]
 
-    channel = await fetch_youtube_channel(payload.youtube_channel)
+    resolved = await _resolve_youtube_channel_authoritative(payload.youtube_channel)
+    ch_id = resolved["channel_id"]
 
-    if not channel:
-        raise HTTPException(400, "Channel not found")
-
-    api_key = os.getenv("YOUTUBE_API_KEY")
-    ch_id = channel.get("channel_id")
-    if api_key:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            if not ch_id and channel.get("handle"):
-                try:
-                    h_val = channel.get("handle")
-                    if h_val and not h_val.startswith("@"):
-                        h_val = f"@{h_val}"
-                    resp = await client.get(
-                        "https://www.googleapis.com/youtube/v3/channels",
-                        params={"part": "snippet", "forHandle": h_val, "key": api_key}
-                    )
-                    resp.raise_for_status()
-                    data = resp.json()
-                    items = data.get("items", [])
-                    if items:
-                        ch_id = items[0].get("id")
-                        channel["channel_id"] = ch_id
-                        snippet = items[0].get("snippet", {})
-                        if snippet.get("title"):
-                            channel["title"] = snippet["title"]
-                        if snippet.get("thumbnails", {}).get("default", {}).get("url"):
-                            channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
-                    else:
-                        raise HTTPException(400, f"YouTube channel with handle {channel.get('handle')} not found.")
-                except HTTPException:
-                    raise
-                except Exception as e:
-                    logger.warning(f"Failed to resolve channel info for handle {channel.get('handle')}: {e}")
-            elif ch_id:
-                try:
-                    resp = await client.get(
-                        "https://www.googleapis.com/youtube/v3/channels",
-                        params={"part": "snippet", "id": ch_id, "key": api_key}
-                    )
-                    resp.raise_for_status()
-                    data = resp.json()
-                    items = data.get("items", [])
-                    if items:
-                        snippet = items[0].get("snippet", {})
-                        if snippet.get("title"):
-                            channel["title"] = snippet["title"]
-                        if snippet.get("thumbnails", {}).get("default", {}).get("url"):
-                            channel["thumbnail"] = snippet["thumbnails"]["default"]["url"]
-                    else:
-                        raise HTTPException(400, f"YouTube channel with ID {ch_id} not found.")
-                except HTTPException:
-                    raise
-                except Exception as e:
-                    logger.warning(f"Failed to fetch metadata for channel ID {ch_id}: {e}")
-
-    try:
-        users_resp = supabase.table("users").select("user_id, verified_yt_channels").execute()
-        all_users = users_resp.data if hasattr(users_resp, "data") else users_resp.get("data", []) or []
-        ch_handle = (channel.get("handle") or "").lower()
-        for u in all_users:
-            u_channels = u.get("verified_yt_channels") or []
-            for uc in u_channels:
-                if (ch_id and uc.get("channel_id") == ch_id) or \
-                   (ch_handle and (uc.get("handle") or "").lower() == ch_handle):
-                    raise HTTPException(400, "This channel is already verified.")
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning(f"Error checking duplicate channel verification: {e}")
+    existing_rows = _fetch_channel_ownership_rows(ch_id)
+    for row in existing_rows:
+        row_owner = str(row.get("user_id") or "").strip()
+        if row_owner and row_owner != user_id:
+            raise HTTPException(
+                status_code=400,
+                detail="This YouTube channel is already registered to another account.",
+            )
+        if row_owner == user_id and row.get("verified") is True:
+            try:
+                u_resp = (
+                    supabase.table("users")
+                    .select("verified_yt_channels")
+                    .eq("user_id", user_id)
+                    .maybe_single()
+                    .execute()
+                )
+                u_row = u_resp.data if hasattr(u_resp, "data") else (u_resp.get("data") if isinstance(u_resp, dict) else None)
+            except Exception as u_err:
+                logger.error(f"Failed to check users mirror in start_youtube_verification for {user_id}: {type(u_err).__name__}")
+                raise HTTPException(
+                    status_code=503,
+                    detail="Channel verification service is temporarily unavailable.",
+                )
+            active_rows = _fetch_user_verified_youtube_rows(user_id)
+            if _is_mirror_synced_with_active_rows((u_row or {}).get("verified_yt_channels"), active_rows):
+                raise HTTPException(status_code=400, detail="This channel is already verified.")
 
     verification_code = f"OUTCLIP-{uuid.uuid4().hex[:6].upper()}"
-    db_verification_code = f"{verification_code}:{ch_id or ''}"
+    db_verification_code = f"{verification_code}:{ch_id}"
 
-    supabase.table("users").update({
-        "yt_verification_code": db_verification_code
-    }).eq("user_id", user["user_id"]).execute()
+    try:
+        supabase.table("users").update({
+            "yt_verification_code": db_verification_code,
+        }).eq("user_id", user_id).execute()
+    except Exception as u_err:
+        logger.error(f"Failed to persist yt_verification_code for {user_id}: {type(u_err).__name__}")
+        raise HTTPException(
+            status_code=503,
+            detail="Channel verification service is temporarily unavailable.",
+        )
+
+    if deps.LOCAL_FALLBACK_ENABLED:
+        local_u = get_local_user_by_id(user_id)
+        if local_u:
+            local_u["yt_verification_code"] = db_verification_code
+            save_local_user(local_u)
+
+    invalidate_user_session_cache(user_id=user_id)
 
     return {
-        "channel": channel,
-        "verification_code": verification_code
+        "channel": {
+            "channel_id": ch_id,
+            "title": resolved["title"],
+            "handle": resolved["handle"],
+            "thumbnail": resolved["thumbnail"],
+        },
+        "verification_code": verification_code,
     }
+
 
 @router.delete("/social/verified-channels/{channel_id}")
 async def remove_verified_channel(
@@ -277,9 +489,102 @@ async def remove_verified_channel(
     authorization: Optional[str] = Header(None),
 ):
     user = await get_current_user(request, session_token, authorization)
-    channels = [c for c in (user.get("verified_yt_channels") or []) if c.get("id") != channel_id]
-    supabase.table("users").update({"verified_yt_channels": channels}).eq("user_id", user["user_id"]).execute()
+    user_id = user["user_id"]
+    target_key = (channel_id or "").strip()
+    if not target_key:
+        raise HTTPException(status_code=400, detail="Channel ID is required.")
+
+    all_owned_rows = _fetch_all_user_youtube_rows(user_id)
+    active_rows = [sa for sa in all_owned_rows if sa.get("verified") is True]
+    revoked_rows = [sa for sa in all_owned_rows if sa.get("verified") is not True]
+
+    matched_rows = [
+        sa for sa in active_rows
+        if str(sa.get("id") or "").strip() == target_key
+        or str(sa.get("account_id") or "").strip() == target_key
+    ]
+
+    u_row: Optional[dict] = None
+    if not matched_rows:
+        try:
+            u_resp = (
+                supabase.table("users")
+                .select("verified_yt_channels")
+                .eq("user_id", user_id)
+                .maybe_single()
+                .execute()
+            )
+            u_row = u_resp.data if hasattr(u_resp, "data") else (u_resp.get("data") if isinstance(u_resp, dict) else None)
+        except Exception as u_err:
+            logger.error(f"Failed to read users mirror during channel removal for {user_id}: {type(u_err).__name__}")
+            raise HTTPException(
+                status_code=503,
+                detail="Channel verification service is temporarily unavailable.",
+            )
+
+        raw_mirror = (u_row or {}).get("verified_yt_channels")
+        mirror_entries = raw_mirror if isinstance(raw_mirror, list) else []
+
+        if target_key.startswith("ytch_"):
+            resolved_account_ids = {
+                str(entry.get("channel_id") or "").strip()
+                for entry in mirror_entries
+                if isinstance(entry, dict)
+                and str(entry.get("id") or "").strip() == target_key
+                and _is_valid_yt_channel_id(entry.get("channel_id"))
+            }
+            if resolved_account_ids:
+                matched_rows = [
+                    sa for sa in active_rows
+                    if str(sa.get("account_id") or "").strip() in resolved_account_ids
+                ]
+
+        if not matched_rows:
+            # Check if a prior removal already set social_accounts.verified=False,
+            # leaving a stale entry in users.verified_yt_channels that needs recovery.
+            mirror_synced = _is_mirror_synced_with_active_rows(raw_mirror, active_rows)
+            active_ids = {str(sa.get("account_id") or "").strip() for sa in active_rows}
+            owned_revoked_match = any(
+                str(sa.get("id") or "").strip() == target_key
+                or str(sa.get("account_id") or "").strip() == target_key
+                for sa in revoked_rows
+            )
+            stale_mirror_match = any(
+                isinstance(entry, dict)
+                and (
+                    str(entry.get("id") or "").strip() == target_key
+                    or str(entry.get("channel_id") or "").strip() == target_key
+                )
+                and str(entry.get("channel_id") or "").strip() not in active_ids
+                for entry in mirror_entries
+            )
+            if not mirror_synced and (owned_revoked_match or stale_mirror_match):
+                _sync_user_verified_yt_mirror(user_id)
+                return {"ok": True}
+
+            raise HTTPException(status_code=404, detail="Verified YouTube channel not found.")
+
+    try:
+        for sa in matched_rows:
+            sa_id = sa.get("id")
+            acc_id = str(sa.get("account_id") or "").strip()
+            query = supabase.table("social_accounts").update({"verified": False}).eq("user_id", user_id)
+            if sa_id:
+                query = query.eq("id", sa_id)
+            else:
+                query = query.eq("account_id", acc_id)
+            query.execute()
+    except Exception as rev_err:
+        invalidate_user_session_cache(user_id=user_id)
+        logger.error(f"Failed to revoke social_accounts channel for {user_id}: {type(rev_err).__name__}")
+        raise HTTPException(
+            status_code=503,
+            detail="Failed to remove verified YouTube channel.",
+        )
+
+    _sync_user_verified_yt_mirror(user_id)
     return {"ok": True}
+
 
 @router.get("/social/verification-status")
 async def verification_status(
@@ -288,8 +593,8 @@ async def verification_status(
     authorization: Optional[str] = Header(None),
 ):
     user = await get_current_user(request, session_token, authorization)
-    channels = user.get("verified_yt_channels") or []
-    return {"youtube_verified": len(channels) > 0, "channel_count": len(channels)}
+    rows = _fetch_user_verified_youtube_rows(user["user_id"])
+    return {"youtube_verified": len(rows) > 0, "channel_count": len(rows)}
 
 @router.post("/youtube/fetch")
 async def youtube_fetch(
@@ -301,7 +606,7 @@ async def youtube_fetch(
     _ = await get_current_user(request, session_token, authorization)
     meta = await fetch_youtube_stats(payload.get("clip_url", ""))
     if not meta:
-        return {"ok": False, "message": "Could not fetch. Enter analytics manually."}
+        return {"ok": False, "message": "Could not fetch video statistics from YouTube right now."}
     engagement = 0.0
     if meta["views"] > 0:
         engagement = round((meta["likes"] + meta["comments"]) / meta["views"] * 100.0, 2)
@@ -373,6 +678,7 @@ async def save_bank_details(
         upd["payout_status"] = "pending_verification"
 
     supabase.table("users").update(upd).eq("user_id", user["user_id"]).execute()
+    invalidate_user_session_cache(user_id=user["user_id"])
     return {
         "success": True,
         "ok": True,

@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Youtube, Instagram, Shield, CheckCircle, Plus, Trash2, Clock, AlertCircle } from "lucide-react";
 import { getVerifiedChannels, startYoutubeVerification, verifyYoutube, removeVerifiedChannel } from "@/lib/api";
+import { useAuth } from "@/contexts/AuthContext";
 
 const fmt_date = (iso) => {
   if (!iso) return "";
@@ -41,7 +42,7 @@ const AddYouTubeModal = ({ onClose, onAdded }) => {
     setError("");
     try {
       const res = await verifyYoutube(channelInput.trim());
-      onAdded(res.channel);
+      await onAdded(res.channel);
       onClose();
     } catch (e) {
       setError(e.response?.data?.detail || "Verification failed. Make sure the code is pasted into your channel description.");
@@ -221,6 +222,7 @@ const XIcon = ({ size = 20, color = "#fff" }) => (
 /* ─── Main Page ─── */
 export default function SocialVerification() {
   const navigate = useNavigate();
+  const auth = useAuth();
   const [channels, setChannels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showTimeout, setShowTimeout] = useState(false);
@@ -260,8 +262,11 @@ export default function SocialVerification() {
     };
   }, []);
 
-  const handleAdded = (ch) => {
+  const handleAdded = async (ch) => {
     setChannels(prev => [...prev, ch]);
+    if (auth?.refresh) {
+      await auth.refresh();
+    }
   };
 
   const handleRemove = async (channelId) => {
@@ -269,6 +274,9 @@ export default function SocialVerification() {
     try {
       await removeVerifiedChannel(channelId);
       setChannels(prev => prev.filter(c => c.id !== channelId));
+      if (auth?.refresh) {
+        await auth.refresh();
+      }
     } catch (e) {
       alert(e.response?.data?.detail || "Failed to remove channel.");
     } finally {

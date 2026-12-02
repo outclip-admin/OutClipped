@@ -8,10 +8,11 @@ import logging
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Tuple
 from collections import defaultdict, Counter
+from urllib.parse import urlparse, parse_qs
 
 import httpx
 from fastapi import APIRouter, Request, Response, HTTPException, Cookie, Header, Body, File, UploadFile, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from deps import (
     supabase, logger, get_current_user, require_role, clean_doc, new_id, now_iso,
@@ -46,15 +47,66 @@ def _elo(ocv: float) -> int:
     return int(1000 + min(ocv, 50.0) * 60)
 
 class SubmitShortIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     short_url: str
 
+
+_YT_ALLOWED_HOSTS = frozenset({
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "www.youtu.be",
+})
+_YT_VIDEO_ID_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_INITIAL_YOUTUBE_API_KEY = YOUTUBE_API_KEY
+
+
 def extract_shorts_video_id(url: str) -> Optional[str]:
-    return yt_video_id(url)
+    if not url or not isinstance(url, str):
+        return None
+    cleaned = url.strip()
+    if not cleaned or any(ch.isspace() for ch in cleaned):
+        return None
+    try:
+        parsed = urlparse(cleaned)
+    except Exception:
+        return None
+    if (parsed.scheme or "").lower() not in ("http", "https"):
+        return None
+    host = (parsed.hostname or "").lower()
+    if host not in _YT_ALLOWED_HOSTS:
+        return None
+
+    vid: Optional[str] = None
+    segments = [seg for seg in (parsed.path or "").split("/") if seg]
+    if host in ("youtu.be", "www.youtu.be"):
+        if len(segments) == 1:
+            vid = segments[0]
+    else:
+        if len(segments) == 2 and segments[0] == "shorts":
+            vid = segments[1]
+        elif segments == ["watch"]:
+            v_vals = parse_qs(parsed.query).get("v")
+            if v_vals and len(v_vals) == 1:
+                vid = v_vals[0]
+
+    if vid and _YT_VIDEO_ID_TOKEN_RE.fullmatch(vid):
+        return vid
+    return None
+
 
 def is_same_clip_match(c: dict, video_id: Optional[str], clip_url: str) -> bool:
     if clip_url and c.get("clip_url") == clip_url:
         return True
-    c_vid = c.get("video_id") or (extract_shorts_video_id(c.get("clip_url")) if c.get("clip_url") else None)
+    existing_url = c.get("clip_url")
+    c_vid = c.get("video_id") or (
+        (extract_shorts_video_id(existing_url) or yt_video_id(existing_url))
+        if existing_url
+        else None
+    )
     req_vid = video_id or (extract_shorts_video_id(clip_url) if clip_url else None)
     if c_vid and req_vid and c_vid == req_vid:
         return True
@@ -467,7 +519,7 @@ async def list_campaigns(
                 .in_("user_id", creator_ids)
                 .execute()
             )
-            creators_map = {u["user_id"]: u for u in (creators_resp.data or [])}
+            creators_map = {u["user_id"]: clean_public_user(u) for u in (creators_resp.data or [])}
         except Exception as e:
             logger.warning(f"Failed to batch fetch creators in list_campaigns: {e}")
 
@@ -552,7 +604,7 @@ async def get_campaign(
         .limit(1)
         .execute()
     )
-    campaign["creator"] = creator_resp.data[0] if creator_resp.data else None
+    campaign["creator"] = clean_public_user(creator_resp.data[0]) if creator_resp.data else None
     participants = (
         supabase.table("participations")
         .select("participation_id")
@@ -615,7 +667,8 @@ async def create_campaign(
     except HTTPException as http_exc:
         raise http_exc
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"create_campaign failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to create campaign.")
 
 @router.patch("/campaigns/{campaign_id}")
 async def update_campaign(
@@ -684,7 +737,67 @@ async def update_campaign(
     except HTTPException as http_exc:
         raise http_exc
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"update_campaign failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to update campaign.")
+
+
+@router.post("/campaigns/{campaign_id}/clone")
+async def clone_campaign(
+    campaign_id: str,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "CREATOR")
+
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .maybe_single()
+        .execute()
+    )
+    orig = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
+    if not orig:
+        raise HTTPException(404, "Campaign not found")
+    if orig.get("creator_id") != user.get("user_id") and user.get("role") != "ADMIN":
+        raise HTTPException(403, "Not authorized to clone this campaign")
+
+    bounty = float(orig.get("bounty_pool") or 1000.0)
+    fee_pct = float(orig.get("platform_fee_percent") or 15.0)
+    fee_amt = round(bounty * (fee_pct / 100.0), 2)
+    cloned = {
+        "campaign_id": new_id("camp"),
+        "creator_id": user["user_id"],
+        "title": f"{(orig.get('title') or 'Campaign').strip()} (Copy)",
+        "content_type": orig.get("content_type") or "OTHER",
+        "description": orig.get("description") or "",
+        "brief": orig.get("brief"),
+        "assets": orig.get("assets"),
+        "bounty_pool": bounty,
+        "platform_fee_percent": fee_pct,
+        "platform_fee_amount": fee_amt,
+        "net_pool": bounty,
+        "max_clips_per_editor": orig.get("max_clips_per_editor") or 10,
+        "start_date": None,
+        "end_date": None,
+        "editor_pool_pct": orig.get("editor_pool_pct") if orig.get("editor_pool_pct") is not None else 60.0,
+        "performance_pool_pct": orig.get("performance_pool_pct") if orig.get("performance_pool_pct") is not None else 30.0,
+        "bonus_pool_pct": orig.get("bonus_pool_pct") if orig.get("bonus_pool_pct") is not None else 10.0,
+        "clip_guidelines": orig.get("clip_guidelines") or "",
+        "source_video_urls": orig.get("source_video_urls") or [],
+        "status": "DRAFT",
+        "created_at": now_iso(),
+        "escrow_funded": False,
+    }
+    try:
+        supabase.table("campaigns").insert(cloned).execute()
+    except Exception as e:
+        logger.error(f"clone_campaign failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to clone campaign.")
+    enrich_campaign_ocv_metrics(cloned, override_total_ocv=0.0)
+    return clean_doc(cloned)
 
 @router.post("/campaigns/{campaign_id}/publish")
 async def publish_campaign(
@@ -795,6 +908,153 @@ async def cancel_campaign(
     
     return {"campaign_id": campaign_id, "status": "CANCELLED"}
 
+_VALID_YT_CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{2,}$")
+_JOIN_YT_CHANNEL_ID_URL_RE = re.compile(r"youtube\.com/channel/(UC[A-Za-z0-9_-]{2,})", re.IGNORECASE)
+_JOIN_YT_HANDLE_URL_RE = re.compile(r"youtube\.com/@([A-Za-z0-9._-]+)", re.IGNORECASE)
+
+
+def _is_valid_yt_channel_id(value: object) -> bool:
+    return isinstance(value, str) and bool(_VALID_YT_CHANNEL_ID_RE.fullmatch(value.strip()))
+
+
+def _get_youtube_api_key() -> str:
+    if YOUTUBE_API_KEY != _INITIAL_YOUTUBE_API_KEY:
+        return (YOUTUBE_API_KEY or "").strip()
+    return (os.environ.get("YOUTUBE_API_KEY") or "").strip()
+
+
+def _get_verified_youtube_accounts(user: dict) -> List[dict]:
+    uid = str(user.get("user_id") or "").strip()
+    if not uid:
+        return []
+    try:
+        sa_resp = supabase.table("social_accounts").select("*").eq("user_id", uid).execute()
+        sa_records = sa_resp.data if hasattr(sa_resp, "data") else (sa_resp.get("data") or [])
+    except Exception as sa_err:
+        logger.error(f"Authoritative social_accounts lookup failed for user {uid}: {type(sa_err).__name__}")
+        raise HTTPException(
+            status_code=503,
+            detail="Channel verification service is temporarily unavailable.",
+        )
+
+    verified_rows: List[dict] = []
+    for sa in (sa_records or []):
+        if not isinstance(sa, dict):
+            continue
+        if str(sa.get("user_id") or "").strip() != uid:
+            continue
+        if str(sa.get("platform") or "").strip().lower() not in ("youtube", "yt"):
+            continue
+        if sa.get("verified") is not True:
+            continue
+        acc_id = str(sa.get("account_id") or "").strip()
+        if _is_valid_yt_channel_id(acc_id):
+            verified_rows.append(sa)
+
+    return verified_rows
+
+
+def _get_verified_youtube_channel_ids(user: dict) -> set[str]:
+    return {str(sa["account_id"]).strip() for sa in _get_verified_youtube_accounts(user)}
+
+
+async def _resolve_verified_join_channel(user: dict, raw_channel: Optional[str]) -> dict:
+    verified_accounts = _get_verified_youtube_accounts(user)
+    if not verified_accounts:
+        raise HTTPException(
+            status_code=403,
+            detail="You must verify your YouTube channel before joining a campaign.",
+        )
+
+    cleaned = (raw_channel or "").strip()
+    if not cleaned:
+        raise HTTPException(
+            status_code=400,
+            detail="YouTube channel is required.",
+        )
+
+    by_id: Dict[str, dict] = {str(sa["account_id"]).strip(): sa for sa in verified_accounts}
+    by_handle: Dict[str, dict] = {}
+    for sa in verified_accounts:
+        raw_h = str(sa.get("account_handle") or "").strip().lstrip("@").lower()
+        if raw_h:
+            by_handle[raw_h] = sa
+
+    matched_sa: Optional[dict] = None
+
+    m_url_id = _JOIN_YT_CHANNEL_ID_URL_RE.search(cleaned)
+    if m_url_id:
+        candidate_id = m_url_id.group(1)
+        matched_sa = by_id.get(candidate_id)
+        if not matched_sa:
+            raise HTTPException(
+                status_code=400,
+                detail="Selected YouTube channel is not verified on your profile.",
+            )
+    elif _is_valid_yt_channel_id(cleaned):
+        matched_sa = by_id.get(cleaned)
+        if not matched_sa:
+            raise HTTPException(
+                status_code=400,
+                detail="Selected YouTube channel is not verified on your profile.",
+            )
+    else:
+        candidate_handle: Optional[str] = None
+        m_url_h = _JOIN_YT_HANDLE_URL_RE.search(cleaned)
+        if m_url_h:
+            candidate_handle = m_url_h.group(1)
+        elif cleaned.startswith("@"):
+            candidate_handle = cleaned.lstrip("@").strip()
+        elif not cleaned.lower().startswith(("http://", "https://")):
+            candidate_handle = cleaned
+
+        if candidate_handle:
+            matched_sa = by_handle.get(candidate_handle.lower())
+            if not matched_sa:
+                api_key = _get_youtube_api_key()
+                if api_key and not api_key.startswith("AIzaSyMOCK"):
+                    try:
+                        async with httpx.AsyncClient(timeout=10.0) as client:
+                            yt_resp = await client.get(
+                                "https://www.googleapis.com/youtube/v3/channels",
+                                params={
+                                    "part": "snippet",
+                                    "forHandle": f"@{candidate_handle}",
+                                    "key": api_key,
+                                },
+                            )
+                            yt_resp.raise_for_status()
+                            items = (yt_resp.json() or {}).get("items") or []
+                    except HTTPException:
+                        raise
+                    except Exception as exc:
+                        logger.warning(f"YouTube channel lookup failed during join ({type(exc).__name__})")
+                        raise HTTPException(
+                            status_code=502,
+                            detail="Failed to verify YouTube channel with YouTube.",
+                        )
+                    if items and isinstance(items[0], dict):
+                        resolved_id = str(items[0].get("id") or "").strip()
+                        matched_sa = by_id.get(resolved_id)
+
+    if not matched_sa:
+        raise HTTPException(
+            status_code=400,
+            detail="Selected YouTube channel is not verified on your profile.",
+        )
+
+    acc_id = str(matched_sa["account_id"]).strip()
+    raw_handle = str(matched_sa.get("account_handle") or "").strip()
+    fmt_handle = f"@{raw_handle.lstrip('@')}" if raw_handle else None
+    return {
+        "channel_id": acc_id,
+        "title": matched_sa.get("account_name") or fmt_handle or acc_id,
+        "handle": fmt_handle,
+        "thumbnail": matched_sa.get("avatar_url"),
+        "verified": True,
+    }
+
+
 @router.post("/campaigns/{campaign_id}/join")
 async def join_campaign(
     payload: JoinCampaignIn,
@@ -820,12 +1080,7 @@ async def join_campaign(
     if camp.get("status") != "ACTIVE" or not camp.get("escrow_funded"):
         raise HTTPException(400, "Campaign not joinable")
 
-    channel = await fetch_youtube_channel(payload.youtube_channel)
-    if not channel:
-        raise HTTPException(
-            400,
-            "Could not resolve YouTube channel. Paste full channel URL or @handle.",
-        )
+    channel = await _resolve_verified_join_channel(user, payload.youtube_channel)
 
     part_resp = (
         supabase.table("participations")
@@ -864,8 +1119,488 @@ async def join_campaign(
         "payout_amount": 0.0,
         "payout_status": "PENDING",
     }
-    supabase.table("participations").insert(doc).execute()
+    try:
+        supabase.table("participations").insert(doc).execute()
+    except Exception as ins_err:
+        # Concurrent double-join: with the unique (campaign_id, editor_id) index the loser of the
+        # race gets a unique violation. Return the winner's row instead of failing or duplicating.
+        err_text = str(ins_err).lower()
+        if "23505" in err_text or "duplicate" in err_text or "unique" in err_text:
+            again = (
+                supabase.table("participations")
+                .select("*")
+                .eq("campaign_id", campaign_id)
+                .eq("editor_id", user["user_id"])
+                .execute()
+            )
+            rows = again.data if hasattr(again, "data") else (again.get("data") or [])
+            if rows:
+                return clean_doc(rows[0])
+        raise
     return clean_doc(doc)
+
+
+_DAILY_SUBMISSION_LIMIT = 10
+
+
+def _enforce_daily_submission_limit(editor_id: str) -> None:
+    """Fast pre-check (saves a YouTube API call). The authoritative, race-free check is in submit_clip_atomic."""
+    now = datetime.now(timezone.utc)
+    start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_clips_resp = (
+        supabase.table("clips")
+        .select("clip_id, is_deleted")
+        .eq("editor_id", editor_id)
+        .gte("submitted_at", start_of_today.isoformat())
+        .execute()
+    )
+    raw_today = today_clips_resp.data if hasattr(today_clips_resp, "data") else (today_clips_resp.get("data") or [])
+    active_today = [
+        cl for cl in (raw_today or [])
+        if isinstance(cl, dict) and cl.get("is_deleted") is not True and str(cl.get("is_deleted")).lower() != "true"
+    ]
+    if len(active_today) >= _DAILY_SUBMISSION_LIMIT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Daily submission limit reached. You can submit up to {_DAILY_SUBMISSION_LIMIT} clips per day.",
+        )
+
+
+_MAX_YOUTUBE_SHORT_DURATION_SECONDS = 180.0
+_ISO8601_DURATION_RE = re.compile(
+    r"^P"
+    r"(?:(?P<years>\d+)Y)?"
+    r"(?:(?P<months>\d+)M)?"
+    r"(?:(?P<weeks>\d+)W)?"
+    r"(?:(?P<days>\d+)D)?"
+    r"(?:T"
+    r"(?:(?P<hours>\d+)H)?"
+    r"(?:(?P<minutes>\d+)M)?"
+    r"(?:(?P<seconds>\d+(?:\.\d+)?)S)?"
+    r")?$"
+)
+
+
+def _parse_iso8601_duration_seconds(raw_duration: object) -> Optional[float]:
+    if not isinstance(raw_duration, str):
+        return None
+    s = raw_duration.strip()
+    if not s:
+        return None
+    match = _ISO8601_DURATION_RE.fullmatch(s)
+    if not match:
+        return None
+    groups = match.groupdict()
+    if all(v is None for v in groups.values()):
+        return None
+    if "T" in s and all(groups[k] is None for k in ("hours", "minutes", "seconds")):
+        return None
+
+    years = int(groups["years"] or 0)
+    months = int(groups["months"] or 0)
+    weeks = int(groups["weeks"] or 0)
+    days = int(groups["days"] or 0)
+    hours = int(groups["hours"] or 0)
+    minutes = int(groups["minutes"] or 0)
+    seconds = float(groups["seconds"] or 0.0)
+
+    return (
+        years * 31_536_000.0
+        + months * 2_592_000.0
+        + weeks * 604_800.0
+        + days * 86_400.0
+        + hours * 3_600.0
+        + minutes * 60.0
+        + seconds
+    )
+
+
+async def _fetch_authoritative_youtube_video(video_id: str) -> dict:
+    api_key = _get_youtube_api_key()
+    if not api_key or api_key.startswith("AIzaSyMOCK"):
+        logger.error("YouTube submission rejected: YOUTUBE_API_KEY is not configured.")
+        raise HTTPException(
+            status_code=503,
+            detail="YouTube verification service is unavailable. Please try again later.",
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            yt_resp = await client.get(
+                "https://www.googleapis.com/youtube/v3/videos",
+                params={
+                    "id": video_id,
+                    "part": "snippet,statistics,status,contentDetails",
+                    "key": api_key,
+                },
+            )
+            yt_resp.raise_for_status()
+            payload_json = yt_resp.json()
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        logger.warning(f"YouTube API timeout while verifying video_id={video_id}")
+        raise HTTPException(
+            status_code=502,
+            detail="YouTube verification timed out. Please try again.",
+        )
+    except httpx.HTTPStatusError as exc:
+        logger.warning(
+            f"YouTube API HTTP {exc.response.status_code} while verifying video_id={video_id}"
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to verify video with YouTube.",
+        )
+    except Exception as exc:
+        logger.warning(
+            f"YouTube API request error ({type(exc).__name__}) while verifying video_id={video_id}"
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to verify video with YouTube.",
+        )
+
+    if not isinstance(payload_json, dict):
+        raise HTTPException(status_code=502, detail="Invalid response from YouTube API.")
+
+    yt_items = payload_json.get("items") or []
+    if not yt_items:
+        raise HTTPException(
+            status_code=400,
+            detail="Video not found, private, or unavailable on YouTube. Check the URL.",
+        )
+
+    item_0 = yt_items[0] if isinstance(yt_items[0], dict) else {}
+    returned_id = str(item_0.get("id") or video_id)
+    if returned_id != video_id:
+        raise HTTPException(status_code=400, detail="Video ID mismatch from YouTube API.")
+
+    status_info = item_0.get("status")
+    if not isinstance(status_info, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="Video status metadata is unavailable on YouTube.",
+        )
+
+    upload_status = str(status_info.get("uploadStatus") or "").strip().lower()
+    if upload_status in ("rejected", "failed", "deleted"):
+        raise HTTPException(
+            status_code=400,
+            detail="This YouTube video is private, deleted, or unavailable.",
+        )
+
+    privacy_status = str(status_info.get("privacyStatus") or "").strip().lower()
+    if privacy_status != "public":
+        raise HTTPException(
+            status_code=400,
+            detail="Only public YouTube Shorts are eligible. Private or unlisted videos cannot be submitted.",
+        )
+
+    snippet = item_0.get("snippet")
+    stats = item_0.get("statistics")
+    if not isinstance(snippet, dict) or not isinstance(stats, dict):
+        raise HTTPException(status_code=400, detail="Video metadata is unavailable on YouTube.")
+
+    live_broadcast = str(snippet.get("liveBroadcastContent") or "").strip().lower()
+    if live_broadcast != "none":
+        raise HTTPException(
+            status_code=400,
+            detail="Livestreams and upcoming broadcasts are not eligible. Please submit a published YouTube Short.",
+        )
+
+    content_details = item_0.get("contentDetails")
+    raw_duration = content_details.get("duration") if isinstance(content_details, dict) else None
+    duration_seconds = _parse_iso8601_duration_seconds(raw_duration)
+    if duration_seconds is None or duration_seconds <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not verify video duration from YouTube. Ensure the video is a valid published YouTube Short.",
+        )
+    if duration_seconds > _MAX_YOUTUBE_SHORT_DURATION_SECONDS:
+        raise HTTPException(
+            status_code=400,
+            detail="Video exceeds the maximum YouTube Shorts duration of 180 seconds.",
+        )
+
+    channel_id = (snippet.get("channelId") or "").strip()
+    if not channel_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not verify the channel owner for this YouTube video.",
+        )
+
+    published_at = (snippet.get("publishedAt") or "").strip() or now_iso()
+    channel_title = snippet.get("channelTitle") or None
+    title = (snippet.get("title") or "").strip() or f"YouTube Short {video_id}"
+
+    try:
+        views = max(0, int(stats.get("viewCount", 0) or 0))
+        likes = max(0, int(stats.get("likeCount", 0) or 0))
+        comments = max(0, int(stats.get("commentCount", 0) or 0))
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=502,
+            detail="Malformed statistics returned by YouTube API.",
+        )
+
+    return {
+        "video_id": video_id,
+        "channel_id": channel_id,
+        "channel_title": channel_title,
+        "title": title,
+        "published_at": published_at,
+        "duration_seconds": duration_seconds,
+        "views": views,
+        "likes": likes,
+        "comments": comments,
+    }
+
+
+def _recompute_editor_lifetime_points(editor_id: str) -> None:
+    total_lifetime = 0.0
+    clips_resp = (
+        supabase.table("clips")
+        .select("points, is_deleted")
+        .eq("editor_id", editor_id)
+        .execute()
+    )
+    raw_user_cls = clips_resp.data if hasattr(clips_resp, "data") else (clips_resp.get("data") or [])
+    active_user_cls = [
+        cl for cl in (raw_user_cls or [])
+        if isinstance(cl, dict) and cl.get("is_deleted") is not True and str(cl.get("is_deleted")).lower() != "true"
+    ]
+    for cl in active_user_cls:
+        total_lifetime += float(cl.get("points") or 0.0)
+
+    supabase.table("users").update(
+        {"lifetime_points": round(total_lifetime, 2)}
+    ).eq("user_id", editor_id).execute()
+
+
+async def _verify_and_persist_youtube_submission(
+    *,
+    campaign_id: str,
+    camp: dict,
+    user: dict,
+    raw_url: str,
+    channel_mismatch_detail: str,
+    duplicate_detail: str,
+    sync_participation_snapshot: bool = False,
+) -> dict:
+    user_verified_ids = _get_verified_youtube_channel_ids(user)
+    if not user_verified_ids:
+        logger.warning(f"YouTube submission blocked - User {user['user_id']} has no verified YouTube channel.")
+        raise HTTPException(
+            status_code=403,
+            detail="You must verify your YouTube channel before submitting Shorts.",
+        )
+
+    clip_url = (raw_url or "").strip()
+    video_id = extract_shorts_video_id(clip_url)
+    if not video_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid YouTube Shorts URL. Expected format: https://youtube.com/shorts/VIDEO_ID",
+        )
+
+    _enforce_daily_submission_limit(user["user_id"])
+
+    yt_meta = await _fetch_authoritative_youtube_video(video_id)
+    video_channel_id = yt_meta["channel_id"]
+    if video_channel_id not in user_verified_ids:
+        logger.warning(
+            f"YouTube channel verification failed. Video Owner: '{video_channel_id}' "
+            f"(Title: '{yt_meta.get('channel_title')}'), User Verified IDs: {list(user_verified_ids)}"
+        )
+        raise HTTPException(status_code=400, detail=channel_mismatch_detail)
+
+    # Fast, non-authoritative pre-check so obvious duplicates do not reach the database function.
+    # The authoritative duplicate / limit / OCV enforcement is submit_clip_atomic (row-locked, race-free).
+    existing_res = (
+        supabase.table("clips")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .execute()
+    )
+    clips_in_camp = existing_res.data if hasattr(existing_res, "data") else (existing_res.get("data") or [])
+
+    active_dups = [
+        cl for cl in clips_in_camp
+        if cl.get("is_deleted") is not True and str(cl.get("is_deleted")).lower() != "true"
+        and is_same_clip_match(cl, video_id, clip_url)
+    ]
+    if active_dups:
+        raise HTTPException(status_code=400, detail=duplicate_detail)
+
+    ocv_metrics = calculate_ocv_metrics(
+        views=yt_meta["views"],
+        likes=yt_meta["likes"],
+        comments=yt_meta["comments"],
+        shares=0,
+    )
+    raw_ocv = float(ocv_metrics["total_ocv"])
+    engagement_pct = float(ocv_metrics["engagement_rate"])
+    engagement_mult = float(ocv_metrics["engagement_multiplier"])
+
+    bounty = float(camp.get("bounty_pool") or 0.0)
+    target_ocv = float(
+        camp.get("ocv_target")
+        or camp.get("target_ocv")
+        or (bounty * 10.0 if bounty > 0 else 1000000.0)
+    )
+
+    yt_meta_record = {
+        **yt_meta,
+        "shares": 0,
+        "raw_ocv": raw_ocv,
+    }
+
+    # ocv / points are filled in (capped to the campaign's remaining OCV) by the database function.
+    clip_fields = {
+        "campaign_id": campaign_id,
+        "editor_id": user["user_id"],
+        "platform": "YOUTUBE_SHORTS",
+        "clip_url": clip_url,
+        "views": int(ocv_metrics["views"]),
+        "likes": int(ocv_metrics["likes"]),
+        "comments": int(ocv_metrics["comments"]),
+        "retention_pct": 0.0,
+        "engagement_pct": engagement_pct,
+        "points": 0.0,
+        "retention_mult": 1.0,
+        "engagement_mult": engagement_mult,
+        "hit_mult": 1.0,
+        "ocv": 0.0,
+        "analytics_screen_path": None,
+        "analytics_verified": True,
+        "yt_meta": yt_meta_record,
+        "submitted_at": now_iso(),
+        "video_id": video_id,
+        "channel_id": video_channel_id,
+        "title": yt_meta["title"],
+        "channel_name": yt_meta["channel_title"],
+        "status": "APPROVED",
+        "is_deleted": False,
+        "deleted_at": None,
+        "published_at": yt_meta["published_at"],
+    }
+
+    saved = _persist_clip_atomic(
+        campaign_id=campaign_id,
+        editor_id=user["user_id"],
+        clip_fields={"clip_id": new_id("clip"), **clip_fields},
+        raw_ocv=raw_ocv,
+        target_ocv=target_ocv,
+        duplicate_detail=duplicate_detail,
+    )
+    doc = saved["clip"]
+    capped_earned_ocv = float(saved["capped_ocv"])
+
+    if capped_earned_ocv < raw_ocv:
+        logger.info(
+            f"OCV capped at campaign limit. Campaign {campaign_id}: "
+            f"raw_ocv={raw_ocv}, capped_earned_ocv={capped_earned_ocv}, target_ocv={target_ocv}"
+        )
+
+    # Everything below runs AFTER the clip + counters were committed atomically. A failure here
+    # must not turn a successful, persisted submission into an error response; both steps are
+    # idempotent and are repaired by the next metric sync.
+    if sync_participation_snapshot:
+        try:
+            supabase.table("participations").update({
+                "views": ocv_metrics["views"],
+                "likes": ocv_metrics["likes"],
+                "comments": ocv_metrics["comments"],
+                "engagement_rate": engagement_pct,
+                "engagement_multiplier": engagement_mult,
+                "ocv_earned": capped_earned_ocv,
+                "projected_payout_inr": capped_earned_ocv,
+                "clip_url": clip_url,
+                "last_synced_at": now_iso(),
+            }).eq("campaign_id", campaign_id).eq("editor_id", user["user_id"]).execute()
+        except Exception as part_err:
+            logger.warning(f"Failed to update participation metrics: {part_err}")
+
+    try:
+        await recompute_campaign(campaign_id)
+    except Exception as rc_err:
+        logger.warning(f"recompute_campaign failed after committed submission {doc.get('clip_id')}: {rc_err}")
+    return clean_doc(doc)
+
+
+def _persist_clip_atomic(
+    *,
+    campaign_id: str,
+    editor_id: str,
+    clip_fields: dict,
+    raw_ocv: float,
+    target_ocv: float,
+    duplicate_detail: str,
+) -> dict:
+    """Persist a verified submission through the row-locked `submit_clip_atomic` database function.
+
+    It enforces, in one transaction and across all backend workers: campaign still ACTIVE/funded,
+    no duplicate, daily limit, per-editor clip limit, remaining campaign OCV, and updates
+    campaigns.total_points / users.lifetime_points. Fails closed (503) if the function is unavailable.
+    """
+    try:
+        resp = supabase.rpc(
+            "submit_clip_atomic",
+            {
+                "p_campaign_id": campaign_id,
+                "p_editor_id": editor_id,
+                "p_clip": clip_fields,
+                "p_raw_ocv": round(float(raw_ocv), 4),
+                "p_target_ocv": round(float(target_ocv), 4),
+                "p_daily_limit": _DAILY_SUBMISSION_LIMIT,
+            },
+        ).execute()
+    except Exception as exc:
+        logger.error(
+            f"submit_clip_atomic failed ({type(exc).__name__}). If this is a missing-function error, "
+            f"apply backend/migrations/p1_beta_integrity.sql. Detail: {str(exc)[:300]}"
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Submissions are temporarily unavailable. Please try again shortly.",
+        )
+
+    data = resp.data if hasattr(resp, "data") else (resp.get("data") if isinstance(resp, dict) else None)
+    if isinstance(data, list) and len(data) == 1:
+        data = data[0]
+    if not isinstance(data, dict):
+        logger.error("submit_clip_atomic returned an unexpected payload.")
+        raise HTTPException(status_code=503, detail="Submissions are temporarily unavailable. Please try again shortly.")
+
+    if data.get("ok") is True and isinstance(data.get("clip"), dict):
+        return data
+
+    code = str(data.get("code") or "")
+    if code == "DUPLICATE":
+        raise HTTPException(status_code=400, detail=duplicate_detail)
+    if code == "DAILY_LIMIT":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Daily submission limit reached. You can submit up to {_DAILY_SUBMISSION_LIMIT} clips per day.",
+        )
+    if code == "EDITOR_CLIP_LIMIT":
+        raise HTTPException(
+            status_code=400,
+            detail=f"You have reached this campaign's limit of {data.get('limit')} clips per editor.",
+        )
+    if code == "OCV_EXHAUSTED":
+        raise HTTPException(
+            status_code=400,
+            detail="This campaign has reached its OCV target and is no longer accepting submissions.",
+        )
+    if code == "CAMPAIGN_CLOSED":
+        raise HTTPException(status_code=400, detail="Campaign not accepting clips")
+    if code == "CAMPAIGN_NOT_FOUND":
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    logger.error(f"submit_clip_atomic rejected submission with code={code!r}")
+    raise HTTPException(status_code=500, detail="Submission failed due to an internal error.")
+
 
 @router.post("/campaigns/{campaign_id}/submit-short")
 async def submit_short(
@@ -878,7 +1613,7 @@ async def submit_short(
     try:
         user = await get_current_user(request, session_token, authorization)
         await require_role(user, "EDITOR")
-        
+
         camp_resp = (
             supabase.table("campaigns")
             .select("*")
@@ -889,7 +1624,7 @@ async def submit_short(
         camp = camp_resp.data
         if not camp:
             raise HTTPException(404, "Campaign not found")
-            
+
         if camp.get("status") != "ACTIVE" or not camp.get("escrow_funded"):
             raise HTTPException(400, "Campaign is not active or not funded for short submission")
 
@@ -903,210 +1638,22 @@ async def submit_short(
         parts = part_resp.data or []
         if not parts:
             raise HTTPException(403, "You must join the campaign before submitting.")
-        participation = parts[0]
 
-        # 1. Enforce Channel Ownership Validation
-        user_verified_ids = set()
-        try:
-            sa_resp = supabase.table("social_accounts").select("*").eq("user_id", user["user_id"]).execute()
-            sa_records = sa_resp.data if hasattr(sa_resp, "data") else (sa_resp.get("data") or [])
-            for sa in sa_records:
-                if str(sa.get("platform", "")).lower() in ("youtube", "yt") and sa.get("verified", True) is not False:
-                    acc_id = sa.get("account_id") or sa.get("channel_id")
-                    if acc_id:
-                        user_verified_ids.add(acc_id)
-        except Exception as sa_err:
-            logger.warning(f"Error querying social_accounts: {sa_err}")
-
-        # Fallback/merge with user's verified_yt_channels array
-        verified_channels = user.get("verified_yt_channels") or []
-        for ch in verified_channels:
-            ch_id = ch.get("channel_id") or ch.get("id") or ch.get("account_id")
-            if ch_id:
-                user_verified_ids.add(ch_id)
-
-        if not user_verified_ids:
-            logger.warning(f"submit_short - User {user['user_id']} has no verified YouTube channel.")
-            raise HTTPException(
-                status_code=403,
-                detail="You must verify your YouTube channel before submitting Shorts."
-            )
-
-        # 2. Extract Video Channel ID via YouTube Data API v3
-        video_id = extract_shorts_video_id(payload.short_url)
-        if not video_id:
-            raise HTTPException(400, "Invalid YouTube Shorts URL. Expected format: https://youtube.com/shorts/VIDEO_ID")
-
-        if not YOUTUBE_API_KEY:
-            raise HTTPException(500, "YouTube API key not configured.")
-
-        try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                yt_resp = await client.get(
-                    "https://www.googleapis.com/youtube/v3/videos",
-                    params={"id": video_id, "part": "snippet,statistics", "key": YOUTUBE_API_KEY}
-                )
-                yt_resp.raise_for_status()
-                yt_items = yt_resp.json().get("items", [])
-        except HTTPException as http_exc:
-            raise http_exc
-        except Exception as e:
-            logger.warning(f"YouTube API call failed: {e}")
-            raise HTTPException(502, "Failed to verify video with YouTube.")
-
-        if not yt_items:
-            raise HTTPException(400, "Video not found on YouTube. Check the URL.")
-
-        item_0 = yt_items[0]
-        snippet = item_0.get("snippet", {})
-        stats = item_0.get("statistics", {})
-
-        video_channel_id = snippet.get("channelId")
-        video_title = snippet.get("title", "")
-
-        # 3. Strict ID Match Guardrail
-        if not video_channel_id or video_channel_id not in user_verified_ids:
-            logger.warning(
-                f"submit_short - Channel verification failed. Video Owner: '{video_channel_id}' "
-                f"(Title: '{snippet.get('channelTitle')}'), User Verified Channel IDs: {list(user_verified_ids)}"
-            )
-            raise HTTPException(
-                status_code=400,
-                detail="This Short belongs to a channel that is not verified on your profile."
-            )
-
-        # Query Existing Clips (Both Active and Soft-Deleted)
-        dup_resp = (
-            supabase.table("clips")
-            .select("*")
-            .eq("campaign_id", campaign_id)
-            .execute()
+        return await _verify_and_persist_youtube_submission(
+            campaign_id=campaign_id,
+            camp=camp,
+            user=user,
+            raw_url=payload.short_url,
+            channel_mismatch_detail="This Short belongs to a channel that is not verified on your profile.",
+            duplicate_detail="This Short has already been submitted.",
+            sync_participation_snapshot=True,
         )
-        clips_in_camp = dup_resp.data if hasattr(dup_resp, "data") else (dup_resp.get("data") or [])
-        
-        # Filter active and deleted clips using is_same_clip_match
-        active_dups = [
-            c for c in clips_in_camp
-            if c.get("is_deleted") is not True and str(c.get("is_deleted")).lower() != "true"
-            and is_same_clip_match(c, video_id, payload.short_url)
-        ]
-        if active_dups:
-            raise HTTPException(400, "This Short has already been submitted.")
-
-        deleted_clips = [
-            c for c in clips_in_camp
-            if (c.get("is_deleted") is True or str(c.get("is_deleted")).lower() == "true")
-            and is_same_clip_match(c, video_id, payload.short_url)
-        ]
-
-        # 4. OCV Budget Capping Logic
-        view_count = int(stats.get("viewCount", 0))
-        like_count = int(stats.get("likeCount", 0))
-        comment_count = int(stats.get("commentCount", 0))
-
-        ocv_metrics = calculate_ocv_metrics(views=view_count, likes=like_count, comments=comment_count)
-        raw_ocv = float(ocv_metrics["total_ocv"])
-
-        bounty = float(camp.get("bounty_pool") or 0.0)
-        target_ocv = float(
-            camp.get("ocv_target") or 
-            camp.get("target_ocv") or 
-            (bounty * 10.0 if bounty > 0 else 1000000.0)
-        )
-
-        existing_clips = [c for c in clips_in_camp if c.get("is_deleted") is not True and str(c.get("is_deleted")).lower() != "true"]
-        current_campaign_ocv = sum(float(c.get("ocv") or 0.0) for c in existing_clips)
-
-        remaining_ocv_pool = max(0.0, target_ocv - current_campaign_ocv)
-        capped_earned_ocv = min(raw_ocv, remaining_ocv_pool)
-        capped_projected_payout_inr = capped_earned_ocv
-
-        if capped_earned_ocv < raw_ocv:
-            logger.info(
-                f"OCV capped at campaign limit. Campaign {campaign_id}: "
-                f"raw_ocv={raw_ocv}, capped_earned_ocv={capped_earned_ocv}, "
-                f"remaining_ocv_pool={remaining_ocv_pool}, target_ocv={target_ocv}"
-            )
-
-        # STEP 3: SYNC PARTICIPATIONS TABLE
-        try:
-            supabase.table("participations").update({
-                "views": ocv_metrics["views"],
-                "likes": ocv_metrics["likes"],
-                "comments": ocv_metrics["comments"],
-                "engagement_rate": ocv_metrics["engagement_rate"],
-                "engagement_multiplier": ocv_metrics["engagement_multiplier"],
-                "ocv_earned": capped_earned_ocv,
-                "projected_payout_inr": capped_projected_payout_inr,
-                "clip_url": payload.short_url,
-                "last_synced_at": now_iso(),
-            }).eq("campaign_id", campaign_id).eq("editor_id", user["user_id"]).execute()
-        except Exception as e:
-            logger.warning(f"Failed to update participation metrics: {e}")
-
-        # STEP 2: RESUBMISSION LOGIC (UPSERT / SOFT-DELETE RECOVERY)
-        if deleted_clips:
-            target_clip = deleted_clips[0]
-            existing_clip_id = target_clip.get("clip_id") or target_clip.get("id")
-            update_doc = {
-                "campaign_id": campaign_id,
-                "editor_id": user["user_id"],
-                "video_id": video_id,
-                "clip_url": payload.short_url,
-                "channel_id": video_channel_id,
-                "title": video_title,
-                "platform": "YOUTUBE_SHORTS",
-                "views": int(ocv_metrics["views"]),
-                "likes": int(ocv_metrics["likes"]),
-                "comments": int(ocv_metrics["comments"]),
-                "engagement_pct": float(ocv_metrics["engagement_rate"]),
-                "ocv": float(capped_earned_ocv),
-                "points": float(capped_earned_ocv),
-                "status": "APPROVED",
-                "is_deleted": False,
-                "deleted_at": None,
-                "submitted_at": now_iso(),
-            }
-            if "clip_id" in target_clip:
-                supabase.table("clips").update(update_doc).eq("clip_id", existing_clip_id).execute()
-            else:
-                supabase.table("clips").update(update_doc).eq("id", existing_clip_id).execute()
-            doc = {"clip_id": existing_clip_id, **update_doc}
-        else:
-            doc = {
-                "clip_id": new_id("clip"),
-                "campaign_id": campaign_id,
-                "editor_id": user["user_id"],
-                "video_id": video_id,
-                "clip_url": payload.short_url,
-                "channel_id": video_channel_id,
-                "title": video_title,
-                "platform": "YOUTUBE_SHORTS",
-                "views": int(ocv_metrics["views"]),
-                "likes": int(ocv_metrics["likes"]),
-                "comments": int(ocv_metrics["comments"]),
-                "engagement_pct": float(ocv_metrics["engagement_rate"]),
-                "ocv": float(capped_earned_ocv),
-                "points": float(capped_earned_ocv),
-                "status": "APPROVED",
-                "is_deleted": False,
-                "deleted_at": None,
-                "submitted_at": now_iso(),
-            }
-            supabase.table("clips").insert(doc).execute()
-
-        await recompute_campaign(campaign_id)
-        return clean_doc(doc)
 
     except HTTPException as http_exc:
         raise http_exc
     except Exception as e:
-        import traceback
-        print("=== CRITICAL SUBMIT-SHORT ERROR ===")
-        traceback.print_exc()
-        print("===================================")
         logger.error(f"Unhandled error in submit_short: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Submission failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Submission failed due to an internal error.")
 
 @router.post("/campaigns/{campaign_id}/sync-metrics")
 async def sync_campaign_metrics(
@@ -1119,8 +1666,39 @@ async def sync_campaign_metrics(
     if not user:
         raise HTTPException(401, "Not authenticated")
 
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("campaign_id, creator_id")
+        .eq("campaign_id", campaign_id)
+        .maybe_single()
+        .execute()
+    )
+    camp = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
+    if not camp:
+        raise HTTPException(404, "Campaign not found")
+
+    # Only the campaign's creator, an admin, or an editor participating in it may refresh its metrics
+    # (each refresh spends YouTube API quota).
+    is_allowed = user.get("role") == "ADMIN" or camp.get("creator_id") == user.get("user_id")
+    if not is_allowed:
+        part_resp = (
+            supabase.table("participations")
+            .select("participation_id")
+            .eq("campaign_id", campaign_id)
+            .eq("editor_id", user.get("user_id"))
+            .execute()
+        )
+        is_allowed = bool(part_resp.data if hasattr(part_resp, "data") else part_resp.get("data"))
+    if not is_allowed:
+        raise HTTPException(403, "You do not have access to this campaign.")
+
     from jobs.sync_metrics import sync_all_active_participations
-    res = await sync_all_active_participations(campaign_id=campaign_id)
+    res = await sync_all_active_participations(campaign_id=campaign_id, manual=True)
+    if res.get("status") in ("error", "skipped"):
+        raise HTTPException(
+            status_code=503,
+            detail=res.get("message") or "Metric sync is temporarily unavailable. Existing metrics were not changed.",
+        )
     return {
         "status": res.get("status", "success"),
         "synced_clips_count": res.get("synced_clips_count", 0),
@@ -1137,6 +1715,13 @@ async def submit_clip(
         user = await get_current_user(request, session_token, authorization)
         await require_role(user, "EDITOR")
 
+        platform_norm = (payload.platform or "").strip().upper()
+        if platform_norm != "YOUTUBE_SHORTS":
+            raise HTTPException(
+                status_code=400,
+                detail="Only YouTube Shorts submissions are supported. Instagram Reels, TikTok, and other platforms are not accepted.",
+            )
+
         campaign_resp = (
             supabase.table("campaigns")
             .select("*")
@@ -1147,7 +1732,7 @@ async def submit_clip(
         c = campaign_resp.data
         if not c:
             raise HTTPException(404, "Campaign not found")
-        if c["status"] != "ACTIVE" or not c.get("escrow_funded"):
+        if c.get("status") != "ACTIVE" or not c.get("escrow_funded"):
             raise HTTPException(400, "Campaign not accepting clips")
 
         part_resp = (
@@ -1155,240 +1740,27 @@ async def submit_clip(
             .select("*")
             .eq("campaign_id", payload.campaign_id)
             .eq("editor_id", user["user_id"])
-            .maybe_single()
             .execute()
         )
         part = part_resp.data if hasattr(part_resp, "data") else part_resp.get("data")
         if not part:
             raise HTTPException(400, "Join the campaign first")
 
-        now = datetime.now(timezone.utc)
-        start_of_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        today_clips_resp = (
-            supabase.table("clips")
-            .select("clip_id")
-            .eq("editor_id", user["user_id"])
-            .gte("submitted_at", start_of_today.isoformat())
-            .execute()
+        return await _verify_and_persist_youtube_submission(
+            campaign_id=payload.campaign_id,
+            camp=c,
+            user=user,
+            raw_url=payload.clip_url,
+            channel_mismatch_detail="This clip belongs to a channel that is not verified on your profile.",
+            duplicate_detail="This clip has already been submitted to this campaign.",
+            sync_participation_snapshot=False,
         )
-        today_count = len(today_clips_resp.data or [])
-        if today_count >= 10:
-            raise HTTPException(400, "Daily submission limit reached. You can submit up to 10 clips per day.")
-
-        views = payload.views
-        likes = payload.likes
-        comments = payload.comments
-        shares = payload.shares
-        uploaded_at = payload.uploaded_at or now_iso()
-        video_title = f"Clip on {payload.platform}"
-        video_channel_id = None
-        video_channel_title = None
-        video_id = yt_video_id(payload.clip_url) if payload.clip_url else None
-        yt_meta_val = {}
-
-        user_verified_ids = set()
-        try:
-            sa_resp = supabase.table("social_accounts").select("*").eq("user_id", user["user_id"]).execute()
-            sa_records = sa_resp.data if hasattr(sa_resp, "data") else (sa_resp.get("data") or [])
-            for sa in sa_records:
-                if str(sa.get("platform", "")).lower() in ("youtube", "yt") and sa.get("verified", True) is not False:
-                    acc_id = sa.get("account_id") or sa.get("channel_id")
-                    if acc_id:
-                        user_verified_ids.add(acc_id)
-        except Exception as sa_err:
-            logger.warning(f"Error querying social_accounts in submit_clip: {sa_err}")
-
-        verified_channels = user.get("verified_yt_channels") or []
-        for ch in verified_channels:
-            ch_id = ch.get("channel_id") or ch.get("id") or ch.get("account_id")
-            if ch_id:
-                user_verified_ids.add(ch_id)
-
-        # 1. Fetch YouTube metadata if YouTube Shorts
-        if payload.platform == "YOUTUBE_SHORTS":
-            if not user_verified_ids:
-                logger.warning(f"submit_clip - User {user['user_id']} has no verified YouTube channel.")
-                raise HTTPException(
-                    status_code=403,
-                    detail="You must verify your YouTube channel before submitting Shorts."
-                )
-
-            yt_meta = None
-            try:
-                yt_meta = await fetch_youtube_stats(payload.clip_url)
-            except Exception as e:
-                logger.warning(f"YouTube auto-fetch failed: {e}")
-
-            if yt_meta:
-                yt_meta_val = yt_meta
-                video_id = yt_meta.get("video_id") or video_id
-                video_channel_id = yt_meta.get("channel_id")
-                video_channel_title = yt_meta.get("channel_title")
-                video_title = yt_meta.get("title") or video_title
-                
-                if not video_channel_id or video_channel_id not in user_verified_ids:
-                    logger.warning(
-                        f"submit_clip - Channel verification failed. Video Owner: '{video_channel_id}' "
-                        f"(Title: '{yt_meta.get('channel_title')}'), User Verified IDs: {list(user_verified_ids)}"
-                    )
-                    raise HTTPException(
-                        status_code=400,
-                        detail="This clip belongs to a channel that is not verified on your profile."
-                    )
-                
-                if not views:
-                    views = yt_meta.get("views", 0)
-                if not likes:
-                    likes = yt_meta.get("likes", 0)
-                if not comments:
-                    comments = yt_meta.get("comments", 0)
-            else:
-                if not views:
-                    raise HTTPException(400, "Could not fetch stats from YouTube video. Please enter views manually.")
-        else:
-            if not payload.clip_url:
-                raise HTTPException(400, "Clip URL is required.")
-            if views <= 0:
-                raise HTTPException(400, "Views must be greater than 0.")
-
-        # 2. Query Existing Clips in Campaign to check active vs soft-deleted
-        existing_res = (
-            supabase.table("clips")
-            .select("*")
-            .eq("campaign_id", payload.campaign_id)
-            .execute()
-        )
-        clips_in_camp = existing_res.data if hasattr(existing_res, "data") else (existing_res.get("data") or [])
-        
-        active_clips = [
-            cl for cl in clips_in_camp
-            if cl.get("is_deleted") is not True and str(cl.get("is_deleted")).lower() != "true"
-            and is_same_clip_match(cl, video_id, payload.clip_url)
-        ]
-        if active_clips:
-            raise HTTPException(400, "This clip has already been submitted to this campaign.")
-
-        deleted_clips = [
-            cl for cl in clips_in_camp
-            if (cl.get("is_deleted") is True or str(cl.get("is_deleted")).lower() == "true")
-            and is_same_clip_match(cl, video_id, payload.clip_url)
-        ]
-
-        ocv_res = calculate_ocv_metrics(views=int(views), likes=int(likes), comments=int(comments))
-        ocv_val = float(ocv_res["total_ocv"])
-        engagement_pct = float(ocv_res["engagement_rate"])
-        retention_pct = 0.0
-        engagement_mult = float(ocv_res["engagement_multiplier"])
-
-        if deleted_clips:
-            target_clip = deleted_clips[0]
-            target_clip_id = target_clip.get("clip_id") or target_clip.get("id")
-            update_doc = {
-                "campaign_id": payload.campaign_id,
-                "editor_id": user["user_id"],
-                "platform": payload.platform,
-                "clip_url": payload.clip_url,
-                "views": int(views),
-                "likes": int(likes),
-                "comments": int(comments),
-                "retention_pct": float(retention_pct),
-                "engagement_pct": float(engagement_pct),
-                "points": float(ocv_val),
-                "retention_mult": 1.0,
-                "engagement_mult": engagement_mult,
-                "hit_mult": 1.0,
-                "ocv": float(ocv_val),
-                "analytics_screen_path": None,
-                "analytics_verified": True,
-                "yt_meta": {
-                    **yt_meta_val,
-                    "shares": shares,
-                    "likes": likes,
-                    "comments": comments,
-                    "views": views,
-                    "uploaded_at": uploaded_at
-                },
-                "submitted_at": now_iso(),
-                "video_id": video_id,
-                "channel_id": video_channel_id,
-                "title": video_title,
-                "channel_name": video_channel_title,
-                "is_deleted": False,
-                "deleted_at": None,
-                "published_at": uploaded_at
-            }
-            if "clip_id" in target_clip:
-                supabase.table("clips").update(update_doc).eq("clip_id", target_clip_id).execute()
-            else:
-                supabase.table("clips").update(update_doc).eq("id", target_clip_id).execute()
-            doc = {"clip_id": target_clip_id, **update_doc}
-        else:
-            doc = {
-                "clip_id": new_id("clip"),
-                "campaign_id": payload.campaign_id,
-                "editor_id": user["user_id"],
-                "platform": payload.platform,
-                "clip_url": payload.clip_url,
-                "views": int(views),
-                "likes": int(likes),
-                "comments": int(comments),
-                "retention_pct": float(retention_pct),
-                "engagement_pct": float(engagement_pct),
-                "points": float(ocv_val),
-                "retention_mult": 1.0,
-                "engagement_mult": engagement_mult,
-                "hit_mult": 1.0,
-                "ocv": float(ocv_val),
-                "analytics_screen_path": None,
-                "analytics_verified": True,
-                "yt_meta": {
-                    **yt_meta_val,
-                    "shares": shares,
-                    "likes": likes,
-                    "comments": comments,
-                    "views": views,
-                    "uploaded_at": uploaded_at
-                },
-                "submitted_at": now_iso(),
-                "video_id": video_id,
-                "channel_id": video_channel_id,
-                "title": video_title,
-                "channel_name": video_channel_title,
-                "is_deleted": False,
-                "deleted_at": None,
-                "published_at": uploaded_at
-            }
-            supabase.table("clips").insert(doc).execute()
-
-        await recompute_campaign(payload.campaign_id)
-
-        total_lifetime = 0.0
-        clips_resp = (
-            supabase.table("clips")
-            .select("points, is_deleted")
-            .eq("editor_id", user["user_id"])
-            .execute()
-        )
-        raw_user_cls = clips_resp.data if hasattr(clips_resp, "data") else (clips_resp.get("data") or [])
-        active_user_cls = [cl for cl in raw_user_cls if cl.get("is_deleted") is not True and str(cl.get("is_deleted")).lower() != "true"]
-        for cl in active_user_cls:
-            total_lifetime += float(cl.get("points", 0))
-
-        supabase.table("users").update(
-            {"lifetime_points": round(total_lifetime, 2)}
-        ).eq("user_id", user["user_id"]).execute()
-
-        return clean_doc(doc)
 
     except HTTPException as http_exc:
         raise http_exc
     except Exception as e:
-        import traceback
-        print("=== CRITICAL SUBMIT-CLIP ERROR ===")
-        traceback.print_exc()
-        print("==================================")
         logger.error(f"Unhandled error in submit_clip: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Submission failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Submission failed due to an internal error.")
 
 @router.get("/clips")
 async def list_clips(campaign_id: Optional[str] = None, editor_id: Optional[str] = None):
@@ -1405,16 +1777,20 @@ async def list_clips(campaign_id: Optional[str] = None, editor_id: Optional[str]
     )
     clips = resp.data if hasattr(resp, "data") else resp.get("data", [])
 
-    for cl in clips:
+    editors_by_id: Dict[str, dict] = {}
+    editor_ids = sorted({cl.get("editor_id") for cl in clips if cl.get("editor_id")})
+    for i in range(0, len(editor_ids), 100):
         ed_resp = (
             supabase.table("users")
             .select("user_id,name,username,avatar_url")
-            .eq("user_id", cl.get("editor_id"))
-            .single()
+            .in_("user_id", editor_ids[i:i + 100])
             .execute()
         )
-        ed = ed_resp.data if hasattr(ed_resp, "data") else ed_resp.get("data")
-        cl["editor"] = clean_doc(ed) if ed else None
+        for ed in (ed_resp.data if hasattr(ed_resp, "data") else ed_resp.get("data")) or []:
+            editors_by_id[ed.get("user_id")] = clean_public_user(ed)
+
+    for cl in clips:
+        cl["editor"] = editors_by_id.get(cl.get("editor_id"))
 
     return clips
 
@@ -1458,18 +1834,18 @@ async def delete_clip(
         "points": 0.0,
     }).eq("clip_id", clip_id).execute()
 
+    editor_id = clip_doc.get("editor_id")
     if campaign_id:
-        editor_id = clip_doc.get("editor_id")
         try:
             active_cls_resp = (
                 supabase.table("clips")
-                .select("clip_url")
+                .select("clip_url, is_deleted")
                 .eq("campaign_id", campaign_id)
                 .eq("editor_id", editor_id)
-                .eq("is_deleted", False)
                 .execute()
             )
-            active_cls = active_cls_resp.data if hasattr(active_cls_resp, "data") else (active_cls_resp.get("data") or [])
+            raw_cls = active_cls_resp.data if hasattr(active_cls_resp, "data") else (active_cls_resp.get("data") or [])
+            active_cls = [cl for cl in (raw_cls or []) if not _clip_is_deleted(cl)]
             new_clip_url = active_cls[0]["clip_url"] if active_cls else None
 
             supabase.table("participations").update({
@@ -1482,6 +1858,12 @@ async def delete_clip(
             await recompute_campaign(campaign_id)
         except Exception as err:
             logger.warning(f"Failed to recompute campaign {campaign_id} after deleting clip {clip_id}: {err}")
+
+    if editor_id:
+        try:
+            _recompute_editor_lifetime_points(editor_id)
+        except Exception as lp_err:
+            logger.warning(f"Failed to recompute lifetime_points for {editor_id} after deleting clip {clip_id}: {lp_err}")
 
     return {"status": "success", "message": "Clip deleted successfully", "clip_id": clip_id}
 
@@ -1811,6 +2193,8 @@ async def dashboard(request: Request,
 
         camp_ids = [p["campaign_id"] for p in parts if p.get("campaign_id")]
         campaigns_map = {}
+        camp_total_ocv_map: Dict[str, float] = defaultdict(float)
+        my_active_clips_by_camp: Dict[str, List[dict]] = defaultdict(list)
         if camp_ids:
             camps_resp = (
                 supabase.table("campaigns")
@@ -1821,15 +2205,32 @@ async def dashboard(request: Request,
             )
             campaigns_map = {c["campaign_id"]: c for c in (camps_resp.data or [])}
 
+            camp_clips_resp = (
+                supabase.table("clips")
+                .select("campaign_id,editor_id,ocv,is_deleted")
+                .in_("campaign_id", camp_ids)
+                .limit(10000)
+                .execute()
+            )
+            for cl_row in (camp_clips_resp.data or []):
+                if _clip_is_deleted(cl_row):
+                    continue
+                cid_row = cl_row.get("campaign_id")
+                if not cid_row:
+                    continue
+                camp_total_ocv_map[cid_row] += float(cl_row.get("ocv") or 0.0)
+                if cl_row.get("editor_id") == user["user_id"]:
+                    my_active_clips_by_camp[cid_row].append(cl_row)
+
         all_user_clips_resp = (
             supabase.table("clips")
-            .select("ocv")
+            .select("ocv,is_deleted")
             .eq("editor_id", user["user_id"])
-            .eq("is_deleted", False)
             .execute()
         )
-        all_user_clips = all_user_clips_resp.data or []
+        all_user_clips = [c for c in (all_user_clips_resp.data or []) if not _clip_is_deleted(c)]
         lifetime_ocv = sum(float(c.get("ocv") or 0.0) for c in all_user_clips)
+        active_recent_clips = [c for c in clips if not _clip_is_deleted(c)]
 
         active_campaigns = []
         pending_review_campaigns = []
@@ -1842,11 +2243,13 @@ async def dashboard(request: Request,
             if not raw_c:
                 continue
             campaign = map_db_campaign(dict(raw_c))
-            my_campaign_clips = [c for c in clips if c.get("campaign_id") == campaign["campaign_id"]]
+            cid = campaign["campaign_id"]
+            my_campaign_clips = my_active_clips_by_camp.get(cid, [])
             my_clips = len(my_campaign_clips)
             total_ocv = sum(float(c.get("ocv") or 0.0) for c in my_campaign_clips)
             bounty_val = float(campaign.get("bounty_pool") or 0.0)
-            camp_total_ocv = float(campaign.get("current_ocv") or campaign.get("total_ocv") or 0.0)
+            camp_total_ocv = camp_total_ocv_map.get(cid, 0.0)
+            enrich_campaign_ocv_metrics(campaign, override_total_ocv=camp_total_ocv)
             max_cap = get_campaign_max_payout_cap(campaign)
 
             estimated_payout = calculate_editor_payout(
@@ -1902,7 +2305,7 @@ async def dashboard(request: Request,
             "active_campaigns": active_campaigns,
             "pending_review_campaigns": pending_review_campaigns,
             "completed_campaigns": completed_campaigns,
-            "recent_clips": clips[:8],
+            "recent_clips": active_recent_clips[:8],
             "withdrawal_requests": [],
             "my_campaigns": [],
             "top_editors": []
@@ -1915,7 +2318,7 @@ async def dashboard(request: Request,
         .limit(500)
         .execute()
     )
-    camps = camps_resp.data or []
+    camps = map_db_campaigns(camps_resp.data or [])
     camp_ids = [c["campaign_id"] for c in camps]
     clips = []
     if camp_ids:
@@ -1964,7 +2367,8 @@ async def creator_dashboard(
         .limit(500)
         .execute()
     )
-    camps = camps_resp.data if hasattr(camps_resp, "data") else camps_resp.get("data", [])
+    raw_camps = camps_resp.data if hasattr(camps_resp, "data") else camps_resp.get("data", [])
+    camps = map_db_campaigns(raw_camps)
     camp_ids = [c["campaign_id"] for c in camps]
 
     clips_resp = (
@@ -2067,7 +2471,7 @@ async def creator_dashboard(
                 "points": cl.get("points"),
                 "ocv": float(cl.get("ocv") or 0.0),
                 "thumbnail": (cl.get("yt_meta") or {}).get("thumbnail"),
-                "editor": clean_doc(ed) if ed else None,
+                "editor": clean_public_user(ed) if ed else None,
             }
         )
 
@@ -2078,7 +2482,7 @@ async def creator_dashboard(
 
         enriched_editors.append(
             {
-                "editor": clean_doc(ed) if ed else None,
+                "editor": clean_public_user(ed) if ed else None,
                 "views_generated": agg["views"],
                 "earnings_generated": round(agg["earnings"], 2),
                 "points": round(agg["points"], 2),
@@ -2243,6 +2647,16 @@ async def resources():
         {"title": "Retention Editing Masterclass", "type": "VIDEO", "url": "https://example.com/masterclass", "description": "Pacing, sound design, and visual resets."},
     ]
 
+_UPLOAD_ALLOWED_TYPES = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+    "gif": "image/gif",
+}
+_UPLOAD_MAX_BYTES = 8 * 1024 * 1024
+
+
 @router.post("/upload")
 async def upload_file(
     request: Request,
@@ -2251,19 +2665,25 @@ async def upload_file(
     authorization: Optional[str] = Header(None),
 ):
     user = await get_current_user(request, session_token, authorization)
-    ext = (file.filename or "bin").rsplit(".", 1)[-1].lower()
-    path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.{ext}"
-    data = await file.read()
-    if len(data) > 8 * 1024 * 1024:
+    # Uploads are used for avatars / thumbnails only. Accept images only, and derive the stored
+    # content type from the extension (never from the client) so a file can never be served back
+    # as HTML/SVG/script from the API origin.
+    ext = (file.filename or "").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
+    safe_type = _UPLOAD_ALLOWED_TYPES.get(ext)
+    if not safe_type:
+        raise HTTPException(400, "Only PNG, JPG, WEBP or GIF images can be uploaded.")
+    data = await file.read(_UPLOAD_MAX_BYTES + 1)
+    if len(data) > _UPLOAD_MAX_BYTES:
         raise HTTPException(400, "File too large (max 8MB)")
-    result = await put_object(path, data, file.content_type or "application/octet-stream")
+    path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.{ext}"
+    result = await put_object(path, data, safe_type)
     supabase.table("files").insert(
         {
             "file_id": new_id("file"),
             "owner_id": user["user_id"],
             "storage_path": result["path"],
             "original_filename": file.filename,
-            "content_type": file.content_type,
+            "content_type": safe_type,
             "size": result["size"],
             "is_deleted": False,
             "created_at": now_iso(),
@@ -2273,21 +2693,76 @@ async def upload_file(
 
 @router.get("/files/{path:path}")
 async def serve_file(path: str):
+    if ".." in path.split("/") or path.startswith("/") or "\\" in path:
+        raise HTTPException(400, "Invalid file path")
     data, ct = await get_object(path)
-    return Response(content=data, media_type=ct)
+    # Never trust the stored content type: only known image types are rendered inline.
+    media_type = ct.split(";")[0].strip().lower() if ct else ""
+    if media_type not in set(_UPLOAD_ALLOWED_TYPES.values()):
+        media_type = "application/octet-stream"
+    headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    }
+    if media_type == "application/octet-stream":
+        headers["Content-Disposition"] = "attachment"
+    return Response(content=data, media_type=media_type, headers=headers)
 
-async def sync_clips_internal() -> dict:
-    act_camps_resp = (
-        supabase.table("campaigns")
-        .select("campaign_id")
-        .eq("status", "ACTIVE")
-        .execute()
-    )
-    act_camps = act_camps_resp.data or []
+_MANUAL_SYNC_MIN_AGE_HOURS = 5.0 / 60.0  # a manual refresh never re-queries a clip synced < 5 min ago
+
+
+def _clip_is_deleted(clip: dict) -> bool:
+    return clip.get("is_deleted") is True or str(clip.get("is_deleted")).lower() == "true"
+
+
+def _parse_iso_utc(value) -> Optional[datetime]:
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+async def sync_clips_internal(campaign_id: Optional[str] = None, manual: bool = False) -> dict:
+    """Single authoritative metric-sync worker (used by the scheduler, the admin/internal endpoint and
+    the per-campaign refresh button).
+
+    Safety rules:
+      * Metrics only ever come from the YouTube Data API. A missing key, quota/rate-limit error,
+        timeout or malformed response skips the affected clips and leaves stored metrics untouched.
+      * A clip is only soft-deleted when YouTube answered successfully and positively reports the
+        video as missing or non-public.
+      * A statistic YouTube does not return (e.g. hidden likes) keeps its stored value; it is not zeroed.
+      * Updates are absolute values, so concurrent/duplicate runs converge to the same state.
+      * One clip failing never aborts the run; aggregates are recomputed for whatever did update.
+    """
+    api_key = _get_youtube_api_key()
+    if not api_key or api_key.startswith("AIzaSyMOCK"):
+        logger.error("Metric sync skipped: YOUTUBE_API_KEY is not configured.")
+        return {
+            "status": "skipped",
+            "synced_clips_count": 0,
+            "message": "YouTube API is not configured. Existing metrics were not changed.",
+        }
+
+    camps_query = supabase.table("campaigns").select("campaign_id,bounty_pool,ocv_target,target_ocv").eq("status", "ACTIVE")
+    if campaign_id:
+        camps_query = camps_query.eq("campaign_id", campaign_id)
+    act_camps = camps_query.execute().data or []
     if not act_camps:
         return {"status": "success", "synced_clips_count": 0, "message": "No active campaigns found"}
 
     camp_ids = [c["campaign_id"] for c in act_camps]
+    target_ocv_by_camp: Dict[str, float] = {}
+    for c_row in act_camps:
+        bounty = float(c_row.get("bounty_pool") or 0.0)
+        target_ocv_by_camp[c_row["campaign_id"]] = float(
+            c_row.get("ocv_target")
+            or c_row.get("target_ocv")
+            or (bounty * 10.0 if bounty > 0 else 1000000.0)
+        )
 
     clips_resp = (
         supabase.table("clips")
@@ -2296,35 +2771,27 @@ async def sync_clips_internal() -> dict:
         .limit(10000)
         .execute()
     )
-    all_clips = clips_resp.data or []
+    all_clips = [cl for cl in (clips_resp.data or []) if not _clip_is_deleted(cl)]
     if not all_clips:
         return {"status": "success", "synced_clips_count": 0, "message": "No clips found in active campaigns"}
+
+    camp_clip_ocvs: Dict[str, Dict[str, float]] = defaultdict(dict)
+    for cl in all_clips:
+        if cl.get("campaign_id") and cl.get("clip_id"):
+            camp_clip_ocvs[cl["campaign_id"]][cl["clip_id"]] = float(cl.get("ocv") or 0.0)
 
     now = datetime.now(timezone.utc)
     stale_clips = []
 
-    for clip in all_clips:
-        submitted_at_str = clip.get("submitted_at")
-        if not submitted_at_str:
-            continue
-        try:
-            submitted_at = datetime.fromisoformat(submitted_at_str.replace("Z", "+00:00"))
-        except Exception:
-            submitted_at = now
-
-        last_synced_at_str = clip.get("last_synced_at")
-        if last_synced_at_str:
-            try:
-                last_synced = datetime.fromisoformat(last_synced_at_str.replace("Z", "+00:00"))
-            except Exception:
-                last_synced = submitted_at
-        else:
-            last_synced = submitted_at
-
+    for clip in sorted(all_clips, key=lambda c: (str(c.get("submitted_at") or ""), str(c.get("clip_id") or ""))):
+        submitted_at = _parse_iso_utc(clip.get("submitted_at")) or now
+        last_synced = _parse_iso_utc(clip.get("last_synced_at"))
         hours_since_sub = (now - submitted_at).total_seconds() / 3600.0
-        hours_since_sync = (now - last_synced).total_seconds() / 3600.0
+        hours_since_sync = (now - (last_synced or submitted_at)).total_seconds() / 3600.0
 
-        if hours_since_sub <= 24:
+        if manual:
+            sync_freq = _MANUAL_SYNC_MIN_AGE_HOURS
+        elif hours_since_sub <= 24:
             sync_freq = 3.0
         elif hours_since_sub <= 72:
             sync_freq = 6.0
@@ -2333,110 +2800,144 @@ async def sync_clips_internal() -> dict:
         else:
             sync_freq = 24.0
 
-        if hours_since_sync >= sync_freq or not last_synced_at_str:
+        if last_synced is None or hours_since_sync >= sync_freq:
             stale_clips.append(clip)
 
     if not stale_clips:
         return {"status": "success", "synced_clips_count": 0, "message": "All active clips are up to date"}
 
-    synced_clip_ids = []
+    synced_clip_ids: List[str] = []
+    removed_clip_ids: List[str] = []
+    failed_batches = 0
+    failed_clips = 0
     affected_campaigns = set()
     affected_editors = set()
 
     for i in range(0, len(stale_clips), 50):
-        batch = stale_clips[i:i+50]
-        video_ids = [c.get("video_id") for c in batch if c.get("video_id")]
-
-        if not video_ids:
-            for c_doc in batch:
-                supabase.table("clips").update({
-                    "last_synced_at": now.isoformat(),
-                    "is_deleted": True,
-                    "deleted_at": now.isoformat(),
-                    "ocv": 0.0,
-                    "points": 0.0
-                }).eq("clip_id", c_doc["clip_id"]).execute()
-            continue
-
-        stats_map, success = await fetch_youtube_stats_batch(video_ids)
-        if not success:
-            logger.error(f"YouTube stats query failed for batch. Skipping updates to prevent accidental soft-deletions.")
-            continue
-
+        batch = stale_clips[i:i + 50]
+        by_video: Dict[str, List[dict]] = defaultdict(list)
         for c_doc in batch:
-            v_id = c_doc.get("video_id")
-            yt_data = stats_map.get(v_id)
-            if not yt_data:
-                supabase.table("clips").update({
-                    "last_synced_at": now.isoformat(),
-                    "is_deleted": True,
-                    "deleted_at": now.isoformat(),
-                    "ocv": 0.0,
-                    "points": 0.0
-                }).eq("clip_id", c_doc["clip_id"]).execute()
-                
-                synced_clip_ids.append(c_doc["clip_id"])
-                affected_campaigns.add(c_doc["campaign_id"])
-                affected_editors.add(c_doc["editor_id"])
-                continue
+            vid = c_doc.get("video_id") or extract_shorts_video_id(c_doc.get("clip_url") or "")
+            if vid:
+                by_video[vid].append(c_doc)
+            else:
+                # No resolvable video id: cannot be verified, so it is left untouched (never silently deleted).
+                failed_clips += 1
+                logger.warning(f"Clip {c_doc.get('clip_id')} has no resolvable video id; skipping sync.")
 
-            views = yt_data.get("views", 0)
-            likes = yt_data.get("likes", 0)
-            comments = yt_data.get("comments", 0)
-            published_at = yt_data.get("published_at")
+        if not by_video:
+            continue
 
-            ocv_res = calculate_ocv_metrics(views=views, likes=likes, comments=comments)
-            ocv_val = ocv_res["total_ocv"]
-            engagement_pct = ocv_res["engagement_rate"]
-            engagement_mult = ocv_res["engagement_multiplier"]
+        stats_map, success = await fetch_youtube_stats_batch(list(by_video.keys()), api_key=api_key)
+        if not success:
+            failed_batches += 1
+            logger.error("YouTube stats query failed for batch. Existing metrics left unchanged.")
+            continue
+        if not stats_map and len(by_video) > 1:
+            # A "successful" answer that omits every video in a multi-video batch is more likely an API
+            # anomaly than fifty simultaneous deletions. Do not destroy data on it.
+            failed_batches += 1
+            logger.error("YouTube returned no items for a multi-video batch. Skipping to avoid false removals.")
+            continue
 
-            upd_data = {
-                "views": views,
-                "likes": likes,
-                "comments": comments,
-                "engagement_pct": engagement_pct,
-                "points": ocv_val,
-                "retention_mult": 1.0,
-                "engagement_mult": engagement_mult,
-                "hit_mult": 1.0,
-                "ocv": ocv_val,
-                "published_at": published_at,
-                "last_synced_at": now.isoformat(),
-                "yt_meta": yt_data
-            }
+        for vid, vid_clips in by_video.items():
+            yt_data = stats_map.get(vid)
+            unavailable = (
+                yt_data is None
+                or yt_data.get("privacy_status") != "public"
+                or yt_data.get("upload_status") in ("rejected", "failed", "deleted")
+            )
+            for c_doc in vid_clips:
+                try:
+                    c_id_key = c_doc["clip_id"]
+                    camp_key = c_doc["campaign_id"]
+                    if unavailable:
+                        supabase.table("clips").update({
+                            "last_synced_at": now.isoformat(),
+                            "is_deleted": True,
+                            "deleted_at": now.isoformat(),
+                            "ocv": 0.0,
+                            "points": 0.0,
+                        }).eq("clip_id", c_id_key).execute()
+                        camp_clip_ocvs[camp_key][c_id_key] = 0.0
+                        removed_clip_ids.append(c_id_key)
+                    else:
+                        views = yt_data["views"] if yt_data.get("views") is not None else int(c_doc.get("views") or 0)
+                        likes = yt_data["likes"] if yt_data.get("likes") is not None else int(c_doc.get("likes") or 0)
+                        comments = yt_data["comments"] if yt_data.get("comments") is not None else int(c_doc.get("comments") or 0)
+                        ocv_res = calculate_ocv_metrics(views=views, likes=likes, comments=comments)
+                        raw_ocv = float(ocv_res["total_ocv"])
 
-            supabase.table("clips").update(upd_data).eq("clip_id", c_doc["clip_id"]).execute()
-            
-            synced_clip_ids.append(c_doc["clip_id"])
-            affected_campaigns.add(c_doc["campaign_id"])
-            affected_editors.add(c_doc["editor_id"])
+                        target_ocv = target_ocv_by_camp.get(camp_key, 0.0)
+                        if target_ocv > 0:
+                            other_ocv = sum(v for k, v in camp_clip_ocvs[camp_key].items() if k != c_id_key)
+                            remaining_for_clip = max(0.0, round(target_ocv - other_ocv, 2))
+                            ocv_val = round(min(raw_ocv, remaining_for_clip), 2)
+                        else:
+                            ocv_val = round(raw_ocv, 2)
 
-    for campaign_id in affected_campaigns:
-        await recompute_campaign(campaign_id)
+                        prior_meta = c_doc.get("yt_meta") if isinstance(c_doc.get("yt_meta"), dict) else {}
+                        new_meta = {
+                            **prior_meta,
+                            **{k: v for k, v in yt_data.items() if v is not None},
+                            "views": views, "likes": likes, "comments": comments,
+                            "raw_ocv": raw_ocv,
+                        }
+                        upd_data = {
+                            "views": views,
+                            "likes": likes,
+                            "comments": comments,
+                            "engagement_pct": ocv_res["engagement_rate"],
+                            "points": ocv_val,
+                            "retention_mult": 1.0,
+                            "engagement_mult": ocv_res["engagement_multiplier"],
+                            "hit_mult": 1.0,
+                            "ocv": ocv_val,
+                            "last_synced_at": now.isoformat(),
+                            "yt_meta": new_meta,
+                        }
+                        if yt_data.get("published_at"):
+                            upd_data["published_at"] = yt_data["published_at"]
+                        supabase.table("clips").update(upd_data).eq("clip_id", c_id_key).execute()
+                        camp_clip_ocvs[camp_key][c_id_key] = ocv_val
+
+                    synced_clip_ids.append(c_doc["clip_id"])
+                    affected_campaigns.add(c_doc["campaign_id"])
+                    affected_editors.add(c_doc["editor_id"])
+                except Exception as upd_err:
+                    failed_clips += 1
+                    logger.warning(f"Metric sync update failed for clip {c_doc.get('clip_id')}: {type(upd_err).__name__}")
+
+    for c_id in affected_campaigns:
+        try:
+            await recompute_campaign(c_id)
+        except Exception as rc_err:
+            logger.warning(f"recompute_campaign failed after sync for {c_id}: {type(rc_err).__name__}")
 
     for editor_id in affected_editors:
-        total_lifetime = 0.0
-        c_resp = (
-            supabase.table("clips")
-            .select("points")
-            .eq("editor_id", editor_id)
-            .eq("is_deleted", False)
-            .execute()
-        )
-        for cl in c_resp.data or []:
-            total_lifetime += cl.get("points", 0)
-        
-        supabase.table("users").update({
-            "lifetime_points": round(total_lifetime, 2)
-        }).eq("user_id", editor_id).execute()
+        try:
+            _recompute_editor_lifetime_points(editor_id)
+        except Exception as lp_err:
+            logger.warning(f"lifetime_points recompute failed after sync for {editor_id}: {type(lp_err).__name__}")
 
-    return {
-        "status": "success",
+    status = "success"
+    if (failed_batches or failed_clips) and not synced_clip_ids:
+        status = "error"
+    elif failed_batches or failed_clips:
+        status = "partial"
+    result = {
+        "status": status,
         "synced_clips_count": len(synced_clip_ids),
         "synced_clip_ids": synced_clip_ids,
+        "removed_clip_ids": removed_clip_ids,
+        "failed_batches": failed_batches,
+        "failed_clips": failed_clips,
         "affected_campaigns": list(affected_campaigns),
-        "affected_editors": list(affected_editors)
+        "affected_editors": list(affected_editors),
     }
+    if status == "error":
+        result["message"] = "YouTube could not be reached. Existing metrics were not changed."
+    return result
 
 @internal_router.post("/internal/sync-clips")
 async def sync_clips_endpoint(

@@ -46,11 +46,6 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
         campaign_id: campaign.campaign_id,
         platform: "YOUTUBE_SHORTS",
         clip_url: clipUrl.trim(),
-        views: 0,
-        likes: 0,
-        comments: 0,
-        shares: 0,
-        uploaded_at: new Date().toISOString(),
       });
       onDone();
     } catch (e) {
@@ -76,15 +71,15 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
   return (
     <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="submit-modal">
       <div className="oc-card w-full max-w-md bg-white max-h-[90vh] overflow-y-auto">
-        <h2 className="font-display text-2xl font-black mb-1">Submit a clip</h2>
-        <p className="text-sm text-[#2D2D2D] mb-4">Enter your clip URL below to submit.</p>
+        <h2 className="font-display text-2xl font-black mb-1">Submit a YouTube Short</h2>
+        <p className="text-sm text-[#2D2D2D] mb-4">Only public YouTube Shorts links from your verified channel are supported. Views, likes, and comments are fetched automatically from YouTube.</p>
         <div className="space-y-4 text-sm">
           <label className="block">
-            <span className="font-mono text-[10px] tracking-[0.2em]">CLIP URL</span>
+            <span className="font-mono text-[10px] tracking-[0.2em]">YOUTUBE SHORTS URL</span>
             <input
               value={clipUrl}
               onChange={e => setClipUrl(e.target.value)}
-              placeholder="https://youtube.com/shorts/... or video link"
+              placeholder="https://youtube.com/shorts/..."
               className="w-full mt-1 p-3 border-2 border-black rounded-lg font-mono text-sm"
               data-testid="clip-url"
               autoFocus
@@ -109,6 +104,7 @@ export default function CampaignSubmissions() {
   const [c, setC] = useState(null);
   const [clips, setClips] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [showSubmit, setShowSubmit] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -116,6 +112,7 @@ export default function CampaignSubmissions() {
   const [deletingId, setDeletingId] = useState(null);
 
   const refresh = async () => {
+    setLoadError(null);
     try {
       const [campaignData, clipsData] = await Promise.all([
         getCampaign(id),
@@ -125,6 +122,8 @@ export default function CampaignSubmissions() {
       setClips(clipsData);
     } catch (e) {
       console.error("Failed to load submissions page data:", e);
+      const detail = e.response?.data?.detail;
+      setLoadError(typeof detail === "string" ? detail : "Could not load campaign submissions.");
     } finally {
       setLoading(false);
     }
@@ -171,7 +170,18 @@ export default function CampaignSubmissions() {
     refresh();
   }, [id]);
 
-  if (loading || !c) return <p className="font-mono text-sm oc-pulse p-10">LOADING SUBMISSIONS…</p>;
+  if (loading) return <p className="font-mono text-sm oc-pulse p-10">LOADING SUBMISSIONS…</p>;
+  if (!c) {
+    return (
+      <div className="oc-card text-center py-14 border-2 border-black max-w-xl mx-auto my-8 space-y-4" data-testid="submissions-load-error">
+        <p className="font-display text-xl font-black text-black">{loadError || "Campaign not found."}</p>
+        <div className="flex justify-center gap-3">
+          <button onClick={() => navigate("/app/campaigns")} className="oc-btn oc-btn-ghost text-xs">Back to Campaigns</button>
+          <button onClick={() => { setLoading(true); refresh(); }} className="oc-btn oc-btn-primary text-xs">Retry</button>
+        </div>
+      </div>
+    );
+  }
 
   // Filter My Clips
   const myClips = user ? clips.filter(cl => cl.editor_id === user.user_id) : [];
@@ -229,7 +239,7 @@ export default function CampaignSubmissions() {
         <div className="oc-card bg-[#2CFF05] text-black border-2 border-black flex flex-col md:flex-row items-center justify-between p-6 gap-4 w-full min-w-0" data-testid="submit-hero">
           <div className="min-w-0 flex-1">
             <h2 className="font-display text-2xl font-black">[ Submit New Clip ]</h2>
-            <p className="text-sm mt-1">Submit your Shorts or Reels link to fetch metrics and earn rewards from the pool.</p>
+            <p className="text-sm mt-1">Submit your verified YouTube Shorts link to fetch metrics automatically and earn rewards from the pool.</p>
           </div>
           <button 
             onClick={() => setShowSubmit(true)} 

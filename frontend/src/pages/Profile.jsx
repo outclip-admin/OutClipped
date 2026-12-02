@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import {
-  getMyFullProfile, getProfileByUsername, getProfileById, updateProfile,
+  API_BASE, getMyFullProfile, getProfileByUsername, getProfileById, updateProfile,
   addFeaturedClip, removeFeaturedClip, uploadFile, getDashboard, listClips
 } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -632,7 +632,7 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
     if (!file) return;
     try {
       const up = await uploadFile(file);
-      const src = `/api/files/${up.path}`;
+      const src = `${API_BASE}/files/${up.path}`;
       await saveField({ avatar_url: src });
     } catch { flash("Upload failed"); }
   };
@@ -1780,13 +1780,10 @@ const AddClipModal = ({ theme, onClose, onDone }) => {
       let thumbnail_url = form.thumbnail_url;
       if (file) {
         const up = await uploadFile(file);
-        thumbnail_url = `/api/files/${up.path}`;
+        thumbnail_url = `${API_BASE}/files/${up.path}`;
       }
       await addFeaturedClip({
         title: form.title, platform: form.platform,
-        views: Number(form.views),
-        ocv: Number(form.ocv),
-        points: Number(form.ocv),
         video_url: form.video_url || null, thumbnail_url: thumbnail_url || null,
       });
       onDone();
@@ -1807,14 +1804,6 @@ const AddClipModal = ({ theme, onClose, onDone }) => {
               {CLIP_PLATFORMS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
             </select>
           </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field t={t} label="VIEW COUNT">
-              <input type="number" value={form.views} onChange={e => setForm({ ...form, views: e.target.value })} className={t.inputBase} data-testid="add-views" />
-            </Field>
-            <Field t={t} label="OCV">
-              <input type="number" step="0.01" value={form.ocv} onChange={e => setForm({ ...form, ocv: e.target.value })} className={t.inputBase} data-testid="add-ocv" />
-            </Field>
-          </div>
           <Field t={t} label="VIDEO URL (optional)">
             <input value={form.video_url} onChange={e => setForm({ ...form, video_url: e.target.value })}
               placeholder="https://youtube.com/shorts/..." className={t.inputBase} data-testid="add-url" />

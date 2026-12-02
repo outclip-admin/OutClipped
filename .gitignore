@@ -89,3 +89,15 @@ credentials.json
 frontend/node_modules/.cache/default-development/4.pack
 frontend/node_modules/.cache/default-development/4.pack
 frontend/node_modules/.cache/default-development/7.pack
+
+# Local SQLite, bare-repo backup, and scratch artifacts (preserved locally, never tracked)
+*.db
+*.db-journal
+*.db-wal
+*.bak
+.pytest_cache/
+/emergent-2nd-take.git/
+/diff.txt
+/git
+/scratch/
+/test_*.py

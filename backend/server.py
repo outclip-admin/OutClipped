@@ -47,16 +47,21 @@ async def lifespan(app: FastAPI):
         logger.warning(f"Storage init failed (will retry on first upload): {e}")
 
     try:
-        from jobs.sync_metrics import sync_all_active_participations
+        from jobs.sync_metrics import run_scheduled_metric_sync
+        # Hourly tick; each clip's own freshness window (3h/6h/12h/24h) decides whether it is re-queried,
+        # and a DB lease stops multiple backend workers from syncing concurrently.
         metrics_scheduler.add_job(
-            sync_all_active_participations,
+            run_scheduled_metric_sync,
             trigger="interval",
-            hours=3,
+            minutes=60,
             id="sync_active_participations_job",
             replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=300,
         )
         metrics_scheduler.start()
-        logger.info("APScheduler initialized: sync_all_active_participations scheduled every 3 hours.")
+        logger.info("APScheduler initialized: metric sync scheduled hourly (per-clip freshness windows apply).")
     except Exception as e:
         logger.error(f"Failed to initialize APScheduler: {e}")
 

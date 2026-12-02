@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request, Response, HTTPException, Cookie, Header,
 
 import deps
 from deps import (
-    supabase, logger, get_current_user, clean_doc, new_id, now_iso,
+    supabase, logger, get_current_user, clean_doc, clean_public_user, new_id, now_iso,
     EMERGENT_AUTH_SESSION_URL, SetRoleIn, UpdateProfileIn, FeaturedClipIn,
     invalidate_user_session_cache, save_local_user, get_local_user_by_email,
     get_local_user_by_id, get_local_user_by_username, save_local_session, get_local_session,
@@ -333,6 +333,44 @@ async def auth_me(
     user = await get_current_user(request, session_token, authorization)
     return clean_doc(user)
 
+_ALLOWED_PROFILE_SOCIAL_STR_KEYS = frozenset({
+    "twitter", "x", "instagram", "youtube", "tiktok", "linkedin", "website", "discord",
+    "availability", "base_rate",
+})
+
+
+def _sanitize_profile_socials(raw_socials: dict, existing_socials: object) -> dict:
+    """Merge only user-editable social/display fields while preserving server-managed keys (e.g. bank_details)."""
+    prev = dict(existing_socials) if isinstance(existing_socials, dict) else {}
+    merged: dict = {}
+    # Carry forward existing allowed fields and server-managed bank_details
+    for k in _ALLOWED_PROFILE_SOCIAL_STR_KEYS:
+        if isinstance(prev.get(k), str):
+            merged[k] = prev[k][:300]
+    if isinstance(prev.get("niches"), list):
+        merged["niches"] = [str(n).strip()[:60] for n in prev["niches"] if str(n).strip()][:20]
+    if isinstance(prev.get("bank_details"), dict):
+        merged["bank_details"] = dict(prev["bank_details"])
+
+    # Apply validated client updates (bank_details and unknown keys are strictly ignored)
+    for k, v in raw_socials.items():
+        if k in _ALLOWED_PROFILE_SOCIAL_STR_KEYS:
+            if v is None:
+                merged.pop(k, None)
+            elif isinstance(v, (str, int, float)):
+                s_val = str(v).strip()
+                if len(s_val) > 300:
+                    raise HTTPException(400, f"Social field '{k}' is too long (max 300 characters)")
+                merged[k] = s_val
+        elif k == "niches":
+            if v is None:
+                merged["niches"] = []
+            elif isinstance(v, list):
+                cleaned_niches = [str(n).strip()[:60] for n in v if isinstance(n, (str, int, float)) and str(n).strip()]
+                merged["niches"] = cleaned_niches[:20]
+    return merged
+
+
 @router.post("/auth/set-role")
 async def set_role(
     payload: SetRoleIn,
@@ -348,6 +386,9 @@ async def set_role(
     try:
         supabase.table("users").update({"role": payload.role}).eq("user_id", user["user_id"]).execute()
     except Exception as e:
+        if not deps.LOCAL_FALLBACK_ENABLED:
+            logger.error(f"Supabase update role failed: {type(e).__name__}")
+            raise HTTPException(503, "Profile service temporarily unavailable.")
         logger.warning(f"Supabase update role failed: {e}")
     user["role"] = payload.role
     save_local_user(user)
@@ -363,6 +404,12 @@ async def update_profile(
 ):
     user = await get_current_user(request, session_token, authorization)
     upd = {k: v for k, v in payload.model_dump(exclude_none=True).items()}
+    # Bank/UPI payout credentials must go through /api/profile/bank-details, never generic profile edits.
+    upd.pop("payout_upi", None)
+    if "socials" in upd:
+        if not isinstance(upd["socials"], dict):
+            raise HTTPException(400, "Invalid socials payload")
+        upd["socials"] = _sanitize_profile_socials(upd["socials"], user.get("socials"))
     if "username" in upd and upd["username"] != user.get("username"):
         try:
             dup = supabase.table("users").select("user_id").eq("username", upd["username"]).neq("user_id", user["user_id"]).execute()
@@ -371,6 +418,9 @@ async def update_profile(
         except HTTPException:
             raise
         except Exception as e:
+            if not deps.LOCAL_FALLBACK_ENABLED:
+                logger.error(f"Supabase check username failed: {type(e).__name__}")
+                raise HTTPException(503, "Profile service temporarily unavailable.")
             logger.warning(f"Supabase check username failed: {e}")
     if "bio" in upd and len(upd["bio"]) > 160:
         raise HTTPException(400, "Bio too long (max 160)")
@@ -378,6 +428,9 @@ async def update_profile(
         try:
             supabase.table("users").update(upd).eq("user_id", user["user_id"]).execute()
         except Exception as e:
+            if not deps.LOCAL_FALLBACK_ENABLED:
+                logger.error(f"Supabase update profile failed: {type(e).__name__}")
+                raise HTTPException(503, "Profile service temporarily unavailable.")
             logger.warning(f"Supabase update profile failed: {e}")
         user.update(upd)
         save_local_user(user)
@@ -396,14 +449,49 @@ async def add_featured_clip(
     if len(fc) >= 6:
         raise HTTPException(400, "Max 6 featured clips")
     item = dict(payload.model_dump())
+    # Client-reported views/points/ocv are never trusted: they are displayed publicly.
+    item["views"], item["points"], item["ocv"] = 0, 0.0, 0.0
+    video_url = (item.get("video_url") or "").strip() or None
+    if video_url and not video_url.lower().startswith(("http://", "https://")):
+        raise HTTPException(400, "video_url must be an http(s) URL")
+    item["video_url"] = video_url
+    thumb = (item.get("thumbnail_url") or "").strip() or None
+    if thumb and not thumb.lower().startswith(("http://", "https://", "/api/files/")):
+        thumb = None
+    item["thumbnail_url"] = thumb
+
+    # Show real numbers only when the URL is one of this editor's own verified submissions.
+    vid = deps.yt_video_id(video_url) if video_url else None
+    if vid:
+        try:
+            rows_resp = (
+                supabase.table("clips")
+                .select("views,points,ocv,is_deleted")
+                .eq("editor_id", user["user_id"])
+                .eq("video_id", vid)
+                .execute()
+            )
+            rows = rows_resp.data if hasattr(rows_resp, "data") else (rows_resp.get("data") or [])
+            active = [r for r in (rows or []) if isinstance(r, dict) and r.get("is_deleted") is not True]
+            if active:
+                best = max(active, key=lambda r: float(r.get("ocv") or 0.0))
+                item["views"] = int(best.get("views") or 0)
+                item["ocv"] = float(best.get("ocv") or 0.0)
+                item["points"] = float(best.get("points") or 0.0)
+        except Exception as e:
+            logger.warning(f"Featured clip stat lookup failed: {type(e).__name__}")
     item["id"] = new_id("fc")
     fc.append(item)
     try:
         supabase.table("users").update({"featured_clips": fc}).eq("user_id", user["user_id"]).execute()
     except Exception as e:
+        if not deps.LOCAL_FALLBACK_ENABLED:
+            logger.error(f"Supabase update featured_clips failed: {type(e).__name__}")
+            raise HTTPException(503, "Profile service temporarily unavailable.")
         logger.warning(f"Supabase update featured_clips failed: {e}")
     user["featured_clips"] = fc
     save_local_user(user)
+    invalidate_user_session_cache(user_id=user["user_id"])
     return item
 
 @router.delete("/profile/featured-clips/{clip_id}")
@@ -418,9 +506,13 @@ async def remove_featured_clip(
     try:
         supabase.table("users").update({"featured_clips": fc}).eq("user_id", user["user_id"]).execute()
     except Exception as e:
+        if not deps.LOCAL_FALLBACK_ENABLED:
+            logger.error(f"Supabase update featured_clips failed: {type(e).__name__}")
+            raise HTTPException(503, "Profile service temporarily unavailable.")
         logger.warning(f"Supabase update featured_clips failed: {e}")
     user["featured_clips"] = fc
     save_local_user(user)
+    invalidate_user_session_cache(user_id=user["user_id"])
     return {"ok": True}
 
 @router.get("/profile/me/full")
@@ -444,16 +536,9 @@ async def profile_by_username(username: str):
         user = get_local_user_by_username(username)
     if not user:
         raise HTTPException(404, "User not found")
-    public_profile = await build_public_profile(user)
+    public_profile = clean_public_user(await build_public_profile(user))
     if public_profile.get("role") != "CREATOR":
         public_profile.pop("campaign_history", None)
-    socials = public_profile.get("socials")
-    if isinstance(socials, dict):
-        public_socials = dict(socials)
-        public_socials.pop("bank_details", None)
-        public_profile["socials"] = public_socials
-    else:
-        public_profile["socials"] = {}
     return public_profile
 
 @router.get("/profile/by-id/{user_id}", dependencies=PRIVATE_BETA)
@@ -468,16 +553,9 @@ async def profile_by_id(user_id: str):
         user = get_local_user_by_id(user_id)
     if not user:
         raise HTTPException(404, "User not found")
-    public_profile = await build_public_profile(user)
+    public_profile = clean_public_user(await build_public_profile(user))
     if public_profile.get("role") != "CREATOR":
         public_profile.pop("campaign_history", None)
-    socials = public_profile.get("socials")
-    if isinstance(socials, dict):
-        public_socials = dict(socials)
-        public_socials.pop("bank_details", None)
-        public_profile["socials"] = public_socials
-    else:
-        public_profile["socials"] = {}
     return public_profile
 
 @router.get("/users/{user_id}", dependencies=PRIVATE_BETA)
@@ -492,4 +570,4 @@ async def get_user_by_id(user_id: str):
         user = get_local_user_by_id(user_id)
     if not user:
         raise HTTPException(404, "User not found")
-    return clean_doc(user)
+    return clean_public_user(user)

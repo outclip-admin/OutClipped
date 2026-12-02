@@ -899,11 +899,6 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
         campaign_id: campaign.campaign_id,
         platform: "YOUTUBE_SHORTS",
         clip_url: clipUrl.trim(),
-        views: 0,
-        likes: 0,
-        comments: 0,
-        shares: 0,
-        uploaded_at: new Date().toISOString(),
       });
       onDone();
     } catch (e) {
@@ -929,15 +924,15 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
   return (
     <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="submit-modal">
       <div className="oc-card w-full max-w-md bg-white max-h-[90vh] overflow-y-auto">
-        <h2 className="font-display text-2xl font-black mb-1">Submit a clip</h2>
-        <p className="text-sm text-[#2D2D2D] mb-4">Enter your clip URL below to submit.</p>
+        <h2 className="font-display text-2xl font-black mb-1">Submit a YouTube Short</h2>
+        <p className="text-sm text-[#2D2D2D] mb-4">Only public YouTube Shorts links from your verified channel are supported. Views, likes, and comments are fetched automatically from YouTube.</p>
         <div className="space-y-4 text-sm">
           <label className="block">
-            <span className="font-mono text-[10px] tracking-[0.2em]">CLIP URL</span>
+            <span className="font-mono text-[10px] tracking-[0.2em]">YOUTUBE SHORTS URL</span>
             <input
               value={clipUrl}
               onChange={e => setClipUrl(e.target.value)}
-              placeholder="https://youtube.com/shorts/... or video link"
+              placeholder="https://youtube.com/shorts/..."
               className="w-full mt-1 p-3 border-2 border-black rounded-lg font-mono text-sm"
               data-testid="clip-url"
               autoFocus

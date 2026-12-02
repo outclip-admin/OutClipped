@@ -428,9 +428,9 @@ async def admin_overview(
     total_editors = sum(1 for u in users if u.get("role") == "EDITOR")
     
     camps_resp = supabase.table("campaigns").select("status, escrow_order_id").execute()
-    camps = camps_resp.data or []
+    camps = map_db_campaigns(camps_resp.data or [])
     active_campaigns = sum(1 for c in camps if c.get("status") == "ACTIVE")
-    pending_campaigns = sum(1 for c in camps if c.get("status") in ("PENDING_PAYMENT", "AWAITING_FUNDING"))
+    pending_campaigns = sum(1 for c in camps if c.get("status") in ("PENDING_PAYMENT", "AWAITING_FUNDING", "PENDING_APPROVAL"))
     
     parts_resp = supabase.table("participations").select("payout_amount").eq("payout_status", "COMPLETED").execute()
     total_platform_earnings = sum(float(p.get("payout_amount") or 0.0) for p in (parts_resp.data or []))
@@ -564,15 +564,20 @@ async def admin_list_campaigns(
     await require_role(user, "ADMIN")
     
     query = supabase.table("campaigns").select("*, creator:users(name, email, username)")
+    filter_after_map = False
     if status:
         if status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED", "PAUSED"):
             query = query.eq("status", "DRAFT").eq("escrow_order_id", status)
+        elif status in ("PENDING_REVIEW", "AWAITING_FUNDING", "DRAFT"):
+            filter_after_map = True
         else:
             query = query.eq("status", status)
             
     resp = query.order("created_at", desc=True).execute()
     camps = resp.data or []
     camps = map_db_campaigns(camps)
+    if filter_after_map and status:
+        camps = [c for c in camps if c.get("status") == status]
     for c in camps:
         c["creator_name"] = c.get("creator", {}).get("name") or c.get("creator", {}).get("username")
         enrich_campaign_ocv_metrics(c)

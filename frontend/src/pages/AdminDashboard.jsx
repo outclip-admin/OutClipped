@@ -584,16 +584,16 @@ export default function AdminDashboard() {
                     <h2 className="font-display text-2xl font-black mb-4">Creator Profiles</h2>
                     
                     {creators.filter(c => 
-                      c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      c.username.toLowerCase().includes(searchQuery.toLowerCase())
+                      (c.name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+                      (c.username || "").toLowerCase().includes(searchQuery.toLowerCase())
                     ).length === 0 ? (
                       <p className="text-sm text-gray-500 py-10 text-center font-mono">NO CREATORS FOUND</p>
                     ) : (
                       <div className="space-y-4">
                         {creators
                           .filter(c => 
-                            c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            c.username.toLowerCase().includes(searchQuery.toLowerCase())
+                            (c.name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+                            (c.username || "").toLowerCase().includes(searchQuery.toLowerCase())
                           )
                           .map((c) => (
                             <div key={c.user_id} className="border-2 border-black rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 w-full max-w-full overflow-hidden">
@@ -715,16 +715,16 @@ export default function AdminDashboard() {
                     <h2 className="font-display text-2xl font-black mb-4">Editor Profiles</h2>
                     
                     {editors.filter(e => 
-                      e.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                      e.username.toLowerCase().includes(searchQuery.toLowerCase())
+                      (e.name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+                      (e.username || "").toLowerCase().includes(searchQuery.toLowerCase())
                     ).length === 0 ? (
                       <p className="text-sm text-gray-500 py-10 text-center font-mono">NO EDITORS FOUND</p>
                     ) : (
                       <div className="space-y-4">
                         {editors
                           .filter(e => 
-                            e.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            e.username.toLowerCase().includes(searchQuery.toLowerCase())
+                            (e.name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+                            (e.username || "").toLowerCase().includes(searchQuery.toLowerCase())
                           )
                           .map((e) => (
                             <div key={e.user_id} className="border-2 border-black rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 w-full max-w-full overflow-hidden">

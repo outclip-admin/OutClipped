@@ -1,26 +1,25 @@
 import asyncio
+import httpx
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
+import deps
 from jobs.sync_metrics import (
     extract_youtube_id,
-    extract_instagram_code,
-    fetch_youtube_stats_batch,
-    fetch_instagram_stats,
     sync_all_active_participations,
+    run_scheduled_metric_sync,
 )
 from ocv_calculator import calculate_ocv_metrics
 
 
 def test_url_extractions():
-    # YouTube URL parsing
     assert extract_youtube_id("https://www.youtube.com/shorts/dQw4w9WgXcQ") == "dQw4w9WgXcQ"
     assert extract_youtube_id("https://youtu.be/dQw4w9WgXcQ") == "dQw4w9WgXcQ"
     assert extract_youtube_id("https://youtube.com/watch?v=dQw4w9WgXcQ") == "dQw4w9WgXcQ"
-
-    # Instagram URL parsing
-    assert extract_instagram_code("https://www.instagram.com/reel/C-123456789/") == "C-123456789"
-    assert extract_instagram_code("https://instagram.com/p/C_987654321") == "C_987654321"
+    # Non-YouTube hosts and malformed IDs are strictly rejected
+    assert extract_youtube_id("https://www.instagram.com/reel/C-123456789/") is None
+    assert extract_youtube_id("https://evil.example/shorts/dQw4w9WgXcQ") is None
+    assert extract_youtube_id("https://www.youtube.com/shorts/too_short") is None
 
 
 def test_ocv_calculator_integration():
@@ -35,9 +34,6 @@ def test_ocv_calculator_integration():
 
 
 def test_low_views_edge_case():
-    # 11 views, 10 likes, 10 comments (raw rate 181.82%)
-    # Base payout: 11 * 0.02 = 0.22. Multiplier for 181.82%: 1.15 (>= 7%).
-    # total_ocv = 0.22 * 1.15 = 0.25 => projected_earning_inr = 0.25
     metrics = calculate_ocv_metrics(views=11, likes=10, comments=10)
     assert metrics["views"] == 11
     assert round(metrics["engagement_rate"], 2) == 181.82
@@ -46,75 +42,48 @@ def test_low_views_edge_case():
     assert metrics["projected_earning_inr"] == 0.25
 
 
-def test_fetch_youtube_stats_batch_fallback():
+def test_fetch_youtube_stats_batch_missing_key_fails_closed():
     video_ids = ["video111111", "video222222"]
-    stats_map, success = fetch_youtube_stats_batch(video_ids, api_key="")
+    stats_map, success = asyncio.run(deps.fetch_youtube_stats_batch(video_ids, api_key=""))
+    assert success is False
+    assert stats_map == {}
+
+
+def test_fetch_youtube_stats_batch_authoritative_response(monkeypatch):
+    async def _fake_get(self, url, params=None, **kwargs):
+        req = httpx.Request("GET", url, params=params)
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": "dQw4w9WgXcQ",
+                        "snippet": {
+                            "title": "Authoritative Short",
+                            "channelId": "UC_TEST_CHAN",
+                            "channelTitle": "Test Channel",
+                            "publishedAt": "2026-11-30T10:00:00Z",
+                        },
+                        "statistics": {"viewCount": "2400", "likeCount": "180", "commentCount": "15"},
+                        "status": {"privacyStatus": "public", "uploadStatus": "processed"},
+                    }
+                ]
+            },
+            request=req,
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", _fake_get)
+    stats_map, success = asyncio.run(deps.fetch_youtube_stats_batch(["dQw4w9WgXcQ"], api_key="real_test_key"))
     assert success is True
-    assert "video111111" in stats_map
-    assert stats_map["video111111"]["views"] > 0
+    assert stats_map["dQw4w9WgXcQ"]["views"] == 2400
+    assert stats_map["dQw4w9WgXcQ"]["likes"] == 180
+    assert stats_map["dQw4w9WgXcQ"]["comments"] == 15
+    assert stats_map["dQw4w9WgXcQ"]["privacy_status"] == "public"
 
 
-def test_fetch_instagram_stats_fallback():
-    stats = fetch_instagram_stats("C-12345", access_token="")
-    assert stats is not None
-    assert stats["reel_code"] == "C-12345"
-    assert stats["views"] > 0
-
-
-def test_sync_all_active_participations_mocked():
-    asyncio.run(_async_test_sync_all_active_participations_mocked())
-
-
-async def _async_test_sync_all_active_participations_mocked():
-
-    mock_supabase = MagicMock()
-    mock_query = MagicMock()
-    mock_supabase.table.return_value = mock_query
-    mock_query.select.return_value = mock_query
-    mock_query.eq.return_value = mock_query
-    mock_query.update.return_value = mock_query
-
-    # Mock participations data
-    mock_query.execute.return_value.data = [
-        {
-            "participation_id": "part_1",
-            "campaign_id": "camp_1",
-            "editor_id": "user_1",
-            "clip_url": "https://youtube.com/shorts/dQw4w9WgXcQ",
-            "payout_status": "NONE",
-            "views": 100,
-            "likes": 10,
-            "comments": 2,
-        },
-        {
-            "participation_id": "part_2",
-            "campaign_id": "camp_1",
-            "editor_id": "user_2",
-            "clip_url": "https://instagram.com/reel/C-999999/",
-            "payout_status": "NONE",
-            "views": 200,
-            "likes": 20,
-            "comments": 5,
-        },
-    ]
-
-    with patch("server.recompute_campaign") as mock_recompute:
-        mock_recompute.return_value = None
-        res = await sync_all_active_participations(campaign_id="camp_1", supabase_client=mock_supabase)
-        assert res["status"] == "success"
-        assert res["synced_clips_count"] == 2
-
-
-if __name__ == "__main__":
-    print("Running URL extraction tests...")
-    test_url_extractions()
-    print("Running OCV calculator tests...")
-    test_ocv_calculator_integration()
-    print("Running YouTube stats batch fallback tests...")
-    test_fetch_youtube_stats_batch_fallback()
-    print("Running Instagram stats fallback tests...")
-    test_fetch_instagram_stats_fallback()
-    print("Running async sync worker mock test...")
-    test_sync_all_active_participations_mocked()
-    print("All tests passed successfully!")
-
+def test_sync_all_active_participations_delegates_to_authoritative_worker():
+    expected = {"status": "success", "synced_clips_count": 2, "affected_campaigns": ["camp_1"]}
+    with patch("routers.campaigns.sync_clips_internal", new=AsyncMock(return_value=expected)) as mock_sync:
+        res = asyncio.run(sync_all_active_participations(campaign_id="camp_1", manual=True))
+        assert res == expected
+        mock_sync.assert_awaited_once_with(campaign_id="camp_1", manual=True)
