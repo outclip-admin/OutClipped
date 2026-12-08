@@ -17,7 +17,7 @@ from fastapi import Request, Response, HTTPException, Cookie, Header
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 from supabase import create_client, Client
 
-from ocv_calculator import calculate_ocv_metrics
+from ocv_calculator import calculate_ocv_metrics, calculate_base_payout, get_engagement_multiplier
 
 ROOT_DIR = Path(__file__).parent
 import sys
@@ -184,26 +184,45 @@ async def get_object(path: str):
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
+CANONICAL_CAMPAIGN_STATUSES = (
+    "DRAFT",
+    "PENDING_APPROVAL",
+    "AWAITING_FUNDING",
+    "ACTIVE",
+    "PAUSED",
+    "PENDING_REVIEW",
+    "COMPLETED",
+    "CANCELLED",
+    "REJECTED",
+)
+
+_SHADOW_ESCROW_STATUSES = frozenset({
+    "PENDING_APPROVAL",
+    "AWAITING_FUNDING",
+    "ACTIVE",
+    "PAUSED",
+    "PENDING_REVIEW",
+    "COMPLETED",
+    "CANCELLED",
+    "REJECTED",
+})
+
 def map_db_campaign(c: dict) -> dict:
+    """Backwards-compatible read normalizer for legacy campaign status literals and shadow statuses."""
     if not c:
         return c
-    status = c.get("status")
-    escrow = c.get("escrow_order_id")
+    status = str(c.get("status") or "DRAFT").strip().upper()
+    escrow = str(c.get("escrow_order_id") or "").strip().upper()
     if status == "PENDING_PAYMENT":
         c["status"] = "AWAITING_FUNDING"
-    elif status == "DRAFT":
-        if escrow == "PENDING_APPROVAL":
-            c["status"] = "PENDING_APPROVAL"
-        elif escrow == "REJECTED":
-            c["status"] = "REJECTED"
-        elif escrow == "CANCELLED":
-            c["status"] = "CANCELLED"
-        elif escrow == "PAUSED":
-            c["status"] = "PAUSED"
-        elif escrow == "PENDING_REVIEW":
-            c["status"] = "PENDING_REVIEW"
-        elif escrow == "COMPLETED":
-            c["status"] = "COMPLETED"
+    elif status in ("OPEN", "CLOSING_SOON", "PUBLISHED", "APPROVED"):
+        c["status"] = "ACTIVE"
+    elif status in ("UNDER_REVIEW", "IN_REVIEW", "SETTLING"):
+        c["status"] = "PENDING_REVIEW"
+    elif status == "DRAFT" and escrow in _SHADOW_ESCROW_STATUSES:
+        c["status"] = escrow
+    else:
+        c["status"] = status
     return c
 
 def map_db_campaigns(camps: list) -> list:
@@ -261,69 +280,41 @@ def clean_public_user(d):
         
     return public_d
 
-# ---------------- Points engine ----------------
-def retention_mult(p: float) -> float:
-    if p < 20: return 0.8
-    if p < 35: return 1.0
-    if p < 50: return 1.2
-    if p < 65: return 1.4
-    if p < 80: return 1.5
-    return 1.6
+# ---------------- Authoritative OCV & Tier Helpers (delegating to ocv_calculator.py) ----------------
+def compute_tier(ocv: float) -> str:
+    val = max(0.0, float(ocv or 0.0))
+    if val >= 50.0:
+        return "DIAMOND"
+    if val >= 20.0:
+        return "PLATINUM"
+    if val >= 10.0:
+        return "GOLD"
+    if val >= 5.0:
+        return "SILVER"
+    if val >= 1.0:
+        return "BRONZE"
+    return "ROOKIE"
 
-def engagement_mult(p: float) -> float:
-    if p < 1: return 0.95
-    if p < 3: return 1.0
-    if p < 5: return 1.1
-    if p < 8: return 1.15
-    if p < 12: return 1.2
-    return 1.25
+def compute_elo(ocv: float) -> int:
+    val = max(0.0, float(ocv or 0.0))
+    return int(1000 + min(val, 50.0) * 60)
 
-def hit_mult(views: int) -> float:
-    if views >= 1_000_000: return 1.50
-    if views >= 500_000:   return 1.25
-    if views >= 100_000:   return 1.10
-    if views >= 50_000:    return 1.05
-    return 1.0
-
-def calc_points(views: int, retention_pct: float, engagement_pct: float):
-    rm = retention_mult(retention_pct)
-    em = engagement_mult(engagement_pct)
-    hm = hit_mult(views)
-    pts = float(views) * rm * em * hm
-    return {"points": round(pts, 2), "retention_mult": rm, "engagement_mult": em, "hit_mult": hm}
-
-# ---------------- Configurable OCV Reward Multipliers ----------------
-RETENTION_MULTIPLIERS = [
-    {"threshold": 25.0, "multiplier": 0.60},
-    {"threshold": 40.0, "multiplier": 0.80},
-    {"threshold": 55.0, "multiplier": 0.95},
-    {"threshold": 70.0, "multiplier": 1.00},
-    {"threshold": 85.0, "multiplier": 1.15},
-    {"threshold": float("inf"), "multiplier": 1.30}
-]
-
-ENGAGEMENT_MULTIPLIERS = [
-    {"threshold": 0.5, "multiplier": 0.80},
-    {"threshold": 1.0, "multiplier": 0.90},
-    {"threshold": 2.5, "multiplier": 1.00},
-    {"threshold": 4.0, "multiplier": 1.10},
-    {"threshold": 6.0, "multiplier": 1.20},
-    {"threshold": float("inf"), "multiplier": 1.30}
-]
-
-def get_retention_multiplier(retention_pct: float) -> float:
-    for entry in RETENTION_MULTIPLIERS:
-        if retention_pct < entry["threshold"]:
-            return entry["multiplier"]
-    return RETENTION_MULTIPLIERS[-1]["multiplier"]
-
-def get_engagement_multiplier(engagement_pct: float) -> float:
-    for entry in ENGAGEMENT_MULTIPLIERS:
-        if engagement_pct < entry["threshold"]:
-            return entry["multiplier"]
-    return ENGAGEMENT_MULTIPLIERS[-1]["multiplier"]
+def compute_tier_info(ocv: float) -> dict:
+    val = max(0.0, float(ocv or 0.0))
+    if val >= 50.0:
+        return {"current": "DIAMOND", "next": "Max Tier", "progress": 100, "nextAt": 50}
+    if val >= 20.0:
+        return {"current": "PLATINUM", "next": "DIAMOND", "progress": round(((val - 20.0) / 30.0) * 100), "nextAt": 50}
+    if val >= 10.0:
+        return {"current": "GOLD", "next": "PLATINUM", "progress": round(((val - 10.0) / 10.0) * 100), "nextAt": 20}
+    if val >= 5.0:
+        return {"current": "SILVER", "next": "GOLD", "progress": round(((val - 5.0) / 5.0) * 100), "nextAt": 10}
+    if val >= 1.0:
+        return {"current": "BRONZE", "next": "SILVER", "progress": round(((val - 1.0) / 4.0) * 100), "nextAt": 5}
+    return {"current": "ROOKIE", "next": "BRONZE", "progress": round((val / 1.0) * 100), "nextAt": 1}
 
 def calculate_ocv(views: int, retention_pct: float, engagement_pct: float) -> float:
+    """Deprecated compatibility wrapper delegating directly to authoritative ocv_calculator.calculate_ocv_metrics."""
     v = max(0, views or 0)
     likes = int(round(v * (engagement_pct or 0.0) / 100.0)) if v > 0 else 0
     res = calculate_ocv_metrics(views=v, likes=likes, comments=0, shares=0)
@@ -907,6 +898,7 @@ class SetRoleIn(BaseModel):
 
 class UpdateProfileIn(BaseModel):
     username: Optional[str] = None
+    name: Optional[str] = None
     display_name: Optional[str] = None
     bio: Optional[str] = None
     active_platforms: Optional[List[str]] = None

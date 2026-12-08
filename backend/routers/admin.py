@@ -75,7 +75,7 @@ async def admin_set_campaign_status(
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "ADMIN")
     status = payload.status.upper()
-    allowed = {"DRAFT", "PENDING_APPROVAL", "ACTIVE", "COMPLETED", "CANCELLED", "REJECTED", "PAUSED", "PENDING_REVIEW"}
+    allowed = {"DRAFT", "PENDING_APPROVAL", "AWAITING_FUNDING", "ACTIVE", "PAUSED", "PENDING_REVIEW", "COMPLETED", "CANCELLED", "REJECTED"}
     if status not in allowed:
         raise HTTPException(400, "Invalid campaign status")
         
@@ -98,11 +98,8 @@ async def admin_set_campaign_status(
     upd = {"status": status}
     if status == "ACTIVE":
         upd["escrow_funded"] = True
-        upd["escrow_order_id"] = None
-    elif status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED", "PAUSED", "PENDING_REVIEW"):
-        upd["status"] = "DRAFT"
-        upd["escrow_order_id"] = status
-        if is_funded and status != "PENDING_REVIEW":
+    elif status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED", "PAUSED"):
+        if is_funded:
             creator_id = campaign.get("creator_id")
             creator_resp = supabase.table("users").select("wallet_balance").eq("user_id", creator_id).single().execute()
             creator = creator_resp.data
@@ -111,8 +108,6 @@ async def admin_set_campaign_status(
                 new_bal = round(float(creator.get("wallet_balance") or 0.0) + bounty, 2)
                 supabase.table("users").update({"wallet_balance": new_bal}).eq("user_id", creator_id).execute()
             upd["escrow_funded"] = False
-    elif status == "DRAFT":
-        upd["escrow_order_id"] = None
         
     if status == "COMPLETED":
         from routers.campaigns import complete_campaign_and_credit_wallets
@@ -338,6 +333,8 @@ async def admin_approve_withdrawal_request(
     payload = WithdrawalStatusIn(status="PAID")
     return await admin_set_withdrawal_status(request_id, payload, request, session_token, authorization)
 
+PENDING_QUEUE_STATUSES = ("PENDING_APPROVAL", "AWAITING_FUNDING")
+
 @router.get("/admin/pending-campaigns")
 async def get_pending_campaigns(
     request: Request,
@@ -349,21 +346,27 @@ async def get_pending_campaigns(
     resp = (
         supabase.table("campaigns")
         .select("campaign_id,title,creator_id,bounty_pool,created_at,status,escrow_order_id")
-        .in_("status", ["PENDING_PAYMENT", "AWAITING_FUNDING"])
+        .order("created_at", desc=True)
         .execute()
     )
-    campaigns = resp.data or []
-    campaigns = map_db_campaigns(campaigns)
-    enriched = []
-    for c in campaigns:
-        creator_resp = (
+    campaigns = map_db_campaigns(resp.data or [])
+    campaigns = [c for c in campaigns if c.get("status") in PENDING_QUEUE_STATUSES]
+
+    creator_ids = list({c.get("creator_id") for c in campaigns if c.get("creator_id")})
+    creators_by_id = {}
+    if creator_ids:
+        c_resp = (
             supabase.table("users")
-            .select("name")
-            .eq("user_id", c.get("creator_id"))
-            .single()
+            .select("user_id,name,display_name,username")
+            .in_("user_id", creator_ids)
             .execute()
         )
-        creator_name = creator_resp.data.get("name") if creator_resp.data else None
+        for u in (c_resp.data or []):
+            creators_by_id[u["user_id"]] = u.get("display_name") or u.get("name") or u.get("username")
+
+    enriched = []
+    for c in campaigns:
+        creator_name = creators_by_id.get(c.get("creator_id"))
         d = {
             "campaign_id": c.get("campaign_id"),
             "title": c.get("title"),
@@ -399,14 +402,14 @@ async def admin_approval_decision(
     if not campaign:
         raise HTTPException(404, "Campaign not found")
     campaign = map_db_campaign(campaign)
-    if campaign.get("status") != "PENDING_APPROVAL":
+    if campaign.get("status") not in PENDING_QUEUE_STATUSES:
         raise HTTPException(400, "Campaign not pending approval")
         
     decision = payload.decision.upper()
     if decision == "APPROVE":
-        upd = {"status": "ACTIVE", "escrow_funded": True, "escrow_order_id": None}
+        upd = {"status": "ACTIVE", "escrow_funded": True}
     elif decision == "REJECT":
-        upd = {"status": "DRAFT", "escrow_order_id": "REJECTED"}
+        upd = {"status": "REJECTED"}
     else:
         raise HTTPException(400, "Invalid decision. Must be APPROVE or REJECT")
         
@@ -430,7 +433,7 @@ async def admin_overview(
     camps_resp = supabase.table("campaigns").select("status, escrow_order_id").execute()
     camps = map_db_campaigns(camps_resp.data or [])
     active_campaigns = sum(1 for c in camps if c.get("status") == "ACTIVE")
-    pending_campaigns = sum(1 for c in camps if c.get("status") in ("PENDING_PAYMENT", "AWAITING_FUNDING", "PENDING_APPROVAL"))
+    pending_campaigns = sum(1 for c in camps if c.get("status") in PENDING_QUEUE_STATUSES)
     
     parts_resp = supabase.table("participations").select("payout_amount").eq("payout_status", "COMPLETED").execute()
     total_platform_earnings = sum(float(p.get("payout_amount") or 0.0) for p in (parts_resp.data or []))
@@ -507,6 +510,18 @@ async def admin_list_editors(
     
     users_resp = supabase.table("users").select("*").eq("role", "EDITOR").execute()
     editors = users_resp.data or []
+
+    editor_ocvs = {}
+    try:
+        clips_resp = supabase.table("clips").select("editor_id,ocv,is_deleted").limit(10000).execute()
+        for cl in (clips_resp.data or []):
+            if cl.get("is_deleted") is True or str(cl.get("is_deleted")).lower() == "true":
+                continue
+            eid = cl.get("editor_id")
+            if eid:
+                editor_ocvs[eid] = editor_ocvs.get(eid, 0.0) + float(cl.get("ocv") or 0.0)
+    except Exception as e:
+        logger.warning(f"Failed to aggregate editor OCVs in admin_list_editors: {e}")
     
     withdrawals_resp = supabase.table("withdrawals").select("*").execute()
     wds = withdrawals_resp.data or []
@@ -540,7 +555,7 @@ async def admin_list_editors(
             
         res.append({
             "user_id": uid,
-            "name": ed.get("name") or ed.get("username") or "Unnamed Editor",
+            "name": ed.get("display_name") or ed.get("name") or ed.get("username") or "Unnamed Editor",
             "username": ed.get("username") or "",
             "email": ed.get("email") or "",
             "avatar_url": ed.get("avatar_url") or "",
@@ -548,6 +563,7 @@ async def admin_list_editors(
             "total_earnings": float(ed.get("total_earnings") or 0.0),
             "total_withdrawn": float(ed.get("total_withdrawn") or 0.0),
             "lifetime_points": float(ed.get("lifetime_points") or 0.0),
+            "lifetime_ocv": round(editor_ocvs.get(uid, 0.0), 2),
             "created_at": ed.get("created_at"),
             "withdrawal_history": wd_history
         })
@@ -563,23 +579,24 @@ async def admin_list_campaigns(
     user = await get_current_user(request, session_token, authorization)
     await require_role(user, "ADMIN")
     
-    query = supabase.table("campaigns").select("*, creator:users(name, email, username)")
-    filter_after_map = False
+    resp = (
+        supabase.table("campaigns")
+        .select("*, creator:users(name, display_name, email, username)")
+        .order("created_at", desc=True)
+        .execute()
+    )
+    camps = map_db_campaigns(resp.data or [])
     if status:
-        if status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED", "PAUSED"):
-            query = query.eq("status", "DRAFT").eq("escrow_order_id", status)
-        elif status in ("PENDING_REVIEW", "AWAITING_FUNDING", "DRAFT"):
-            filter_after_map = True
+        status_upper = str(status).strip().upper()
+        if status_upper == "PENDING_PAYMENT":
+            status_upper = "AWAITING_FUNDING"
+        if status_upper == "PENDING":
+            camps = [c for c in camps if c.get("status") in PENDING_QUEUE_STATUSES]
         else:
-            query = query.eq("status", status)
-            
-    resp = query.order("created_at", desc=True).execute()
-    camps = resp.data or []
-    camps = map_db_campaigns(camps)
-    if filter_after_map and status:
-        camps = [c for c in camps if c.get("status") == status]
+            camps = [c for c in camps if c.get("status") == status_upper]
     for c in camps:
-        c["creator_name"] = c.get("creator", {}).get("name") or c.get("creator", {}).get("username")
+        creator_obj = c.get("creator") or {}
+        c["creator_name"] = creator_obj.get("display_name") or creator_obj.get("name") or creator_obj.get("username")
         enrich_campaign_ocv_metrics(c)
     return camps
 
@@ -712,21 +729,21 @@ async def admin_settlement_queue(
     await require_role(user, "ADMIN")
     resp = (
         supabase.table("campaigns")
-        .select("campaign_id,title,creator_id,bounty_pool,status")
-        .eq("status", "ACTIVE")
+        .select("campaign_id,title,creator_id,bounty_pool,status,escrow_order_id")
         .execute()
     )
-    campaigns = resp.data or []
+    campaigns = [c for c in map_db_campaigns(resp.data or []) if c.get("status") == "PENDING_REVIEW"]
     enriched = []
     for c in campaigns:
         creator_resp = (
             supabase.table("users")
-            .select("name")
+            .select("name,display_name")
             .eq("user_id", c.get("creator_id"))
-            .single()
+            .maybe_single()
             .execute()
         )
-        creator_name = creator_resp.data.get("name") if creator_resp.data else None
+        c_row = creator_resp.data if creator_resp and creator_resp.data else {}
+        creator_name = c_row.get("display_name") or c_row.get("name")
         enriched.append({
             "campaign_id": c.get("campaign_id"),
             "title": c.get("title"),
@@ -1231,10 +1248,7 @@ async def admin_finalize_settlement(
                     "payout_amount": 0.00
                 }).eq("campaign_id", campaign_id).eq("editor_id", ed_id).execute()
                 
-            try:
-                supabase.table("campaigns").update({"status": "COMPLETED", "escrow_order_id": "COMPLETED"}).eq("campaign_id", campaign_id).execute()
-            except Exception:
-                supabase.table("campaigns").update({"status": "DRAFT", "escrow_order_id": "COMPLETED"}).eq("campaign_id", campaign_id).execute()
+            supabase.table("campaigns").update({"status": "COMPLETED"}).eq("campaign_id", campaign_id).execute()
                 
             settlement_rec = {
                 "settlement_id": settlement_id,

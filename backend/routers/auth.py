@@ -15,6 +15,7 @@ from deps import (
     invalidate_user_session_cache, save_local_user, get_local_user_by_email,
     get_local_user_by_id, get_local_user_by_username, save_local_session, get_local_session,
     normalize_email, check_email_allowed, check_email_allowed_configured, require_private_beta_user,
+    map_db_campaign, map_db_campaigns, compute_elo, compute_tier_info,
 )
 
 router = APIRouter(prefix="/api", tags=["auth"])
@@ -91,9 +92,85 @@ async def compute_badges(user_id: str, clips: Optional[list] = None, parts: Opti
 
 async def build_public_profile(user: dict) -> dict:
     user_id = user["user_id"]
+    doc = clean_doc(dict(user))
+    resolved_name = doc.get("display_name") or doc.get("name")
+    if resolved_name:
+        doc["name"] = resolved_name
+        doc["display_name"] = resolved_name
+
+    if doc.get("role") == "CREATOR":
+        creator_camps = []
+        try:
+            camps_resp = (
+                supabase.table("campaigns")
+                .select("*")
+                .eq("creator_id", user_id)
+                .order("created_at", desc=True)
+                .execute()
+            )
+            creator_camps = map_db_campaigns(camps_resp.data or [])
+        except Exception as e:
+            logger.warning(f"build_public_profile creator campaigns query failed: {e}")
+
+        camp_ids = [c["campaign_id"] for c in creator_camps if c.get("campaign_id")]
+        clips_per_camp = {}
+        if camp_ids:
+            try:
+                c_clips_resp = (
+                    supabase.table("clips")
+                    .select("campaign_id,is_deleted")
+                    .in_("campaign_id", camp_ids)
+                    .execute()
+                )
+                for cl in (c_clips_resp.data or []):
+                    if cl.get("is_deleted") is True or str(cl.get("is_deleted")).lower() == "true":
+                        continue
+                    cid = cl.get("campaign_id")
+                    if cid:
+                        clips_per_camp[cid] = clips_per_camp.get(cid, 0) + 1
+            except Exception as e:
+                logger.warning(f"build_public_profile creator clips query failed: {e}")
+
+        active_count = sum(1 for c in creator_camps if c.get("status") == "ACTIVE")
+        total_distributed = round(
+            sum(float(c.get("bounty_pool") or 0.0) for c in creator_camps if c.get("status") == "COMPLETED"),
+            2,
+        )
+        doc["creator_stats"] = {
+            "campaigns_created": len(creator_camps),
+            "active_campaigns": active_count,
+            "total_clips_received": sum(clips_per_camp.values()),
+            "total_budget_distributed": total_distributed,
+        }
+        doc["campaign_history"] = [
+            {
+                "campaign_id": c.get("campaign_id"),
+                "title": c.get("title", ""),
+                "description": c.get("description", ""),
+                "cover_url": c.get("cover_url"),
+                "thumbnail_url": c.get("cover_url"),
+                "status": c.get("status"),
+                "bounty_pool": float(c.get("bounty_pool") or 0.0),
+                "amount_distributed": float(c.get("bounty_pool") or 0.0) if c.get("status") == "COMPLETED" else 0.0,
+                "submissions_count": clips_per_camp.get(c.get("campaign_id"), 0),
+                "created_at": c.get("created_at"),
+            }
+            for c in creator_camps
+        ]
+        doc["badges"] = []
+        doc["total_clips"] = 0
+        doc["total_views"] = 0
+        doc["total_points"] = 0.0
+        doc["lifetime_ocv"] = 0.0
+        doc["participations_count"] = 0
+        return doc
+
     try:
-        clips_resp = supabase.table("clips").select("*").eq("editor_id", user_id).eq("is_deleted", False).execute()
-        clips = clips_resp.data or []
+        clips_resp = supabase.table("clips").select("*").eq("editor_id", user_id).execute()
+        clips = [
+            cl for cl in (clips_resp.data or [])
+            if cl.get("is_deleted") is not True and str(cl.get("is_deleted")).lower() != "true"
+        ]
     except Exception as e:
         logger.warning(f"build_public_profile clips query failed: {e}")
         clips = []
@@ -106,16 +183,23 @@ async def build_public_profile(user: dict) -> dict:
         parts = []
 
     badges = await compute_badges(user_id, clips=clips, parts=parts)
-    doc = clean_doc(dict(user))
+    lifetime_ocv = round(sum(float(c.get("ocv") or 0.0) for c in clips), 2)
+    tier_info = compute_tier_info(lifetime_ocv)
+
     doc["badges"] = badges
     doc["total_clips"] = len(clips)
-    doc["total_views"] = sum(c.get("views", 0) for c in clips)
-    doc["total_points"] = sum(c.get("points", 0.0) for c in clips)
+    doc["total_views"] = sum(int(c.get("views") or 0) for c in clips)
+    doc["total_points"] = round(sum(float(c.get("points") or 0.0) for c in clips), 2)
+    doc["lifetime_ocv"] = lifetime_ocv
+    doc["tier"] = tier_info["current"]
+    doc["tier_info"] = tier_info
+    doc["elo"] = compute_elo(lifetime_ocv)
     doc["participations_count"] = len(parts)
 
     camp_hist = []
     for p in parts:
-        c = p.get("campaign") or {}
+        raw_camp = p.get("campaign")
+        c = map_db_campaign(dict(raw_camp)) if isinstance(raw_camp, dict) and raw_camp else {}
         camp_hist.append({
             "campaign_id": p.get("campaign_id"),
             "title": c.get("title", ""),
@@ -204,9 +288,9 @@ async def auth_session(request: Request, response: Response):
         existing = get_local_user_by_email(email) or get_local_user_by_email(raw_email.strip())
 
     if existing:
-        # Preserve user_id, role, balances and all other data. Only refresh display name/avatar.
+        # Preserve user_id, role, custom display_name, balances and all other data.
         user = existing
-        user["name"] = data.get("name") or user.get("name")
+        user["name"] = user.get("display_name") or data.get("name") or user.get("name")
         user["avatar_url"] = data.get("picture") or user.get("avatar_url")
         try:
             supabase.table("users").update({
@@ -406,6 +490,10 @@ async def update_profile(
     upd = {k: v for k, v in payload.model_dump(exclude_none=True).items()}
     # Bank/UPI payout credentials must go through /api/profile/bank-details, never generic profile edits.
     upd.pop("payout_upi", None)
+    if "display_name" in upd and "name" not in upd:
+        upd["name"] = upd["display_name"]
+    elif "name" in upd and "display_name" not in upd:
+        upd["display_name"] = upd["name"]
     if "socials" in upd:
         if not isinstance(upd["socials"], dict):
             raise HTTPException(400, "Invalid socials payload")
@@ -537,8 +625,6 @@ async def profile_by_username(username: str):
     if not user:
         raise HTTPException(404, "User not found")
     public_profile = clean_public_user(await build_public_profile(user))
-    if public_profile.get("role") != "CREATOR":
-        public_profile.pop("campaign_history", None)
     return public_profile
 
 @router.get("/profile/by-id/{user_id}", dependencies=PRIVATE_BETA)
@@ -554,8 +640,6 @@ async def profile_by_id(user_id: str):
     if not user:
         raise HTTPException(404, "User not found")
     public_profile = clean_public_user(await build_public_profile(user))
-    if public_profile.get("role") != "CREATOR":
-        public_profile.pop("campaign_history", None)
     return public_profile
 
 @router.get("/users/{user_id}", dependencies=PRIVATE_BETA)

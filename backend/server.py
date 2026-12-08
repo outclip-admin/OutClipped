@@ -27,7 +27,7 @@ from deps import (
     supabase, logger, IS_DEV, init_storage, now_iso, add_notification, get_notifications,
     mark_notification_read, mark_all_notifications_read, map_db_campaign, map_db_campaigns,
     clean_doc, clean_public_user, get_current_user, require_role, require_private_beta_user,
-    get_retention_multiplier, get_engagement_multiplier, calculate_ocv, calculate_ocv_metrics, calc_points,
+    get_engagement_multiplier, calculate_ocv, calculate_ocv_metrics,
     fetch_youtube_channel, fetch_youtube_stats, fetch_youtube_stats_batch
 )
 from routers.auth import router as auth_router

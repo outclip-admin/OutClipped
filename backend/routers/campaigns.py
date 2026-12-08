@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from deps import (
     supabase, logger, get_current_user, require_role, clean_doc, new_id, now_iso,
     clean_public_user, map_db_campaign, map_db_campaigns, campaign_ocv_value,
-    calc_points, calculate_ocv, enrich_campaign_ocv_metrics, add_notification,
+    enrich_campaign_ocv_metrics, add_notification, compute_tier, compute_elo, compute_tier_info,
     fetch_youtube_channel, fetch_youtube_stats, fetch_youtube_stats_batch, yt_video_id,
     put_object, get_object, CreateCampaignIn, SubmitClipIn, JoinCampaignIn, IS_DEV,
     YOUTUBE_API_KEY, APP_NAME
@@ -36,15 +36,26 @@ router = APIRouter(prefix="/api", tags=["campaigns"])
 internal_router = APIRouter(prefix="/api", tags=["internal"])
 
 def _tier(ocv: float) -> str:
-    if ocv >= 50.0: return "DIAMOND"
-    if ocv >= 20.0: return "PLATINUM"
-    if ocv >= 10.0: return "GOLD"
-    if ocv >= 5.0:  return "SILVER"
-    if ocv >= 1.0:  return "BRONZE"
-    return "ROOKIE"
+    return compute_tier(ocv)
 
 def _elo(ocv: float) -> int:
-    return int(1000 + min(ocv, 50.0) * 60)
+    return compute_elo(ocv)
+
+class OCVPreviewIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    views: int = 0
+    likes: int = 0
+    comments: int = 0
+
+@router.post("/ocv/calculate")
+async def preview_ocv_calculation(payload: OCVPreviewIn):
+    return calculate_ocv_metrics(
+        views=max(0, int(payload.views or 0)),
+        likes=max(0, int(payload.likes or 0)),
+        comments=max(0, int(payload.comments or 0)),
+        shares=0,
+    )
 
 class SubmitShortIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -162,46 +173,23 @@ async def recompute_campaign(campaign_id: str):
             (bounty * 10.0 if bounty > 0 else 1000000.0)
         )
         if target_ocv_val > 0 and total_ocv >= target_ocv_val:
-            try:
-                supabase.table("campaigns").update({
-                    "status": "PENDING_REVIEW"
-                }).eq("campaign_id", campaign_id).execute()
-                add_notification(
-                    user_id=camp_data.get("creator_id"),
-                    n_type="CAMPAIGN_REACHED_TARGET",
-                    title="Campaign Reached 100% OCV",
-                    description=f"Your campaign '{camp_data.get('title')}' has accumulated 100% of the target OCV!",
-                    related_entity={"type": "campaign", "id": campaign_id}
-                )
-                add_notification(
-                    user_id=camp_data.get("creator_id"),
-                    n_type="CAMPAIGN_UNDER_REVIEW",
-                    title="Campaign Under Review",
-                    description=f"Your campaign '{camp_data.get('title')}' is now under review for settlement.",
-                    related_entity={"type": "campaign", "id": campaign_id}
-                )
-            except Exception as e:
-                if "23514" in str(e) or "constraint" in str(e):
-                    supabase.table("campaigns").update({
-                        "status": "DRAFT",
-                        "escrow_order_id": "PENDING_REVIEW"
-                    }).eq("campaign_id", campaign_id).execute()
-                    add_notification(
-                        user_id=camp_data.get("creator_id"),
-                        n_type="CAMPAIGN_REACHED_TARGET",
-                        title="Campaign Reached 100% OCV",
-                        description=f"Your campaign '{camp_data.get('title')}' has accumulated 100% of the target OCV!",
-                        related_entity={"type": "campaign", "id": campaign_id}
-                    )
-                    add_notification(
-                        user_id=camp_data.get("creator_id"),
-                        n_type="CAMPAIGN_UNDER_REVIEW",
-                        title="Campaign Under Review",
-                        description=f"Your campaign '{camp_data.get('title')}' is now under review for settlement.",
-                        related_entity={"type": "campaign", "id": campaign_id}
-                    )
-                else:
-                    raise
+            supabase.table("campaigns").update({
+                "status": "PENDING_REVIEW"
+            }).eq("campaign_id", campaign_id).execute()
+            add_notification(
+                user_id=camp_data.get("creator_id"),
+                n_type="CAMPAIGN_REACHED_TARGET",
+                title="Campaign Reached 100% OCV",
+                description=f"Your campaign '{camp_data.get('title')}' has accumulated 100% of the target OCV!",
+                related_entity={"type": "campaign", "id": campaign_id}
+            )
+            add_notification(
+                user_id=camp_data.get("creator_id"),
+                n_type="CAMPAIGN_UNDER_REVIEW",
+                title="Campaign Under Review",
+                description=f"Your campaign '{camp_data.get('title')}' is now under review for settlement.",
+                related_entity={"type": "campaign", "id": campaign_id}
+            )
 
     part_resp = supabase.table("participations").select("editor_id").eq("campaign_id", campaign_id).execute()
     all_parts = part_resp.data if hasattr(part_resp, "data") else (part_resp.get("data") or [])
@@ -403,45 +391,12 @@ async def list_campaigns(
     is_creator = caller_role == "CREATOR"
     is_editor_or_guest = caller_role == "EDITOR" or not caller_role
 
-    EXCLUDED_EDITOR_STATUSES = {"pending_review", "in_review", "draft", "rejected", "pending_approval", "cancelled"}
-    ALLOWED_EDITOR_STATUSES = {"active", "published", "approved"}
+    PRIVATE_CAMPAIGN_STATUSES = {"DRAFT", "PENDING_APPROVAL", "AWAITING_FUNDING", "PAUSED", "PENDING_REVIEW", "REJECTED", "CANCELLED"}
+    ENROLLED_EDITOR_STATUSES = {"ACTIVE", "PENDING_REVIEW", "COMPLETED"}
 
-    query = supabase.table("campaigns").select("*")
-
-    if status:
-        status_clean = str(status).strip().lower()
-        if is_editor_or_guest:
-            # Explicitly exclude / filter out campaigns with status in ('pending_review', 'in_review', 'draft', 'rejected')
-            if status_clean in EXCLUDED_EDITOR_STATUSES:
-                raise HTTPException(403, "Access denied")
-            if status_clean not in ALLOWED_EDITOR_STATUSES:
-                return []
-            query = query.in_("status", [status, status.upper(), status.lower(), status.capitalize()])
-        elif is_creator and not is_admin:
-            if status_clean in ("pending_review", "in_review", "draft", "rejected", "pending_approval", "cancelled"):
-                query = query.eq("creator_id", caller_id)
-            if status.upper() in ("PENDING_APPROVAL", "REJECTED", "CANCELLED"):
-                query = query.eq("status", "DRAFT").eq("escrow_order_id", status.upper())
-            else:
-                query = query.eq("status", status)
-        else:
-            if status.upper() in ("PENDING_APPROVAL", "REJECTED", "CANCELLED"):
-                query = query.eq("status", "DRAFT").eq("escrow_order_id", status.upper())
-            else:
-                query = query.eq("status", status)
-    else:
-        if is_editor_or_guest:
-            # Ensure the query strictly returns campaigns with status in ('active', 'published', 'approved')
-            query = query.in_("status", ["ACTIVE", "active", "PUBLISHED", "published", "APPROVED", "approved"])
-
-    if content_type:
-        query = query.eq("content_type", content_type)
-
-    if mine:
-        if not caller_id:
-            user = await get_current_user(request, session_token, authorization)
-            caller_id = user.get("user_id")
-        query = query.eq("creator_id", caller_id)
+    if mine and not caller_id:
+        user = await get_current_user(request, session_token, authorization)
+        caller_id = user.get("user_id")
 
     enrolled_campaign_ids: Optional[list] = None
     if enrolled:
@@ -455,12 +410,39 @@ async def list_campaigns(
             .execute()
         )
         enrolled_campaign_ids = [
-            p["campaign_id"] for p in (parts_resp.data or [])
+            p["campaign_id"] for p in (parts_resp.data or []) if p.get("campaign_id")
         ]
-        if enrolled_campaign_ids:
-            query = query.in_("campaign_id", enrolled_campaign_ids)
-        else:
+        if not enrolled_campaign_ids:
             return []
+
+    status_upper = str(status).strip().upper() if status else None
+    if status_upper == "PENDING_PAYMENT":
+        status_upper = "AWAITING_FUNDING"
+
+    if status_upper and is_editor_or_guest:
+        if enrolled:
+            if status_upper in (PRIVATE_CAMPAIGN_STATUSES - {"PENDING_REVIEW"}):
+                raise HTTPException(403, "Access denied")
+            if status_upper not in ENROLLED_EDITOR_STATUSES:
+                return []
+        else:
+            if status_upper in PRIVATE_CAMPAIGN_STATUSES:
+                raise HTTPException(403, "Access denied")
+            if status_upper != "ACTIVE":
+                return []
+
+    query = supabase.table("campaigns").select("*")
+
+    if content_type:
+        query = query.eq("content_type", content_type)
+
+    if mine:
+        query = query.eq("creator_id", caller_id)
+    elif is_creator and not is_admin and status_upper in PRIVATE_CAMPAIGN_STATUSES:
+        query = query.eq("creator_id", caller_id)
+
+    if enrolled_campaign_ids is not None:
+        query = query.in_("campaign_id", enrolled_campaign_ids)
 
     if sort_by == "bounty_desc":
         query = query.order("bounty_pool", desc=True)
@@ -478,29 +460,22 @@ async def list_campaigns(
         docs = []
 
     docs = map_db_campaigns(docs)
-    if status == "DRAFT":
-        docs = [d for d in docs if d.get("status") == "DRAFT"]
+    if status_upper:
+        docs = [d for d in docs if d.get("status") == status_upper]
 
+    enrolled_set = set(enrolled_campaign_ids or [])
     filtered_docs = []
     for d in docs:
-        d_status = str(d.get("status", "")).strip().lower()
+        d_status = str(d.get("status") or "DRAFT").strip().upper()
         d_creator_id = d.get("creator_id")
+        d_cid = d.get("campaign_id")
 
-        if d_status in ("pending_review", "in_review"):
-            # Only allow creators who own the campaign or admins to view campaigns in 'pending_review' status
-            if is_admin or (is_creator and caller_id == d_creator_id):
-                filtered_docs.append(d)
-        elif d_status in ("draft", "rejected", "pending_approval", "cancelled", "paused"):
-            if is_admin or (is_creator and caller_id == d_creator_id):
-                filtered_docs.append(d)
-        else:
-            if is_editor_or_guest:
-                # Ensure strictly in ('active', 'published', 'approved')
-                # and explicitly exclude ('pending_review', 'in_review', 'draft', 'rejected')
-                if d_status in ALLOWED_EDITOR_STATUSES and d_status not in EXCLUDED_EDITOR_STATUSES:
-                    filtered_docs.append(d)
-            else:
-                filtered_docs.append(d)
+        if is_admin or (is_creator and caller_id and caller_id == d_creator_id):
+            filtered_docs.append(d)
+        elif enrolled and caller_id and d_cid in enrolled_set and d_status in ENROLLED_EDITOR_STATUSES:
+            filtered_docs.append(d)
+        elif d_status == "ACTIVE":
+            filtered_docs.append(d)
 
     docs = filtered_docs
     if not docs:
@@ -515,7 +490,7 @@ async def list_campaigns(
         try:
             creators_resp = (
                 supabase.table("users")
-                .select("user_id,name,avatar_url,username")
+                .select("user_id,name,display_name,avatar_url,username")
                 .in_("user_id", creator_ids)
                 .execute()
             )
@@ -538,24 +513,35 @@ async def list_campaigns(
             logger.warning(f"Failed to batch fetch participations in list_campaigns: {e}")
 
     campaign_ocv_map = defaultdict(float)
+    campaign_views_map = defaultdict(int)
+    campaign_clip_counts = Counter()
     if camp_ids:
         try:
             clips_resp = (
                 supabase.table("clips")
-                .select("campaign_id,ocv,is_deleted")
+                .select("campaign_id,ocv,views,is_deleted")
                 .in_("campaign_id", camp_ids)
-                .eq("is_deleted", False)
                 .execute()
             )
             for c in (clips_resp.data or []):
-                campaign_ocv_map[c["campaign_id"]] += float(c.get("ocv") or 0.0)
+                if _clip_is_deleted(c):
+                    continue
+                cid = c.get("campaign_id")
+                if not cid:
+                    continue
+                campaign_ocv_map[cid] += float(c.get("ocv") or 0.0)
+                campaign_views_map[cid] += int(c.get("views") or 0)
+                campaign_clip_counts[cid] += 1
         except Exception as e:
             logger.warning(f"Failed to batch fetch clips in list_campaigns: {e}")
 
     for d in docs:
+        cid = d["campaign_id"]
         d["creator"] = creators_map.get(d.get("creator_id"))
-        d["participant_count"] = part_counts.get(d["campaign_id"], 0)
-        enrich_campaign_ocv_metrics(d, override_total_ocv=campaign_ocv_map.get(d["campaign_id"], 0.0))
+        d["participant_count"] = part_counts.get(cid, 0)
+        d["clip_count"] = campaign_clip_counts.get(cid, 0)
+        d["total_views"] = campaign_views_map.get(cid, 0)
+        enrich_campaign_ocv_metrics(d, override_total_ocv=campaign_ocv_map.get(cid, 0.0))
 
     return docs
 
@@ -587,33 +573,50 @@ async def get_campaign(
     except Exception:
         pass
 
-    status = campaign.get("status", "DRAFT")
-    status_lower = str(status).strip().lower()
-    if status_lower in ("pending_review", "in_review", "draft", "pending_approval", "rejected", "cancelled", "paused"):
-        if caller_role != "ADMIN" and (caller_role != "CREATOR" or caller_id != campaign.get("creator_id")):
-            raise HTTPException(403, "Access denied")
+    participants = (
+        supabase.table("participations")
+        .select("participation_id,editor_id")
+        .eq("campaign_id", campaign["campaign_id"])
+        .execute()
+    )
+    part_rows = participants.data or []
+    is_enrolled_editor = bool(caller_id and any(p.get("editor_id") == caller_id for p in part_rows))
+
+    status_upper = str(campaign.get("status") or "DRAFT").strip().upper()
+    is_owner_creator = caller_role == "CREATOR" and caller_id == campaign.get("creator_id")
+    if caller_role == "ADMIN" or is_owner_creator:
+        pass
+    elif status_upper == "ACTIVE":
+        pass
+    elif status_upper in ("PENDING_REVIEW", "COMPLETED") and is_enrolled_editor:
+        pass
     else:
-        if caller_role == "EDITOR" or not caller_role:
-            if status_lower not in ("active", "published", "approved"):
-                raise HTTPException(403, "Access denied")
+        raise HTTPException(403, "Access denied")
 
     creator_resp = (
         supabase.table("users")
-        .select("user_id,name,avatar_url,username")
+        .select("user_id,name,display_name,avatar_url,username")
         .eq("user_id", campaign["creator_id"])
         .limit(1)
         .execute()
     )
     campaign["creator"] = clean_public_user(creator_resp.data[0]) if creator_resp.data else None
-    participants = (
-        supabase.table("participations")
-        .select("participation_id")
+    campaign["participant_count"] = len(part_rows)
+
+    c_clips_resp = (
+        supabase.table("clips")
+        .select("ocv,views,is_deleted")
         .eq("campaign_id", campaign["campaign_id"])
         .execute()
     )
-    campaign["participant_count"] = len(participants.data or [])
+    active_clips = [cl for cl in (c_clips_resp.data or []) if not _clip_is_deleted(cl)]
+    campaign["clip_count"] = len(active_clips)
+    campaign["total_views"] = sum(int(cl.get("views") or 0) for cl in active_clips)
 
-    enrich_campaign_ocv_metrics(campaign)
+    enrich_campaign_ocv_metrics(
+        campaign,
+        override_total_ocv=sum(float(cl.get("ocv") or 0.0) for cl in active_clips),
+    )
     return clean_doc(campaign)
 
 @router.post("/campaigns")
@@ -654,6 +657,8 @@ async def create_campaign(
             "editor_pool_pct": payload.editor_pool_pct,
             "performance_pool_pct": payload.performance_pool_pct,
             "bonus_pool_pct": payload.bonus_pool_pct,
+            "min_duration_days": payload.min_duration_days,
+            "early_close_penalty_pct": payload.early_close_penalty_pct,
             "clip_guidelines": payload.clip_guidelines,
             "source_video_urls": payload.source_video_urls,
             "status": "DRAFT",
@@ -726,6 +731,8 @@ async def update_campaign(
             "editor_pool_pct": payload.editor_pool_pct,
             "performance_pool_pct": payload.performance_pool_pct,
             "bonus_pool_pct": payload.bonus_pool_pct,
+            "min_duration_days": payload.min_duration_days,
+            "early_close_penalty_pct": payload.early_close_penalty_pct,
             "clip_guidelines": payload.clip_guidelines,
             "source_video_urls": payload.source_video_urls,
         }
@@ -785,6 +792,8 @@ async def clone_campaign(
         "editor_pool_pct": orig.get("editor_pool_pct") if orig.get("editor_pool_pct") is not None else 60.0,
         "performance_pool_pct": orig.get("performance_pool_pct") if orig.get("performance_pool_pct") is not None else 30.0,
         "bonus_pool_pct": orig.get("bonus_pool_pct") if orig.get("bonus_pool_pct") is not None else 10.0,
+        "min_duration_days": orig.get("min_duration_days") if orig.get("min_duration_days") is not None else 7,
+        "early_close_penalty_pct": orig.get("early_close_penalty_pct") if orig.get("early_close_penalty_pct") is not None else 20.0,
         "clip_guidelines": orig.get("clip_guidelines") or "",
         "source_video_urls": orig.get("source_video_urls") or [],
         "status": "DRAFT",
@@ -901,8 +910,7 @@ async def cancel_campaign(
             }).execute()
             
     supabase.table("campaigns").update({
-        "status": "DRAFT",
-        "escrow_order_id": "CANCELLED",
+        "status": "CANCELLED",
         "escrow_funded": False
     }).eq("campaign_id", campaign_id).execute()
     
@@ -1378,6 +1386,45 @@ def _recompute_editor_lifetime_points(editor_id: str) -> None:
     ).eq("user_id", editor_id).execute()
 
 
+def _sync_editor_participation_snapshot(
+    campaign_id: str,
+    editor_id: str,
+    latest_clip_url: Optional[str] = None,
+) -> None:
+    """Keep participation aggregate snapshot fields consistent across clip submissions and deletions."""
+    cls_resp = (
+        supabase.table("clips")
+        .select("clip_url,views,likes,comments,ocv,is_deleted,submitted_at")
+        .eq("campaign_id", campaign_id)
+        .eq("editor_id", editor_id)
+        .execute()
+    )
+    raw_cls = cls_resp.data if hasattr(cls_resp, "data") else (cls_resp.get("data") or [])
+    active_cls = [
+        cl for cl in (raw_cls or [])
+        if isinstance(cl, dict) and not _clip_is_deleted(cl)
+    ]
+    active_cls.sort(key=lambda cl: str(cl.get("submitted_at") or ""), reverse=True)
+
+    tot_views = sum(int(cl.get("views") or 0) for cl in active_cls)
+    tot_likes = sum(int(cl.get("likes") or 0) for cl in active_cls)
+    tot_comments = sum(int(cl.get("comments") or 0) for cl in active_cls)
+    tot_ocv = round(sum(float(cl.get("ocv") or 0.0) for cl in active_cls), 2)
+    agg_metrics = calculate_ocv_metrics(views=tot_views, likes=tot_likes, comments=tot_comments, shares=0)
+
+    resolved_url = latest_clip_url or (active_cls[0].get("clip_url") if active_cls else None)
+    supabase.table("participations").update({
+        "views": tot_views,
+        "likes": tot_likes,
+        "comments": tot_comments,
+        "engagement_rate": float(agg_metrics["engagement_rate"]),
+        "engagement_multiplier": float(agg_metrics["engagement_multiplier"]),
+        "ocv_earned": tot_ocv,
+        "clip_url": resolved_url,
+        "last_synced_at": now_iso(),
+    }).eq("campaign_id", campaign_id).eq("editor_id", editor_id).execute()
+
+
 async def _verify_and_persist_youtube_submission(
     *,
     campaign_id: str,
@@ -1386,7 +1433,7 @@ async def _verify_and_persist_youtube_submission(
     raw_url: str,
     channel_mismatch_detail: str,
     duplicate_detail: str,
-    sync_participation_snapshot: bool = False,
+    sync_participation_snapshot: bool = True,
 ) -> dict:
     user_verified_ids = _get_verified_youtube_channel_ids(user)
     if not user_verified_ids:
@@ -1508,17 +1555,11 @@ async def _verify_and_persist_youtube_submission(
     # idempotent and are repaired by the next metric sync.
     if sync_participation_snapshot:
         try:
-            supabase.table("participations").update({
-                "views": ocv_metrics["views"],
-                "likes": ocv_metrics["likes"],
-                "comments": ocv_metrics["comments"],
-                "engagement_rate": engagement_pct,
-                "engagement_multiplier": engagement_mult,
-                "ocv_earned": capped_earned_ocv,
-                "projected_payout_inr": capped_earned_ocv,
-                "clip_url": clip_url,
-                "last_synced_at": now_iso(),
-            }).eq("campaign_id", campaign_id).eq("editor_id", user["user_id"]).execute()
+            _sync_editor_participation_snapshot(
+                campaign_id=campaign_id,
+                editor_id=user["user_id"],
+                latest_clip_url=clip_url,
+            )
         except Exception as part_err:
             logger.warning(f"Failed to update participation metrics: {part_err}")
 
@@ -1753,7 +1794,7 @@ async def submit_clip(
             raw_url=payload.clip_url,
             channel_mismatch_detail="This clip belongs to a channel that is not verified on your profile.",
             duplicate_detail="This clip has already been submitted to this campaign.",
-            sync_participation_snapshot=False,
+            sync_participation_snapshot=True,
         )
 
     except HTTPException as http_exc:
@@ -1820,10 +1861,11 @@ async def delete_clip(
     campaign_id = clip_doc.get("campaign_id")
 
     if campaign_id:
-        c_resp = supabase.table("campaigns").select("status").eq("campaign_id", campaign_id).maybe_single().execute()
+        c_resp = supabase.table("campaigns").select("status, escrow_order_id").eq("campaign_id", campaign_id).maybe_single().execute()
         c_data = c_resp.data if hasattr(c_resp, "data") else c_resp.get("data")
-        if c_data and c_data.get("status") in ("COMPLETED", "CANCELLED") and user.get("role") != "ADMIN":
-            raise HTTPException(400, "Cannot delete clips from a finalized or cancelled campaign")
+        mapped_c = map_db_campaign(dict(c_data)) if c_data else None
+        if mapped_c and mapped_c.get("status") in ("PENDING_REVIEW", "COMPLETED", "CANCELLED") and user.get("role") != "ADMIN":
+            raise HTTPException(400, "Cannot delete clips from a campaign under review, finalized, or cancelled")
 
     now = datetime.now(timezone.utc).isoformat()
 
@@ -1836,23 +1878,11 @@ async def delete_clip(
 
     editor_id = clip_doc.get("editor_id")
     if campaign_id:
-        try:
-            active_cls_resp = (
-                supabase.table("clips")
-                .select("clip_url, is_deleted")
-                .eq("campaign_id", campaign_id)
-                .eq("editor_id", editor_id)
-                .execute()
-            )
-            raw_cls = active_cls_resp.data if hasattr(active_cls_resp, "data") else (active_cls_resp.get("data") or [])
-            active_cls = [cl for cl in (raw_cls or []) if not _clip_is_deleted(cl)]
-            new_clip_url = active_cls[0]["clip_url"] if active_cls else None
-
-            supabase.table("participations").update({
-                "clip_url": new_clip_url
-            }).eq("campaign_id", campaign_id).eq("editor_id", editor_id).execute()
-        except Exception as p_err:
-            logger.warning(f"Failed to update participation clip_url after clip delete: {p_err}")
+        if editor_id:
+            try:
+                _sync_editor_participation_snapshot(campaign_id=campaign_id, editor_id=editor_id)
+            except Exception as p_err:
+                logger.warning(f"Failed to update participation snapshot after clip delete: {p_err}")
 
         try:
             await recompute_campaign(campaign_id)
@@ -1977,7 +2007,7 @@ async def leaderboard_campaign(
             {
                 "editor": clean_public_user(editor) if editor else None,
                 "yt_channel": p.get("yt_channel"),
-                "total_points": p["total_points"],
+                "total_points": p.get("total_points", 0.0),
                 "total_ocv": round(total_ocv, 2),
                 "clips_submitted": len(clips),
                 "best_clip": {"points": best["points"], "views": best["views"]} if best else None,
@@ -1991,6 +2021,22 @@ async def leaderboard_campaign(
                 "paid_at": p.get("paid_at")
             }
         )
+
+    out.sort(
+        key=lambda row: (
+            -float(row.get("total_ocv") or 0.0),
+            -float(row.get("total_points") or 0.0),
+            str((row.get("editor") or {}).get("user_id") or ""),
+        )
+    )
+    rank_counter = 1
+    for entry in out:
+        if float(entry.get("total_ocv") or 0.0) > 0.0:
+            entry["rank"] = rank_counter
+            rank_counter += 1
+        else:
+            entry["rank"] = None
+
     return out
 
 @router.get("/leaderboard/lifetime")
@@ -2188,9 +2234,6 @@ async def dashboard(request: Request,
             logger.error(f"Error fetching dashboard data for user {user.get('user_id')}: {e}")
             raise HTTPException(500, "Failed to load dashboard data")
 
-        paid_earnings = sum(float(p.get("payout_amount") or 0.0) for p in parts if p.get("payout_status") == "COMPLETED")
-        pending_earnings = sum(float(p.get("payout_amount") or 0.0) for p in parts if p.get("payout_status") == "PENDING")
-
         camp_ids = [p["campaign_id"] for p in parts if p.get("campaign_id")]
         campaigns_map = {}
         camp_total_ocv_map: Dict[str, float] = defaultdict(float)
@@ -2277,7 +2320,7 @@ async def dashboard(request: Request,
             if status == "ACTIVE":
                 active_campaigns.append(item)
                 pending_earnings += estimated_payout
-            elif status in ("PENDING_REVIEW", "SETTLING"):
+            elif status == "PENDING_REVIEW":
                 pending_review_campaigns.append(item)
                 pending_earnings += estimated_payout
             elif status == "COMPLETED":
@@ -2287,9 +2330,13 @@ async def dashboard(request: Request,
                     total_earnings += actual_payout
                 else:
                     pending_earnings += actual_payout
-            else:
-                active_campaigns.append(item)
-                pending_earnings += estimated_payout
+
+        ranked_vals = [
+            int(p.get("rank"))
+            for p in parts
+            if p.get("rank") is not None and str(p.get("rank")).isdigit() and int(p.get("rank")) > 0
+        ]
+        tier_info = compute_tier_info(lifetime_ocv)
 
         return {
             "role": "EDITOR",
@@ -2297,8 +2344,10 @@ async def dashboard(request: Request,
                 "paid_earnings": round(total_earnings, 2),
                 "pending_earnings": round(pending_earnings, 2),
                 "lifetime_ocv": round(lifetime_ocv, 2),
+                "tier": tier_info["current"],
+                "tier_info": tier_info,
                 "campaigns_joined": len(parts),
-                "current_rank": min([int(p.get("rank")) for p in parts if p.get("rank") is not None and str(p.get("rank")).isdigit()] or [0]),
+                "current_rank": min(ranked_vals) if ranked_vals else None,
                 "wallet_balance": round(user.get("wallet_balance") or 0.0, 2),
                 "total_earnings": round(total_earnings, 2),
             },
@@ -2558,12 +2607,11 @@ async def talent(
     try:
         all_clips_resp = (
             supabase.table("clips")
-            .select("editor_id,views,retention_pct")
-            .eq("is_deleted", False)
+            .select("editor_id,views,retention_pct,ocv,is_deleted")
             .limit(10000)
             .execute()
         )
-        all_clips = all_clips_resp.data or []
+        all_clips = [cl for cl in (all_clips_resp.data or []) if not _clip_is_deleted(cl)]
     except Exception as e:
         logger.warning(f"Failed to bulk fetch clips in talent: {e}")
         all_clips = []
@@ -2594,6 +2642,7 @@ async def talent(
         clips = clips_by_user.get(uid, [])
 
         lifetime_views = sum(c.get("views", 0) for c in clips)
+        lifetime_ocv = round(sum(float(c.get("ocv") or 0.0) for c in clips), 2)
         avg_ret = (
             round(sum(c.get("retention_pct", 0) for c in clips) / len(clips), 2)
             if clips
@@ -2602,12 +2651,19 @@ async def talent(
         camps_completed = parts_count_by_user.get(uid, 0)
 
         lp = float(u.get("lifetime_points", 0))
-        t = _tier(lp)
+        t = _tier(lifetime_ocv)
+        elo_score = _elo(lifetime_ocv)
 
         if tier and t != tier:
             continue
-        if niche and niche.lower() not in (u.get("bio", "") or "").lower():
-            continue
+        if niche:
+            nq = niche.strip().lower()
+            bio_lower = (u.get("bio", "") or "").lower()
+            socials_obj = u.get("socials") if isinstance(u.get("socials"), dict) else {}
+            raw_niches = socials_obj.get("niches") if isinstance(socials_obj.get("niches"), list) else []
+            niches_match = any(nq in str(n).lower() for n in raw_niches)
+            if nq not in bio_lower and not niches_match:
+                continue
         if lifetime_views < min_lifetime_views:
             continue
         if avg_ret < min_retention:
@@ -2621,7 +2677,8 @@ async def talent(
                 "avatar_url": u.get("avatar_url"),
                 "bio": u.get("bio", ""),
                 "lifetime_points": lp,
-                "elo": _elo(lp),
+                "lifetime_ocv": lifetime_ocv,
+                "elo": elo_score,
                 "tier": t,
                 "lifetime_views": lifetime_views,
                 "lifetime_earnings": float(u.get("total_earnings", 0)),
