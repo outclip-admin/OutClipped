@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
-import { getCampaign, submitClip, listClips, syncCampaignMetrics, deleteClip } from "@/lib/api";
+import React, { useEffect, useState, useRef } from "react";
+import { useParams, useNavigate, Link } from "react-router-dom";
+import { getCampaign, submitClip, listClips, lbCampaign, syncCampaignMetrics, deleteClip } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { ArrowLeft, Plus, ExternalLink, Calendar, Eye, Award, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, ExternalLink, Calendar, Eye, Award, RefreshCw, Trash2, AlertCircle } from "lucide-react";
 import CelebrationAnimation from "@/components/CelebrationAnimation";
 
 const fmt = (n) => {
@@ -34,13 +34,15 @@ const getThumbnail = (clip) => {
   return `https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=400&q=80`;
 };
 
-const SubmitClipModal = ({ campaign, onClose, onDone }) => {
+export const SubmitClipModal = ({ campaign, onClose, onDone }) => {
   const [clipUrl, setClipUrl] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   const submit = async () => {
     if (!clipUrl.trim()) return;
     setBusy(true);
+    setError("");
     try {
       await submitClip({
         campaign_id: campaign.campaign_id,
@@ -62,7 +64,7 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
       } else if (e.message) {
         errMsg = e.message;
       }
-      alert(errMsg);
+      setError(errMsg);
     } finally {
       setBusy(false);
     }
@@ -78,13 +80,19 @@ const SubmitClipModal = ({ campaign, onClose, onDone }) => {
             <span className="font-mono text-[10px] tracking-[0.2em]">YOUTUBE SHORTS URL</span>
             <input
               value={clipUrl}
-              onChange={e => setClipUrl(e.target.value)}
+              onChange={e => { setClipUrl(e.target.value); if (error) setError(""); }}
               placeholder="https://youtube.com/shorts/..."
               className="w-full mt-1 p-3 border-2 border-black rounded-lg font-mono text-sm"
               data-testid="clip-url"
               autoFocus
             />
           </label>
+          {error && (
+            <div className="p-3 rounded-lg bg-red-50 border-2 border-red-500 text-red-700 font-mono text-xs flex items-start gap-2" data-testid="submit-clip-error">
+              <AlertCircle size={15} className="shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
         </div>
         <div className="mt-6 flex gap-3 justify-end">
           <button onClick={onClose} className="oc-btn oc-btn-ghost" data-testid="cancel-submit">Cancel</button>
@@ -103,28 +111,50 @@ export default function CampaignSubmissions() {
   const { user } = useAuth();
   const [c, setC] = useState(null);
   const [clips, setClips] = useState([]);
+  const [lb, setLb] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [showTimeout, setShowTimeout] = useState(false);
   const [loadError, setLoadError] = useState(null);
+  const [actionError, setActionError] = useState("");
   const [showSubmit, setShowSubmit] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState("");
   const [deletingId, setDeletingId] = useState(null);
 
-  const refresh = async () => {
+  const timer5000 = useRef(null);
+
+  const refresh = async (forceRefresh = false, showLoader = false) => {
+    if (timer5000.current) clearTimeout(timer5000.current);
+    if (showLoader) {
+      setLoading(true);
+      setShowTimeout(false);
+    }
     setLoadError(null);
+
+    timer5000.current = setTimeout(() => {
+      setShowTimeout(true);
+    }, 5000);
+
     try {
-      const [campaignData, clipsData] = await Promise.all([
-        getCampaign(id),
-        listClips({ campaign_id: id })
+      const [campaignData, clipsData, lbData] = await Promise.all([
+        getCampaign(id, { forceRefresh }),
+        listClips({ campaign_id: id }, { forceRefresh }),
+        lbCampaign(id, { forceRefresh })
       ]);
       setC(campaignData);
-      setClips(clipsData);
+      setClips(Array.isArray(clipsData) ? clipsData : []);
+      setLb(Array.isArray(lbData) ? lbData : []);
     } catch (e) {
       console.error("Failed to load submissions page data:", e);
       const detail = e.response?.data?.detail;
-      setLoadError(typeof detail === "string" ? detail : "Could not load campaign submissions.");
+      if (e?.response?.status === 401) {
+        setLoadError("Please sign in to view campaign submissions.");
+      } else {
+        setLoadError(typeof detail === "string" ? detail : "Could not load campaign submissions.");
+      }
     } finally {
+      if (timer5000.current) clearTimeout(timer5000.current);
       setLoading(false);
     }
   };
@@ -132,10 +162,11 @@ export default function CampaignSubmissions() {
   const handleSyncMetrics = async () => {
     setSyncing(true);
     setSyncMsg("");
+    setActionError("");
     try {
       const res = await syncCampaignMetrics(id);
       setSyncMsg(`Synced ${res.synced_clips_count || 0} clip(s)`);
-      await refresh();
+      await refresh(true, false);
     } catch (e) {
       console.error("Failed to sync metrics:", e);
       const detail = e.response?.data?.detail;
@@ -154,48 +185,64 @@ export default function CampaignSubmissions() {
       return;
     }
     setDeletingId(clipId);
+    setActionError("");
     try {
       await deleteClip(clipId);
-      await refresh();
+      await refresh(true, false);
     } catch (e) {
       console.error("Failed to delete clip:", e);
       const detail = e.response?.data?.detail;
-      alert(typeof detail === "string" ? detail : "Failed to delete submission.");
+      setActionError(typeof detail === "string" ? detail : "Failed to delete submission.");
     } finally {
       setDeletingId(null);
     }
   };
 
   useEffect(() => {
-    refresh();
+    refresh(false, true);
+    return () => {
+      if (timer5000.current) clearTimeout(timer5000.current);
+    };
   }, [id]);
 
-  if (loading) return <p className="font-mono text-sm oc-pulse p-10">LOADING SUBMISSIONS…</p>;
-  if (!c) {
+  if (loading) {
+    if (showTimeout) {
+      return (
+        <div className="oc-card text-center py-16 border-2 border-black max-w-xl mx-auto my-8 flex flex-col items-center justify-center animate-fade-in" data-testid="submissions-timeout">
+          <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
+          <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
+          <button onClick={() => refresh(true, true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        </div>
+      );
+    }
+    return <p className="font-mono text-sm oc-pulse p-10">LOADING SUBMISSIONS…</p>;
+  }
+  if (!c || loadError) {
     return (
       <div className="oc-card text-center py-14 border-2 border-black max-w-xl mx-auto my-8 space-y-4" data-testid="submissions-load-error">
+        <AlertCircle size={36} className="text-[#BF00FF] mx-auto" />
         <p className="font-display text-xl font-black text-black">{loadError || "Campaign not found."}</p>
         <div className="flex justify-center gap-3">
-          <button onClick={() => navigate("/app/campaigns")} className="oc-btn oc-btn-ghost text-xs">Back to Campaigns</button>
-          <button onClick={() => { setLoading(true); refresh(); }} className="oc-btn oc-btn-primary text-xs">Retry</button>
+          <Link to="/app/campaigns" className="oc-btn oc-btn-ghost text-xs">Back to Campaigns</Link>
+          <button onClick={() => refresh(true, true)} className="oc-btn oc-btn-primary text-xs">Retry</button>
         </div>
       </div>
     );
   }
 
-  // Filter My Clips
+  // Filter My Clips & verify enrollment before exposing clip submission CTA
   const myClips = user ? clips.filter(cl => cl.editor_id === user.user_id) : [];
+  const isParticipant = Boolean(
+    user && (
+      lb.some(r => r.editor?.user_id === user.user_id) ||
+      myClips.some(cl => !cl.is_deleted)
+    )
+  );
 
   // Sort Top Clips by OCV descending, excluding soft-deleted ones
   const topClips = [...clips]
     .filter(cl => !cl.is_deleted)
     .sort((a, b) => (b.ocv || 0) - (a.ocv || 0));
-
-  // Money Mapping Rule: 1 OCV = ₹1 --> Projected Earning (INR) = clipOcv
-  const getExpectedEarnings = (clipOcv, isDeleted) => {
-    if (isDeleted) return 0;
-    return clipOcv || 0;
-  };
 
   const getClipRank = (clipId) => {
     const idx = topClips.findIndex(cl => cl.clip_id === clipId);
@@ -206,9 +253,9 @@ export default function CampaignSubmissions() {
     <div data-testid="campaign-submissions-page" className="space-y-8 w-full max-w-full overflow-hidden">
       <header className="flex items-center justify-between flex-wrap gap-4">
         <div className="min-w-0 flex-1">
-          <button onClick={() => navigate(`/app/campaigns/${id}`)} className="font-mono text-xs tracking-[0.2em] flex items-center gap-1 mb-3" data-testid="back-btn">
+          <Link to={`/app/campaigns/${id}`} className="font-mono text-xs tracking-[0.2em] flex items-center gap-1 mb-3 w-fit" data-testid="back-btn">
             <ArrowLeft size={14}/> BACK TO CAMPAIGN
-          </button>
+          </Link>
           <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D] uppercase truncate max-w-xl" title={c.title}>{c.title}</p>
           <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Submissions</h1>
         </div>
@@ -234,21 +281,47 @@ export default function CampaignSubmissions() {
       </header>
 
 
-      {/* Submit New Clip Hero Box */}
-      {c.status === "ACTIVE" && user?.role === "EDITOR" && (
-        <div className="oc-card bg-[#2CFF05] text-black border-2 border-black flex flex-col md:flex-row items-center justify-between p-6 gap-4 w-full min-w-0" data-testid="submit-hero">
-          <div className="min-w-0 flex-1">
-            <h2 className="font-display text-2xl font-black">[ Submit New Clip ]</h2>
-            <p className="text-sm mt-1">Submit your verified YouTube Shorts link to fetch metrics automatically and earn rewards from the pool.</p>
+      {actionError && (
+        <div className="p-4 rounded-xl bg-red-50 border-2 border-red-500 text-red-700 font-mono text-xs flex items-center justify-between gap-3" data-testid="submissions-action-error">
+          <div className="flex items-center gap-2">
+            <AlertCircle size={16} className="shrink-0" />
+            <span>{actionError}</span>
           </div>
-          <button 
-            onClick={() => setShowSubmit(true)} 
-            className="oc-btn oc-btn-secondary whitespace-nowrap shrink-0"
-            data-testid="submit-hero-btn"
-          >
-            Submit Clip
-          </button>
+          <button onClick={() => setActionError("")} className="underline font-bold shrink-0">Dismiss</button>
         </div>
+      )}
+
+      {/* Submit New Clip Hero Box (only shown when editor has joined the active campaign) */}
+      {c.status === "ACTIVE" && user?.role === "EDITOR" && (
+        isParticipant ? (
+          <div className="oc-card bg-[#2CFF05] text-black border-2 border-black flex flex-col md:flex-row items-center justify-between p-6 gap-4 w-full min-w-0" data-testid="submit-hero">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-2xl font-black">[ Submit New Clip ]</h2>
+              <p className="text-sm mt-1">Submit your verified YouTube Shorts link to fetch metrics automatically and earn rewards from the pool.</p>
+            </div>
+            <button 
+              onClick={() => setShowSubmit(true)} 
+              className="oc-btn oc-btn-secondary whitespace-nowrap shrink-0"
+              data-testid="submit-hero-btn"
+            >
+              Submit Clip
+            </button>
+          </div>
+        ) : (
+          <div className="oc-card bg-[#FAF0FF] text-black border-2 border-black flex flex-col md:flex-row items-center justify-between p-6 gap-4 w-full min-w-0" data-testid="join-before-submit-banner">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-2xl font-black">Join this campaign to submit clips</h2>
+              <p className="text-sm mt-1 text-[#2D2D2D]">Connect a verified YouTube channel on the campaign page before submitting Shorts.</p>
+            </div>
+            <Link
+              to={`/app/campaigns/${id}`}
+              className="oc-btn oc-btn-primary whitespace-nowrap shrink-0"
+              data-testid="go-join-campaign-btn"
+            >
+              Go to Campaign
+            </Link>
+          </div>
+        )
       )}
 
       {/* Grid for My Clips & Top Clips */}
@@ -338,8 +411,8 @@ export default function CampaignSubmissions() {
                           <p className="font-display font-black text-xs md:text-sm">{fmtOcv(cl.ocv)}</p>
                         </div>
                         <div className="w-1/2 sm:w-1/3 md:w-1/6">
-                          <p className="font-mono text-[9px] text-gray-500">PROJECTED</p>
-                          <p className="font-display font-black text-xs md:text-sm text-[#2CFF05] bg-black px-1.5 py-0.5 rounded inline-block">₹{fmt(getExpectedEarnings(cl.ocv, cl.is_deleted))}</p>
+                          <p className="font-mono text-[9px] text-gray-500">ENGAGEMENT</p>
+                          <p className="font-display font-black text-xs md:text-sm">{Number(cl.engagement_pct || 0).toFixed(1)}%</p>
                         </div>
                         <div className="w-1/2 sm:w-1/3 md:w-1/6">
                           <p className="font-mono text-[9px] text-gray-500">RANK</p>
@@ -423,13 +496,13 @@ export default function CampaignSubmissions() {
                     </div>
                     
                     <div className="text-right shrink-0 w-full sm:w-auto flex sm:flex-col justify-between sm:justify-center border-t sm:border-t-0 pt-2 sm:pt-0 border-black/10 sm:min-w-[110px]">
-                      <p className="font-mono text-[9px] text-gray-500 hidden sm:block">PROJECTED EARNING</p>
-                      <span className="font-mono text-[10px] text-gray-500 sm:hidden">PROJECTED EARNING</span>
+                      <p className="font-mono text-[9px] text-gray-500 hidden sm:block">VERIFIED OCV</p>
+                      <span className="font-mono text-[10px] text-gray-500 sm:hidden">VERIFIED OCV</span>
                       <p className="font-display font-black text-sm md:text-base text-[#2CFF05] bg-black px-2 py-0.5 rounded inline-block text-center mt-0.5 shadow-[1px_1px_0px_0px_rgba(0,0,0,1)] border border-black">
-                        ₹{fmt(getExpectedEarnings(cl.ocv, cl.is_deleted))}
+                        {fmtOcv(cl.ocv)} OCV
                       </p>
                       <p className="font-mono text-[10px] text-gray-500 mt-1 font-bold">
-                        {fmtOcv(cl.ocv)} OCV
+                        {Number(cl.engagement_pct || 0).toFixed(1)}% ENG
                       </p>
                     </div>
                   </div>
@@ -440,14 +513,14 @@ export default function CampaignSubmissions() {
         </div>
       </div>
 
-      {showSubmit && (
+      {showSubmit && isParticipant && (
         <SubmitClipModal 
           campaign={c} 
           onClose={() => setShowSubmit(false)} 
           onDone={async () => { 
             setShowSubmit(false); 
             setShowCelebration(true);
-            await refresh(); 
+            await refresh(true, false); 
           }} 
         />
       )}

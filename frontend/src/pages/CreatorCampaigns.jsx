@@ -18,10 +18,12 @@ export default function CreatorCampaigns() {
   const [loading, setLoading] = useState(true);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
+  const [actionError, setActionError] = useState("");
+  const [cloningId, setCloningId] = useState(null);
 
   const timer5000 = useRef(null);
 
-  const load = () => {
+  const load = (forceRefresh = false) => {
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
@@ -30,7 +32,7 @@ export default function CreatorCampaigns() {
 
     timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
 
-    listCampaigns({ mine: true })
+    listCampaigns({ mine: true }, { forceRefresh })
       .then(setItems)
       .catch(err => {
         console.error(err);
@@ -50,13 +52,24 @@ export default function CreatorCampaigns() {
   }, []);
 
   const active = items.filter(c => c.status === "ACTIVE");
-  const totalBudget = items.filter(c => ["PENDING_PAYMENT", "ACTIVE", "COMPLETED"].includes(c.status)).reduce((s, c) => s + (c.bounty_pool || 0), 0);
+  const totalBudget = items.filter(c => ["AWAITING_FUNDING", "PENDING_APPROVAL", "ACTIVE", "PENDING_REVIEW", "COMPLETED"].includes(c.status)).reduce((s, c) => s + (c.bounty_pool || 0), 0);
   const totalEditors = items.reduce((s, c) => s + (c.participant_count || 0), 0);
   const totalViews = items.reduce((s, c) => s + (c.total_views || 0), 0);
 
   const handleClone = async (id) => {
-    const c = await cloneCampaign(id);
-    navigate(`/app/campaigns/${c.campaign_id}`);
+    if (cloningId) return;
+    setCloningId(id);
+    setActionError("");
+    try {
+      const c = await cloneCampaign(id);
+      navigate(`/app/campaigns/${c.campaign_id}`);
+    } catch (err) {
+      console.error("Clone campaign failed:", err);
+      const detail = err?.response?.data?.detail;
+      setActionError(typeof detail === "string" ? detail : "Failed to clone campaign. Please try again.");
+    } finally {
+      setCloningId(null);
+    }
   };
 
   if (loading) {
@@ -65,7 +78,7 @@ export default function CreatorCampaigns() {
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="creator-campaigns-timeout">
           <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
           <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
-          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
         </div>
       );
     }
@@ -91,7 +104,7 @@ export default function CreatorCampaigns() {
       <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="creator-campaigns-error">
         <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
         <p className="font-display text-lg font-black text-black">{error}</p>
-        <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
       </div>
     );
   }
@@ -107,6 +120,16 @@ export default function CreatorCampaigns() {
           <Plus size={16}/> Create Campaign
         </button>
       </header>
+
+      {actionError && (
+        <div className="mb-6 p-4 rounded-xl bg-red-50 border-2 border-red-500 text-red-700 font-mono text-xs flex items-center justify-between gap-3" data-testid="creator-campaigns-action-error">
+          <div className="flex items-center gap-2">
+            <AlertCircle size={16} className="shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button onClick={() => setActionError("")} className="underline font-bold shrink-0">Dismiss</button>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8" data-testid="campaign-stats">
         <Metric icon={Megaphone}   label="Active Campaigns" value={active.length} />
@@ -126,7 +149,7 @@ export default function CreatorCampaigns() {
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-5">
-          {items.map(c => <CreatorCampaignCard key={c.campaign_id} c={c} onClone={handleClone} navigate={navigate} />)}
+          {items.map(c => <CreatorCampaignCard key={c.campaign_id} c={c} onClone={handleClone} cloning={cloningId === c.campaign_id} navigate={navigate} />)}
         </div>
       )}
     </div>
@@ -141,26 +164,38 @@ const Metric = ({ icon: Icon, label, value }) => (
   </div>
 );
 
-const CreatorCampaignCard = ({ c, onClone, navigate }) => {
-  const status = c.status;
-  const sBg = status === "ACTIVE" ? "#2CFF05" : status === "PENDING_PAYMENT" ? "#BF00FF" :
-              status === "COMPLETED" ? "#000" : "#2D2D2D";
-  const sFg = status === "ACTIVE" ? "#000" : "#fff";
-  const target = c.target_ocv || Math.max(1, (c.bounty_pool || 0) * 10.0);
-  const progress = c.progress_percentage !== undefined ? c.progress_percentage : Math.min(100, ((c.current_ocv || c.total_ocv || 0) / target) * 100);
+const STATUS_STYLE = {
+  ACTIVE: { bg: "#2CFF05", fg: "#000" },
+  AWAITING_FUNDING: { bg: "#BF00FF", fg: "#fff" },
+  PENDING_APPROVAL: { bg: "#E5A93C", fg: "#000" },
+  PENDING_REVIEW: { bg: "#E5A93C", fg: "#000" },
+  PAUSED: { bg: "#737373", fg: "#fff" },
+  COMPLETED: { bg: "#000", fg: "#2CFF05" },
+  CANCELLED: { bg: "#FF0000", fg: "#fff" },
+  REJECTED: { bg: "#FF0000", fg: "#fff" },
+  DRAFT: { bg: "#2D2D2D", fg: "#fff" },
+};
+
+const CreatorCampaignCard = ({ c, onClone, cloning, navigate }) => {
+  const status = c.status || "DRAFT";
+  const sc = STATUS_STYLE[status] || STATUS_STYLE.DRAFT;
+  const currentOcv = Number(c.total_ocv ?? c.current_ocv ?? 0);
+  const target = Number(c.target_ocv ?? 0);
+  const progress = Number(c.progress_percentage ?? 0);
+  const ocvVal = Number(c.ocv_value ?? 0);
 
   return (
     <div className="oc-card w-full max-w-full overflow-hidden flex flex-col justify-between" data-testid={`creator-camp-${c.campaign_id}`}>
       <div>
         <div className="flex items-start justify-between mb-3 gap-2 flex-wrap">
-          <span className="oc-chip shrink-0" style={{ background: sBg, color: sFg }}>{status.replace("_", " ")}</span>
+          <span className="oc-chip shrink-0" style={{ background: sc.bg, color: sc.fg }}>{status.replace(/_/g, " ")}</span>
           <span className="oc-chip shrink-0" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
         </div>
         <h3 className="font-display text-xl font-black leading-tight break-words [overflow-wrap:anywhere] line-clamp-2" title={c.title}>{c.title}</h3>
 
         <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <Stat label="BUDGET" value={`₹${fmt(c.bounty_pool)}`} />
-          <Stat label="OCV" value={fmtOcv(c.current_ocv || c.total_ocv || 0)} />
+          <Stat label="OCV" value={fmtOcv(currentOcv)} />
           <Stat label="EDITORS" value={c.participant_count || 0} />
         </div>
       </div>
@@ -174,35 +209,25 @@ const CreatorCampaignCard = ({ c, onClone, navigate }) => {
           <div className="h-full transition-all" style={{ width: `${progress}%`, background: "linear-gradient(90deg, #2CFF05, #BF00FF)" }} />
         </div>
         <div className="flex items-center justify-between mt-1 text-[10px] font-mono text-[#2D2D2D]">
-          <span>{fmt(c.current_ocv || c.total_ocv || 0)} / {fmt(target)} OCV</span>
+          <span>{fmt(currentOcv)} / {fmt(target)} OCV</span>
         </div>
       </div>
 
-      {/* OCV Conversion Card — dynamic per-campaign rate */}
-      {(() => {
-        const ocvVal = target > 0 ? (c.bounty_pool || 0) / target : null;
-        if (!ocvVal) return null;
-        const per1000 = (ocvVal * 1000).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-        const per10   = (ocvVal * 10).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-        return (
-          <div className="mt-3 p-3 bg-gray-50 border border-black rounded-lg flex items-center justify-between text-[11px] font-mono text-black">
-            <span className="font-bold">OCV ➔ MONEY</span>
-            <div className="flex gap-4">
-              <span>1,000 OCV = ₹{per1000}</span>
-              <span>10 OCV = ₹{per10}</span>
-            </div>
-          </div>
-        );
-      })()}
+      {ocvVal > 0 && (
+        <div className="mt-3 p-3 bg-gray-50 border border-black rounded-lg flex items-center justify-between text-[11px] font-mono text-black">
+          <span className="font-bold">TARGET OCV RATE</span>
+          <span>₹{ocvVal.toFixed(2)} / OCV (proportional pool share)</span>
+        </div>
+      )}
 
       <div className="mt-5 flex items-center justify-between border-t-2 border-black pt-4">
         <div className="font-mono text-[10px] text-[#2D2D2D]">
           {status === "COMPLETED" ? "ENDED" : ""}
         </div>
         <div className="flex gap-2">
-          <button onClick={() => onClone(c.campaign_id)} className="oc-btn oc-btn-ghost px-3 py-1.5 text-xs"
+          <button onClick={() => onClone(c.campaign_id)} disabled={cloning} className="oc-btn oc-btn-ghost px-3 py-1.5 text-xs"
                   data-testid={`clone-${c.campaign_id}`}>
-            <Copy size={12}/> Clone
+            <Copy size={12}/> {cloning ? "Cloning…" : "Clone"}
           </button>
           <button onClick={() => navigate(`/app/campaigns/${c.campaign_id}`)}
                   className="oc-btn oc-btn-primary px-3 py-1.5 text-xs"

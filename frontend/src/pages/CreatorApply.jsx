@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
-import { submitCreatorApplication, redirectToGoogleLogin, openGoogleLoginPopup } from "@/lib/api";
+import { Link, useNavigate } from "react-router-dom";
+import { submitCreatorApplication, openGoogleLoginPopup } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { PartyPopper, Home, CheckCircle2 } from "lucide-react";
 
@@ -73,6 +74,7 @@ function PopperAnimation() {
 
 export default function CreatorApply() {
   const { user, setUser, refresh } = useAuth();
+  const navigate = useNavigate();
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -102,7 +104,7 @@ export default function CreatorApply() {
     }
   }, [user]);
 
-  const handleGooglePopup = () => {
+  const handleGooglePopup = (redirectIfApproved = false) => {
     setGoogleLoading(true);
     setGoogleAuthError("");
     openGoogleLoginPopup(
@@ -116,6 +118,9 @@ export default function CreatorApply() {
             name: prev.name || loggedInUser.name || "",
           }));
           if (refresh) refresh();
+          if (redirectIfApproved && (loggedInUser.role === "CREATOR" || loggedInUser.role === "ADMIN")) {
+            navigate("/app/dashboard", { replace: true });
+          }
         }
       },
       (err) => {
@@ -126,7 +131,7 @@ export default function CreatorApply() {
   };
 
   const login = () => {
-    handleGooglePopup();
+    handleGooglePopup(true);
   };
 
   const handleSubmit = async (e) => {
@@ -163,13 +168,13 @@ export default function CreatorApply() {
             Thank you for applying. We've received your details and our team will review your application shortly.
           </p>
 
-          <a
-            href="/"
+          <Link
+            to="/"
             className="oc-btn oc-btn-primary w-full justify-center relative z-20"
             data-testid="return-home-btn"
           >
             Return Home <Home size={16} />
-          </a>
+          </Link>
         </div>
       </div>
     );
@@ -178,9 +183,9 @@ export default function CreatorApply() {
   return (
     <div className="min-h-screen bg-black text-white py-8 sm:py-12 px-4 sm:px-6" data-testid="creator-apply-page">
       <div className="max-w-xl mx-auto">
-        <a href="/" className="font-mono text-xs tracking-[0.2em] text-[#2D2D2D] hover:text-[#2CFF05] mb-8 inline-block" data-testid="back-to-home">
+        <Link to="/" className="font-mono text-xs tracking-[0.2em] text-[#2D2D2D] hover:text-[#2CFF05] mb-8 inline-block" data-testid="back-to-home">
           ← BACK TO HOME
-        </a>
+        </Link>
         <h1 className="font-display text-4xl md:text-5xl font-black mb-2">Apply as Creator</h1>
         <p className="text-gray-400 mb-6">Join the merit-based bounty marketplace and start sourcing the best clips for your content.</p>
         
@@ -226,7 +231,7 @@ export default function CreatorApply() {
                 />
                 <button
                   type="button"
-                  onClick={handleGooglePopup}
+                  onClick={() => handleGooglePopup(false)}
                   disabled={googleLoading}
                   className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white text-black font-semibold text-xs border-2 border-black hover:bg-gray-100 active:scale-[0.98] transition-all shadow-sm flex-shrink-0 cursor-pointer disabled:opacity-60"
                   data-testid="google-signin-popup-btn"

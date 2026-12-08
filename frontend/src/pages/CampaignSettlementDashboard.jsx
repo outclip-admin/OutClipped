@@ -72,6 +72,7 @@ export default function CampaignSettlementDashboard() {
 
   // Rejection modal state
   const [rejectingEditorId, setRejectingEditorId] = useState(null);
+  const [rejectingClipId, setRejectingClipId] = useState(null);
   const [selectedReason, setSelectedReason] = useState("");
   const [customReason, setCustomReason] = useState("");
 
@@ -95,11 +96,11 @@ export default function CampaignSettlementDashboard() {
     }
   }, [selectedCampId, activeTab]);
 
-  const loadCampaigns = async () => {
+  const loadCampaigns = async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await adminListSettlements();
+      const data = await adminListSettlements({ forceRefresh });
       setCampaigns(data);
     } catch (err) {
       console.error(err);
@@ -109,11 +110,11 @@ export default function CampaignSettlementDashboard() {
     }
   };
 
-  const loadReports = async () => {
+  const loadReports = async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await adminListSettlementReports();
+      const data = await adminListSettlementReports({ forceRefresh });
       setReports(data);
     } catch (err) {
       console.error(err);
@@ -123,12 +124,12 @@ export default function CampaignSettlementDashboard() {
     }
   };
 
-  const loadWorkspace = async (campaignId) => {
+  const loadWorkspace = async (campaignId, forceRefresh = false) => {
     setLoading(true);
     setError(null);
     setExpandedEditors({});
     try {
-      const data = await adminGetSettlementWorkspace(campaignId);
+      const data = await adminGetSettlementWorkspace(campaignId, { forceRefresh });
       setWorkspace(data);
     } catch (err) {
       console.error(err);
@@ -161,7 +162,7 @@ export default function CampaignSettlementDashboard() {
     setBusy(true);
     try {
       await adminReviewEditor(selectedCampId, editorId, "APPROVED");
-      await loadWorkspace(selectedCampId);
+      await loadWorkspace(selectedCampId, true);
     } catch (err) {
       console.error(err);
       alert("Failed to approve editor.");
@@ -175,7 +176,7 @@ export default function CampaignSettlementDashboard() {
     setBusy(true);
     try {
       await adminReviewClip(selectedCampId, clipId, "APPROVED");
-      await loadWorkspace(selectedCampId);
+      await loadWorkspace(selectedCampId, true);
     } catch (err) {
       console.error(err);
       alert("Failed to approve clip.");
@@ -198,6 +199,13 @@ export default function CampaignSettlementDashboard() {
     setCustomReason("");
   };
 
+  const closeRejectModal = () => {
+    setRejectingEditorId(null);
+    setRejectingClipId(null);
+    setSelectedReason("");
+    setCustomReason("");
+  };
+
   const handleRejectConfirm = async () => {
     if (!selectedReason) {
       alert("Please select a reason for rejection.");
@@ -213,12 +221,11 @@ export default function CampaignSettlementDashboard() {
     try {
       if (rejectingClipId) {
         await adminReviewClip(selectedCampId, rejectingClipId, "REJECTED", finalReason);
-        setRejectingClipId(null);
       } else if (rejectingEditorId) {
         await adminReviewEditor(selectedCampId, rejectingEditorId, "REJECTED", finalReason);
-        setRejectingEditorId(null);
       }
-      await loadWorkspace(selectedCampId);
+      closeRejectModal();
+      await loadWorkspace(selectedCampId, true);
     } catch (err) {
       console.error(err);
       alert("Failed to record rejection.");
@@ -260,7 +267,7 @@ export default function CampaignSettlementDashboard() {
         <div>
           <h3 className="font-bold">Error</h3>
           <p className="text-sm mt-1">{error}</p>
-          <button onClick={() => selectedCampId ? loadWorkspace(selectedCampId) : (activeTab === "PENDING" ? loadCampaigns() : loadReports())} className="mt-3 oc-btn oc-btn-secondary text-xs">
+          <button onClick={() => selectedCampId ? loadWorkspace(selectedCampId, true) : (activeTab === "PENDING" ? loadCampaigns(true) : loadReports(true))} className="mt-3 oc-btn oc-btn-secondary text-xs">
             Retry
           </button>
         </div>
@@ -707,11 +714,17 @@ export default function CampaignSettlementDashboard() {
         </div>
 
         {/* REJECTION MODAL */}
-        {rejectingEditorId && (
+        {(rejectingEditorId || rejectingClipId) && (
           <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="rejection-modal">
             <div className="bg-white text-black w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border-4 border-black p-6 relative shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
-              <h2 className="font-display text-2xl font-black mb-1">Reject Editor Contribution</h2>
-              <p className="text-xs text-gray-500 mb-4">Select a reason to record this rejection and block editor payout.</p>
+              <h2 className="font-display text-2xl font-black mb-1">
+                {rejectingClipId ? "Reject Submitted Clip" : "Reject Editor Contribution"}
+              </h2>
+              <p className="text-xs text-gray-500 mb-4">
+                {rejectingClipId
+                  ? "Select a reason to reject this clip and exclude its OCV from settlement."
+                  : "Select a reason to record this rejection and block editor payout."}
+              </p>
               
               <div className="space-y-4">
                 <div>
@@ -745,7 +758,7 @@ export default function CampaignSettlementDashboard() {
 
                 <div className="flex gap-3 justify-end pt-2">
                   <button 
-                    onClick={() => setRejectingEditorId(null)} 
+                    onClick={closeRejectModal} 
                     disabled={busy} 
                     className="oc-btn oc-btn-ghost flex-1 text-black font-bold border-2 border-black"
                     data-testid="cancel-reject-btn"

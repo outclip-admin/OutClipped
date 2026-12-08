@@ -1,21 +1,19 @@
 import React, { useEffect, useState, useRef } from "react";
 import { listCampaigns, lbLifetime } from "@/lib/api";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Users, Plus, AlertCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import AuthModal from "@/components/AuthModal";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 
-// Client-side safety filter: ensure editors strictly only see active, published, or approved campaigns
-const isVisibleCampaignForEditor = (c) => {
+const isVisibleCampaignForEditor = (c, isEnrolledTab = false) => {
   if (!c || !c.status) return false;
-  const s = String(c.status).trim().toLowerCase();
-  // Explicitly exclude pending_review, in_review, draft, rejected, etc.
-  if (s === "pending_review" || s === "in_review" || s === "draft" || s === "rejected" || s === "pending_approval") {
-    return false;
+  const s = String(c.status).trim().toUpperCase();
+  if (isEnrolledTab) {
+    return ["ACTIVE", "PENDING_REVIEW", "COMPLETED"].includes(s);
   }
-  return ["active", "published", "approved"].includes(s);
+  return s === "ACTIVE";
 };
 
 export default function Campaigns() {
@@ -38,10 +36,11 @@ export default function Campaigns() {
     activeBountyPools: 0,
     topEarners: [],
   });
+  const [topEarnersLoading, setTopEarnersLoading] = useState(true);
 
   const timer5000 = useRef(null);
 
-  const load = () => {
+  const load = (forceRefresh = false) => {
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
@@ -53,18 +52,23 @@ export default function Campaigns() {
     }, 5000);
 
     const params = {};
-    if (editorTab === "ENROLLED") params.enrolled = true;
+    const isEnrolledTab = editorTab === "ENROLLED";
+    if (isEnrolledTab) params.enrolled = true;
 
-    listCampaigns(params)
+    listCampaigns(params, { forceRefresh })
       .then((data) => {
         const raw = Array.isArray(data) ? data : [];
         const isPrivileged = user?.role === "ADMIN" || user?.role === "CREATOR";
-        const filtered = isPrivileged ? raw : raw.filter(isVisibleCampaignForEditor);
+        const filtered = isPrivileged ? raw : raw.filter((c) => isVisibleCampaignForEditor(c, isEnrolledTab));
         setItems(filtered);
       })
       .catch(err => {
         console.warn("[Campaigns] Load failed:", err?.message || err);
-        setError("Failed to load campaigns. Please try again.");
+        if (err?.response?.status === 401) {
+          setError("Please sign in to browse active campaigns.");
+        } else {
+          setError("Failed to load campaigns. Please try again.");
+        }
       })
       .finally(() => {
         if (timer5000.current) clearTimeout(timer5000.current);
@@ -84,7 +88,7 @@ export default function Campaigns() {
     listCampaigns({ status: "ACTIVE" })
       .then(camps => {
         const poolSum = (camps || [])
-          .filter(isVisibleCampaignForEditor)
+          .filter((c) => isVisibleCampaignForEditor(c, false))
           .reduce((acc, c) => acc + Number(c.bounty_pool || 0), 0);
         setPlatformStats(prev => ({ ...prev, activeBountyPools: poolSum }));
       })
@@ -92,6 +96,7 @@ export default function Campaigns() {
         console.warn("[Campaigns] Failed to fetch active campaigns for stats:", err?.message || err);
       });
 
+    setTopEarnersLoading(true);
     lbLifetime()
       .then(data => {
         const rankings = data?.rankings || data || [];
@@ -105,6 +110,9 @@ export default function Campaigns() {
       })
       .catch((err) => {
         console.warn("[Campaigns] Failed to fetch lifetime leaderboard for stats:", err?.message || err);
+      })
+      .finally(() => {
+        setTopEarnersLoading(false);
       });
   }, []);
 
@@ -152,7 +160,9 @@ export default function Campaigns() {
         <div className="oc-card bg-white border-2 border-black rounded-2xl p-5 text-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] flex flex-col justify-between">
           <span className="font-mono text-[9px] tracking-[0.25em] uppercase font-bold text-neutral-500">TOP EARNERS (LIFETIME)</span>
           <div className="mt-2 space-y-1">
-            {platformStats.topEarners.length > 0 ? (
+            {topEarnersLoading ? (
+              <p className="text-xs font-mono text-neutral-500">Loading top clippers...</p>
+            ) : platformStats.topEarners.length > 0 ? (
               platformStats.topEarners.map((e, idx) => (
                 <div key={idx} className="flex items-center justify-between text-xs font-mono">
                   <span className="truncate max-w-[150px] text-neutral-900 font-medium">#{e.rank} @{e.username}</span>
@@ -160,7 +170,7 @@ export default function Campaigns() {
                 </div>
               ))
             ) : (
-              <p className="text-xs font-mono text-neutral-500">Loading top clippers...</p>
+              <p className="text-xs font-mono text-neutral-500" data-testid="empty-top-earners">No ranked clippers yet.</p>
             )}
           </div>
         </div>
@@ -182,7 +192,7 @@ export default function Campaigns() {
           <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="campaigns-timeout">
             <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
             <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
-            <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+            <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
           </div>
         ) : (
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5 animate-fade-in" data-testid="campaigns-skeleton">
@@ -214,11 +224,12 @@ export default function Campaigns() {
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="campaigns-error">
           <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
           <p className="font-display text-lg font-black text-black">{error}</p>
-          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
         </div>
       ) : (() => {
         const isPrivileged = user?.role === "ADMIN" || user?.role === "CREATOR";
-        const displayedItems = isPrivileged ? items : items.filter(isVisibleCampaignForEditor);
+        const isEnrolledTab = editorTab === "ENROLLED";
+        const displayedItems = isPrivileged ? items : items.filter((c) => isVisibleCampaignForEditor(c, isEnrolledTab));
         return displayedItems.length === 0 ? (
           <div className="oc-card text-center py-16" data-testid="empty-state">
             <p className="font-mono text-xs tracking-[0.2em]">
@@ -244,11 +255,14 @@ export default function Campaigns() {
 
 const statusColor = (s) => ({
   ACTIVE: { bg: "#2CFF05", fg: "#000" },
+  PENDING_APPROVAL: { bg: "#E5A93C", fg: "#000" },
   AWAITING_FUNDING: { bg: "#BF00FF", fg: "#fff" },
+  PAUSED: { bg: "#737373", fg: "#fff" },
+  PENDING_REVIEW: { bg: "#E5A93C", fg: "#000" },
   DRAFT: { bg: "#2D2D2D", fg: "#fff" },
-  SETTLING: { bg: "#FF9900", fg: "#000" },
   COMPLETED: { bg: "#000", fg: "#2CFF05" },
   CANCELLED: { bg: "#FF0000", fg: "#fff" },
+  REJECTED: { bg: "#FF0000", fg: "#fff" },
 })[s] || { bg: "#000", fg: "#fff" };
 
 const CampaignCard = ({ c }) => {
@@ -256,7 +270,7 @@ const CampaignCard = ({ c }) => {
   const progress = c.progress_percentage !== undefined ? c.progress_percentage : 0;
 
   return (
-    <a href={`/campaigns/${c.campaign_id}`} className="oc-card hover:translate-y-[-3px] transition-all block w-full max-w-full overflow-hidden flex flex-col justify-between h-full min-w-0" data-testid={`camp-card-${c.campaign_id}`}>
+    <Link to={`/app/campaigns/${c.campaign_id}`} className="oc-card hover:translate-y-[-3px] transition-all block w-full max-w-full overflow-hidden flex flex-col justify-between h-full min-w-0" data-testid={`camp-card-${c.campaign_id}`}>
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <span className="oc-chip shrink-0" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
@@ -298,7 +312,7 @@ const CampaignCard = ({ c }) => {
           </div>
           <div className="min-w-0">
             <span className="text-gray-500 block text-[9px] tracking-wider uppercase truncate">TARGET OCV</span>
-            <span className="font-bold text-black truncate block">{fmt(c.target_ocv || (c.bounty_pool * 10))}</span>
+            <span className="font-bold text-black truncate block">{fmt(c.target_ocv ?? 0)}</span>
           </div>
         </div>
       </div>
@@ -307,6 +321,6 @@ const CampaignCard = ({ c }) => {
         <span className="flex items-center gap-1 min-w-0"><Users size={12} className="shrink-0"/> <span className="truncate">{c.participant_count || 0} clippers</span></span>
         <span className="text-[#BF00FF] shrink-0 font-bold">VIEW →</span>
       </div>
-    </a>
+    </Link>
   );
 };

@@ -7,12 +7,15 @@ const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 export default function PendingCampaigns() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [busyId, setBusyId] = useState(null);
 
-  const load = () => {
+  const load = (forceRefresh = false) => {
     setLoading(true);
-    adminGetPendingCampaigns()
-      .then(setItems)
+    setError(null);
+    adminGetPendingCampaigns({ forceRefresh })
+      .then((res) => setItems(Array.isArray(res) ? res : []))
+      .catch(() => setError("Failed to load pending campaigns."))
       .finally(() => setLoading(false));
   };
 
@@ -24,7 +27,7 @@ export default function PendingCampaigns() {
     setBusyId(id);
     try {
       await adminApprovalDecision(id, decision);
-      load();
+      load(true);
     } catch (e) {
       alert(e.response?.data?.detail || "Action failed");
     } finally {
@@ -43,6 +46,11 @@ export default function PendingCampaigns() {
 
       {loading ? (
         <p className="font-mono text-sm oc-pulse">LOADING PENDING CAMPAIGNS…</p>
+      ) : error ? (
+        <div className="oc-card text-center py-14 border-2 border-black" data-testid="pending-error">
+          <p className="font-display text-lg font-black text-black">{error}</p>
+          <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4 text-xs">Retry</button>
+        </div>
       ) : items.length === 0 ? (
         <div className="oc-card text-center py-20" data-testid="empty-pending">
           <Megaphone size={40} className="mx-auto text-[#2D2D2D]" />
@@ -75,7 +83,7 @@ export default function PendingCampaigns() {
                   </td>
                   <td className="py-4 text-center">
                     <span className="px-3 py-1 text-xs font-semibold rounded-full bg-amber-100 text-amber-700 border border-amber-200 shrink-0 whitespace-nowrap">
-                      Pending Approval
+                      {c.status === "AWAITING_FUNDING" ? "Awaiting Funding" : "Pending Approval"}
                     </span>
                   </td>
                   <td className="py-4 text-right shrink-0">

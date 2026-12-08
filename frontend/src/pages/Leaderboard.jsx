@@ -16,7 +16,7 @@ export default function Leaderboard() {
   
   const timer5000 = useRef(null);
 
-  const load = () => {
+  const load = (forceRefresh = false) => {
     // Clear existing timers
     if (timer5000.current) clearTimeout(timer5000.current);
 
@@ -29,7 +29,7 @@ export default function Leaderboard() {
       setShowTimeout(true);
     }, 5000);
 
-    const fetchLb = tab === "LIFETIME" ? lbLifetime() : lbMonthly();
+    const fetchLb = tab === "LIFETIME" ? lbLifetime({ forceRefresh }) : lbMonthly({ forceRefresh });
     fetchLb
       .then(data => {
         if (data && data.rankings) {
@@ -42,7 +42,11 @@ export default function Leaderboard() {
       })
       .catch(err => {
         console.warn("Failed to load rankings:", err?.message || err);
-        setError("Failed to load rankings. Please try again.");
+        if (err?.response?.status === 401) {
+          setError("Please sign in to view leaderboard rankings.");
+        } else {
+          setError("Failed to load rankings. Please try again.");
+        }
       })
       .finally(() => {
         if (timer5000.current) clearTimeout(timer5000.current);
@@ -81,7 +85,7 @@ export default function Leaderboard() {
           <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="lb-timeout">
             <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
             <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
-            <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+            <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
           </div>
         ) : (
           <div data-testid="leaderboard-skeleton">
@@ -120,7 +124,7 @@ export default function Leaderboard() {
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="lb-error">
           <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
           <p className="font-display text-lg font-black text-black">{error}</p>
-          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
         </div>
       ) : rows.length === 0 ? (
         <div className="oc-card text-center py-16" data-testid="lb-empty">

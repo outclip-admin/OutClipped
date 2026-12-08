@@ -1,22 +1,30 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { setRole } from "@/lib/api";
+import { setRole, clearApiCache } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { Logo } from "@/components/Logo";
-import { Scissors, Megaphone } from "lucide-react";
+import { Scissors, Megaphone, AlertCircle } from "lucide-react";
 
 export default function Onboarding() {
   const { setUser } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(null);
+  const [error, setError] = useState(null);
 
   const pick = async (role) => {
     setLoading(role);
+    setError(null);
     try {
       const u = await setRole(role);
+      clearApiCache();
       setUser(u);
-      navigate("/app/dashboard");
-    } finally { setLoading(null); }
+      navigate("/app/dashboard", { replace: true });
+    } catch (e) {
+      const detail = e.response?.data?.detail;
+      setError(typeof detail === "string" ? detail : (e.message || "Failed to save role. Please try again."));
+    } finally {
+      setLoading(null);
+    }
   };
 
   return (
@@ -25,6 +33,12 @@ export default function Onboarding() {
         <Logo size={48} />
         <h1 className="font-display text-4xl md:text-5xl font-black mt-8">Who are you on Outclipped?</h1>
         <p className="text-gray-400 mt-3 max-w-xl">Pick the role that matches what you'll do most.</p>
+        {error && (
+          <div className="mt-6 p-4 rounded-xl border-2 border-red-500 bg-red-500/20 text-red-200 flex items-center gap-3 font-mono text-xs" data-testid="onboarding-error">
+            <AlertCircle size={18} className="text-red-400 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
         <div className="mt-10 grid md:grid-cols-2 gap-6">
           <button onClick={() => pick("EDITOR")} disabled={loading}
             data-testid="role-editor-btn"

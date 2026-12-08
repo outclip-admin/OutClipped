@@ -28,7 +28,7 @@ export default function CreatorDashboard() {
 
   const timer5000 = useRef(null);
 
-  const load = () => {
+  const load = (forceRefresh = false) => {
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
@@ -37,7 +37,7 @@ export default function CreatorDashboard() {
 
     timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
 
-    creatorDashboard()
+    creatorDashboard({ forceRefresh })
       .then(setD)
       .catch(err => {
         console.error(err);
@@ -62,7 +62,7 @@ export default function CreatorDashboard() {
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="creator-dashboard-timeout">
           <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
           <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
-          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
         </div>
       );
     }
@@ -87,7 +87,7 @@ export default function CreatorDashboard() {
       <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="creator-dashboard-error">
         <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
         <p className="font-display text-lg font-black text-black">{error}</p>
-        <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
       </div>
     );
   }

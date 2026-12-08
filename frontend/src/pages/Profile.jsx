@@ -67,7 +67,7 @@ export function PublicProfile() {
 
   const timer5000 = useRef(null);
 
-  const load = () => {
+  const load = (forceRefresh = false) => {
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
@@ -76,13 +76,13 @@ export function PublicProfile() {
 
     timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
 
-    const fetchPromise = id ? getProfileById(id) : getProfileByUsername(username);
+    const fetchPromise = id ? getProfileById(id, { forceRefresh }) : getProfileByUsername(username, { forceRefresh });
 
     fetchPromise
       .then(async (profileData) => {
         if (profileData) {
           try {
-            const clipsData = await listClips({ editor_id: profileData.user_id });
+            const clipsData = await listClips({ editor_id: profileData.user_id }, { forceRefresh });
             setData({ ...profileData, all_clips: clipsData });
           } catch (e) {
             console.error("Failed to load editor clips for heatmap", e);
@@ -120,7 +120,7 @@ export function PublicProfile() {
           <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="public-timeout">
             <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
             <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
-            <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+            <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
           </div>
         </AppLayout>
       );
@@ -155,7 +155,7 @@ export function PublicProfile() {
 
   return (
     <AppLayout>
-      <ProfileView data={data} editable={isOwner} theme="light" onReload={load} />
+      <ProfileView data={data} editable={isOwner} theme="light" onReload={() => load(true)} />
     </AppLayout>
   );
 }
@@ -170,7 +170,7 @@ export default function Profile() {
 
   const timer5000 = useRef(null);
 
-  const load = () => {
+  const load = (forceRefresh = false) => {
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
@@ -179,13 +179,13 @@ export default function Profile() {
 
     timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
 
-    getMyFullProfile()
+    getMyFullProfile({ forceRefresh })
       .then(async (profileData) => {
         if (profileData && profileData.role === "EDITOR") {
           try {
             const [dashData, clipsData] = await Promise.all([
-              getDashboard(),
-              listClips({ editor_id: profileData.user_id })
+              getDashboard(20, 0, { forceRefresh }),
+              listClips({ editor_id: profileData.user_id }, { forceRefresh })
             ]);
             setData({ ...profileData, ...dashData, dashboard: dashData, all_clips: clipsData });
           } catch (e) {
@@ -219,7 +219,7 @@ export default function Profile() {
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="profile-timeout">
           <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
           <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
-          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
         </div>
       );
     }
@@ -243,32 +243,60 @@ export default function Profile() {
       <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="profile-error">
         <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
         <p className="font-display text-lg font-black text-black">{error}</p>
-        <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
       </div>
     );
   }
 
-  return <ProfileView data={data} editable={true} theme="light" onReload={load} setUser={setUser} />;
+  return <ProfileView data={data} editable={true} theme="light" onReload={() => load(true)} setUser={setUser} />;
 }
 
 const getStatusBadge = (status) => {
-  const s = (status || "").toUpperCase();
+  const s = (status || "DRAFT").toUpperCase();
   if (s === "COMPLETED") {
     return (
-      <span className="px-3 py-1 text-xs font-semibold rounded-full bg-green-500/10 text-green-500 border border-green-500/20">
+      <span className="px-3 py-1 text-xs font-semibold rounded-full bg-green-500/10 text-green-600 border border-green-500/20">
         Completed
       </span>
     );
   }
-  if (s === "ACTIVE" || s === "IN_PROGRESS" || s === "SETTLING") {
+  if (s === "ACTIVE") {
     return (
-      <span className="px-3 py-1 text-xs font-semibold rounded-full bg-orange-500/10 text-orange-500 border border-orange-500/20">
+      <span className="px-3 py-1 text-xs font-semibold rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
         Active
       </span>
     );
   }
+  if (s === "PENDING_REVIEW") {
+    return (
+      <span className="px-3 py-1 text-xs font-semibold rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20">
+        Pending Review
+      </span>
+    );
+  }
+  if (s === "AWAITING_FUNDING" || s === "PENDING_APPROVAL") {
+    return (
+      <span className="px-3 py-1 text-xs font-semibold rounded-full bg-purple-500/10 text-purple-600 border border-purple-500/20">
+        {s === "AWAITING_FUNDING" ? "Awaiting Funding" : "Pending Approval"}
+      </span>
+    );
+  }
+  if (s === "CANCELLED" || s === "REJECTED") {
+    return (
+      <span className="px-3 py-1 text-xs font-semibold rounded-full bg-red-500/10 text-red-600 border border-red-500/20">
+        {s === "CANCELLED" ? "Cancelled" : "Rejected"}
+      </span>
+    );
+  }
+  if (s === "PAUSED") {
+    return (
+      <span className="px-3 py-1 text-xs font-semibold rounded-full bg-gray-500/10 text-gray-600 border border-gray-500/20">
+        Paused
+      </span>
+    );
+  }
   return (
-    <span className="px-3 py-1 text-xs font-semibold rounded-full bg-gray-500/10 text-gray-400 border border-gray-500/20">
+    <span className="px-3 py-1 text-xs font-semibold rounded-full bg-gray-500/10 text-gray-500 border border-gray-500/20">
       Draft
     </span>
   );
@@ -695,12 +723,14 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
   // Helper variables for Editor Dashboard data
   const dashboard = data.dashboard || {};
   const stats = dashboard.stats || {
-    lifetime_ocv: data.total_points || 0.0,
+    lifetime_ocv: data.lifetime_ocv ?? 0.0,
     total_earnings: data.total_earnings || 0.0,
     paid_earnings: data.total_earnings || 0.0,
     pending_earnings: 0.0,
-    current_rank: 0,
-    campaigns_joined: 0
+    current_rank: null,
+    campaigns_joined: data.participations_count || 0,
+    tier: data.tier,
+    tier_info: data.tier_info,
   };
   const activeCampaigns = dashboard.active_campaigns || [];
   const pendingReviewCampaigns = dashboard.pending_review_campaigns || [];
@@ -728,16 +758,12 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
   };
   const weeklyChartData = getWeeklyData();
 
-  const getTierProgress = (ocvVal) => {
-    const ocv = Number(ocvVal || 0);
-    if (ocv >= 50.0) return { current: "DIAMOND", next: "Max Tier", progress: 100, nextAt: 50 };
-    if (ocv >= 20.0) return { current: "PLATINUM", next: "DIAMOND", progress: Math.round(((ocv - 20) / (50 - 20)) * 100), nextAt: 50 };
-    if (ocv >= 10.0) return { current: "GOLD", next: "PLATINUM", progress: Math.round(((ocv - 10) / (20 - 10)) * 100), nextAt: 20 };
-    if (ocv >= 5.0) return { current: "SILVER", next: "GOLD", progress: Math.round(((ocv - 5) / (10 - 5)) * 100), nextAt: 10 };
-    if (ocv >= 1.0) return { current: "BRONZE", next: "SILVER", progress: Math.round(((ocv - 1) / (5 - 1)) * 100), nextAt: 5 };
-    return { current: "ROOKIE", next: "BRONZE", progress: Math.round((ocv / 1.0) * 100), nextAt: 1 };
+  const tierInfo = stats.tier_info || data.tier_info || {
+    current: stats.tier || data.tier || "ROOKIE",
+    next: "BRONZE",
+    progress: 0,
+    nextAt: 1,
   };
-  const tierInfo = getTierProgress(stats.lifetime_ocv);
 
   const getWeeklySubmissionsCount = () => {
     const now = new Date();
@@ -1011,7 +1037,7 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
                 <div className="flex items-center gap-4 ml-2 border-l border-black/10 pl-4 shrink-0">
                   <div className="text-right">
                     <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Lifetime OCV</p>
-                    <p className="font-display font-black text-lg text-emerald-600">{Number(stats.lifetime_ocv).toFixed(1)}k</p>
+                    <p className="font-display font-black text-lg text-emerald-600">{Number(stats.lifetime_ocv ?? data.lifetime_ocv ?? 0).toFixed(2)}</p>
                   </div>
                   <div className="text-right">
                     <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Earnings</p>
@@ -1019,7 +1045,7 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
                   </div>
                   <div className="text-right">
                     <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Rank</p>
-                    <p className="font-display font-black text-lg text-blue-600">#{stats.current_rank || 12}</p>
+                    <p className="font-display font-black text-lg text-blue-600">{stats.current_rank ? `#${stats.current_rank}` : "—"}</p>
                   </div>
                 </div>
               </div>
@@ -1031,7 +1057,7 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
                 </div>
                 <div className="text-right">
                   <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Verified OCV</p>
-                  <p className="font-display font-black text-lg text-emerald-600">{Number(data.total_points || 0).toFixed(1)}k</p>
+                  <p className="font-display font-black text-lg text-emerald-600">{Number(data.lifetime_ocv ?? 0).toFixed(2)}</p>
                 </div>
                 <div className="text-right">
                   <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Tier</p>
@@ -1621,9 +1647,9 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
                             </div>
 
                             <div className="pt-1 flex items-center gap-2">
-                              <a href={`/app/campaigns/${camp.campaign_id}`} className="w-full py-1.5 bg-[#2CFF05] text-black rounded-lg font-mono text-[9px] font-bold text-center hover:scale-[1.02] transition-transform">
+                              <Link to={`/app/campaigns/${camp.campaign_id}`} className="w-full py-1.5 bg-[#2CFF05] text-black rounded-lg font-mono text-[9px] font-bold text-center hover:scale-[1.02] transition-transform">
                                 Submit Clips
-                              </a>
+                              </Link>
                             </div>
                           </div>
                         );
