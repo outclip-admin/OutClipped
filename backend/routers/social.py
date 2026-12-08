@@ -6,6 +6,7 @@ import logging
 from typing import Optional, List
 
 import httpx
+from deps import db_exec
 import deps
 from fastapi import APIRouter, Request, HTTPException, Cookie, Header
 
@@ -265,11 +266,10 @@ async def add_verified_youtube(
     try:
         try:
             u_resp = (
-                supabase.table("users")
+                (await db_exec(supabase.table("users")
                 .select("user_id, yt_verification_code, verified_yt_channels")
                 .eq("user_id", user_id)
-                .maybe_single()
-                .execute()
+                .maybe_single()))
             )
             u_row = u_resp.data if hasattr(u_resp, "data") else (u_resp.get("data") if isinstance(u_resp, dict) else None)
         except Exception as u_err:
@@ -340,7 +340,7 @@ async def add_verified_youtube(
                     "verified_at": verified_ts,
                 }
                 try:
-                    supabase.table("social_accounts").update(upd_sa).eq("id", sa_id).eq("user_id", user_id).execute()
+                    (await db_exec(supabase.table("social_accounts").update(upd_sa).eq("id", sa_id).eq("user_id", user_id)))
                 except Exception as write_err:
                     logger.error(f"Failed to reactivate social_accounts row {sa_id}: {type(write_err).__name__}")
                     raise HTTPException(
@@ -362,7 +362,7 @@ async def add_verified_youtube(
                     "verified_at": verified_ts,
                 }
                 try:
-                    supabase.table("social_accounts").insert(doc_sa).execute()
+                    (await db_exec(supabase.table("social_accounts").insert(doc_sa)))
                 except Exception as write_err:
                     err_text = str(write_err).lower()
                     if "23505" in err_text or "duplicate" in err_text or "unique" in err_text:
@@ -431,11 +431,10 @@ async def start_youtube_verification(
         if row_owner == user_id and row.get("verified") is True:
             try:
                 u_resp = (
-                    supabase.table("users")
+                    (await db_exec(supabase.table("users")
                     .select("verified_yt_channels")
                     .eq("user_id", user_id)
-                    .maybe_single()
-                    .execute()
+                    .maybe_single()))
                 )
                 u_row = u_resp.data if hasattr(u_resp, "data") else (u_resp.get("data") if isinstance(u_resp, dict) else None)
             except Exception as u_err:
@@ -452,9 +451,9 @@ async def start_youtube_verification(
     db_verification_code = f"{verification_code}:{ch_id}"
 
     try:
-        supabase.table("users").update({
+        (await db_exec(supabase.table("users").update({
             "yt_verification_code": db_verification_code,
-        }).eq("user_id", user_id).execute()
+        }).eq("user_id", user_id)))
     except Exception as u_err:
         logger.error(f"Failed to persist yt_verification_code for {user_id}: {type(u_err).__name__}")
         raise HTTPException(
@@ -508,11 +507,10 @@ async def remove_verified_channel(
     if not matched_rows:
         try:
             u_resp = (
-                supabase.table("users")
+                (await db_exec(supabase.table("users")
                 .select("verified_yt_channels")
                 .eq("user_id", user_id)
-                .maybe_single()
-                .execute()
+                .maybe_single()))
             )
             u_row = u_resp.data if hasattr(u_resp, "data") else (u_resp.get("data") if isinstance(u_resp, dict) else None)
         except Exception as u_err:
@@ -573,7 +571,7 @@ async def remove_verified_channel(
                 query = query.eq("id", sa_id)
             else:
                 query = query.eq("account_id", acc_id)
-            query.execute()
+            (await db_exec(query))
     except Exception as rev_err:
         invalidate_user_session_cache(user_id=user_id)
         logger.error(f"Failed to revoke social_accounts channel for {user_id}: {type(rev_err).__name__}")
@@ -721,11 +719,10 @@ async def read_all_notifications(
 @router.post("/creator/apply")
 async def creator_apply(payload: CreatorApplyIn):
     existing = (
-        supabase.table("creator_applications")
+        (await db_exec(supabase.table("creator_applications")
         .select("application_id")
         .eq("email", payload.email)
-        .eq("status", "PENDING")
-        .execute()
+        .eq("status", "PENDING")))
     )
 
     if existing.data:
@@ -749,5 +746,5 @@ async def creator_apply(payload: CreatorApplyIn):
         "status": "PENDING",
         "created_at": now_iso()
     }
-    supabase.table("creator_applications").insert(rec).execute()
+    (await db_exec(supabase.table("creator_applications").insert(rec)))
     return {"ok": True, "application_id": app_id}

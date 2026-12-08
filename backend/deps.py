@@ -135,6 +135,15 @@ def is_email_allowed(email: Any) -> bool:
         return False
 
 
+async def db_exec(query: Any) -> Any:
+    """Run a blocking supabase/postgrest ``query.execute()`` off the event loop.
+
+    Accepts any query builder (or mock) exposing ``.execute()`` so dynamic
+    ``deps.supabase`` monkeypatches keep working unchanged.
+    """
+    return await asyncio.to_thread(query.execute)
+
+
 def campaign_ocv_value(bounty_pool: float, target_ocv: float) -> float:
     """Returns the ₹ value of 1 OCV for this campaign (bounty_pool / target_ocv)."""
     if not target_ocv or target_ocv <= 0:
