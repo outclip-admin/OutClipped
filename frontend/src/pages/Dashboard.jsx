@@ -1,10 +1,9 @@
 import React, { useEffect, useState, useRef } from "react";
-import { getDashboard, getMyFullProfile, listClips } from "@/lib/api";
-import { useNavigate } from "react-router-dom";
+import { getDashboard } from "@/lib/api";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Cell } from "recharts";
-import { ArrowUpRight, Plus, Wallet as WalletIcon, Receipt, CheckCircle2, X, AlertCircle } from "lucide-react";
+import { ArrowUpRight, Plus, AlertCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { ProfileView, SubmissionHeatmap } from "@/pages/Profile";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtOcv = (n) => n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00";
@@ -34,11 +33,11 @@ export default function Dashboard() {
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
   const navigate = useNavigate();
-  const { user, setUser } = useAuth();
+  const { user } = useAuth();
 
   const timer5000 = useRef(null);
 
-  const load = () => {
+  const load = (forceRefresh = false) => {
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
@@ -49,18 +48,9 @@ export default function Dashboard() {
       setShowTimeout(true);
     }, 5000);
 
-    getMyFullProfile()
-      .then(async (profileData) => {
-        try {
-          const [dashData, clipsData] = await Promise.all([
-            getDashboard(),
-            listClips({ editor_id: profileData?.user_id })
-          ]);
-          setData({ ...profileData, ...dashData, dashboard: dashData, all_clips: clipsData });
-        } catch (e) {
-          console.warn("Failed to load dashboard details:", e?.message || e);
-          setError("Failed to load dashboard data. Please try again.");
-        }
+    getDashboard(20, 0, { forceRefresh })
+      .then((dashData) => {
+        setData(dashData);
       })
       .catch(err => {
         console.warn("Failed to load dashboard data:", err?.message || err);
@@ -85,7 +75,7 @@ export default function Dashboard() {
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="dashboard-timeout">
           <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
           <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
-          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
         </div>
       );
     }
@@ -135,13 +125,19 @@ export default function Dashboard() {
       <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="dashboard-error">
         <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
         <p className="font-display text-lg font-black text-black">{error}</p>
-        <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
       </div>
     );
   }
 
+  if (data?.needs_role || (!user?.role && !data?.role)) {
+    return <Navigate to="/onboarding" replace />;
+  }
+  if (data?.role === "ADMIN" || user?.role === "ADMIN") {
+    return <Navigate to="/app/admin" replace />;
+  }
   if (data?.role === "EDITOR") {
-    return <EditorDash data={data} onReload={load} />;
+    return <EditorDash data={data} onReload={() => load(true)} />;
   }
   return <CreatorDash data={data} navigate={navigate} />;
 }
@@ -173,12 +169,12 @@ const EditorDash = ({ data, onReload }) => {
         {active_campaigns.length === 0 ? (
           <div className="oc-card text-center py-12" data-testid="empty-campaigns">
             <p className="font-mono text-xs tracking-[0.2em]">YOU HAVEN'T JOINED ANY ACTIVE CAMPAIGNS YET</p>
-            <a href="/app/campaigns" className="oc-btn oc-btn-primary mt-5">Browse campaigns</a>
+            <Link to="/app/campaigns" className="oc-btn oc-btn-primary mt-5">Browse campaigns</Link>
           </div>
         ) : (
           <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-5">
             {active_campaigns.map(({ campaign, participation, my_clips }) => (
-              <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
+              <Link key={campaign.campaign_id} to={`/app/campaigns/${campaign.campaign_id}`}
                  className="oc-card hover:translate-y-[-2px] transition-transform border-[#2CFF05] flex flex-col justify-between w-full max-w-full overflow-hidden" data-testid={`active-camp-${campaign.campaign_id}`}>
                 <div className="flex items-start justify-between gap-2 min-w-0">
                   <h4 className="font-display text-xl font-black break-words [overflow-wrap:anywhere] line-clamp-2 min-w-0 flex-1" title={campaign.title}>{campaign.title}</h4>
@@ -187,9 +183,9 @@ const EditorDash = ({ data, onReload }) => {
                 <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-lg">{my_clips}</p></div>
-                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EST. EARN</p><p className="font-display font-black text-lg text-[#BF00FF]">₹{fmt(participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? (participation?.total_ocv || 0))}</p></div>
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EST. EARN</p><p className="font-display font-black text-lg text-[#BF00FF]">₹{fmt(participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? 0)}</p></div>
                 </div>
-              </a>
+              </Link>
             ))}
           </div>
         )}
@@ -201,7 +197,7 @@ const EditorDash = ({ data, onReload }) => {
           <h3 className="font-display text-2xl font-black mb-4">Pending review campaigns</h3>
           <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-5">
             {pending_review_campaigns.map(({ campaign, participation, my_clips }) => (
-              <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
+              <Link key={campaign.campaign_id} to={`/app/campaigns/${campaign.campaign_id}`}
                  className="oc-card hover:translate-y-[-2px] transition-transform border-[#E5A93C] flex flex-col justify-between w-full max-w-full overflow-hidden" data-testid={`pending-camp-${campaign.campaign_id}`}>
                 <div className="flex items-start justify-between gap-2 min-w-0">
                   <h4 className="font-display text-xl font-black break-words [overflow-wrap:anywhere] line-clamp-2 min-w-0 flex-1" title={campaign.title}>{campaign.title}</h4>
@@ -210,9 +206,9 @@ const EditorDash = ({ data, onReload }) => {
                 <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-lg">{my_clips}</p></div>
-                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EST. EARN</p><p className="font-display font-black text-lg text-[#BF00FF]">₹{fmt(participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? (participation?.total_ocv || 0))}</p></div>
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EST. EARN</p><p className="font-display font-black text-lg text-[#BF00FF]">₹{fmt(participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? 0)}</p></div>
                 </div>
-              </a>
+              </Link>
             ))}
           </div>
         </div>
@@ -224,7 +220,7 @@ const EditorDash = ({ data, onReload }) => {
           <h3 className="font-display text-2xl font-black mb-4">Completed campaigns</h3>
           <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-5">
             {completed_campaigns.map(({ campaign, participation, my_clips }) => (
-              <a key={campaign.campaign_id} href={`/app/campaigns/${campaign.campaign_id}`}
+              <Link key={campaign.campaign_id} to={`/app/campaigns/${campaign.campaign_id}`}
                  className="oc-card hover:translate-y-[-2px] transition-transform border-black flex flex-col justify-between w-full max-w-full overflow-hidden" data-testid={`completed-camp-${campaign.campaign_id}`}>
                 <div className="flex items-start justify-between gap-2 min-w-0">
                   <h4 className="font-display text-xl font-black break-words [overflow-wrap:anywhere] line-clamp-2 min-w-0 flex-1" title={campaign.title}>{campaign.title}</h4>
@@ -233,9 +229,9 @@ const EditorDash = ({ data, onReload }) => {
                 <div className="grid grid-cols-3 gap-3 mt-4 text-sm">
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">OCV</p><p className="font-display font-black text-lg">{fmtOcv(participation?.total_ocv)}</p></div>
                   <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-lg">{my_clips}</p></div>
-                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EARNED</p><p className="font-display font-black text-lg text-[#2CFF05]">₹{fmt(participation?.payout_amount ?? participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? (participation?.total_ocv || 0))}</p></div>
+                  <div><p className="font-mono text-[10px] text-[#2D2D2D]">EARNED</p><p className="font-display font-black text-lg text-[#2CFF05]">₹{fmt(participation?.payout_amount ?? participation?.projected_payout_inr ?? participation?.projected_payout ?? participation?.estimated_earnings ?? 0)}</p></div>
                 </div>
-              </a>
+              </Link>
             ))}
           </div>
         </div>
@@ -291,7 +287,7 @@ const CreatorDash = ({ data, navigate }) => {
           {my_campaigns.length === 0 ? <p className="font-mono text-xs tracking-[0.2em] py-8 text-center">NO CAMPAIGNS YET</p> :
             <div className="space-y-3">
               {my_campaigns.map(c => (
-                <a key={c.campaign_id} href={`/app/campaigns/${c.campaign_id}`}
+                <Link key={c.campaign_id} to={`/app/campaigns/${c.campaign_id}`}
                    className="flex items-center justify-between p-4 border-2 border-black rounded-lg hover:bg-[#2CFF05] transition-colors group gap-3 min-w-0">
                   <div className="min-w-0 flex-1">
                     <p className="font-display text-lg font-black truncate">{c.title}</p>
@@ -301,7 +297,7 @@ const CreatorDash = ({ data, navigate }) => {
                     <p className="font-display font-black text-2xl">₹{fmt(c.bounty_pool)}</p>
                     <p className="font-mono text-[10px] text-[#2D2D2D]">BOUNTY</p>
                   </div>
-                </a>
+                </Link>
               ))}
             </div>}
         </div>

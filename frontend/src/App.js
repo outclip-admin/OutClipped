@@ -20,14 +20,22 @@ import AdminWithdrawals from "@/pages/AdminWithdrawals";
 import Talent from "@/pages/Talent";
 import Earnings from "@/pages/Earnings";
 import CreatorApply from "@/pages/CreatorApply";
+import Onboarding from "@/pages/Onboarding";
 import SocialVerification from "@/pages/SocialVerification";
 import "@/App.css";
 
-const Protected = ({ children, role, state }) => {
+const Protected = ({ children, role, state, allowRoleless = false }) => {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <p className="font-mono text-sm p-10">LOADING…</p>;
-  if (!user) return <Navigate to="/" replace state={state} />;
-  // No role redirect; new users default to EDITOR
+  if (!user) {
+    const campMatch = location.pathname.match(/^\/(?:app\/)?campaigns\/([^/]+)/);
+    if (campMatch && campMatch[1] && campMatch[1] !== "new") {
+      sessionStorage.setItem("redirect_to_campaign", campMatch[1]);
+    }
+    return <Navigate to="/" replace state={state || { fromDashboard: true }} />;
+  }
+  if (!allowRoleless && !user.role) return <Navigate to="/onboarding" replace />;
   if (role && user.role !== role && user.role !== "ADMIN") return <Navigate to="/app/dashboard" replace />;
   return children;
 };
@@ -42,17 +50,17 @@ function Router() {
       <Route path="/talent/:username" element={<PublicProfile />} />
       <Route path="/profile/:id" element={<PublicProfile />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
-  {/* Onboarding route removed */}
+      <Route path="/onboarding" element={<Protected allowRoleless><Onboarding /></Protected>} />
       <Route path="/creator-apply" element={<CreatorApply />} />
       
-      {/* Public App Routes */}
-      <Route path="/campaigns"         element={<AppLayout><CampaignsRouter /></AppLayout>} />
-      <Route path="/campaigns/:id"     element={<AppLayout><CampaignDetail /></AppLayout>} />
-      <Route path="/campaigns/:id/submissions" element={<AppLayout><CampaignSubmissions /></AppLayout>} />
-      <Route path="/app/campaigns"     element={<AppLayout><CampaignsRouter /></AppLayout>} />
-      <Route path="/app/campaigns/:id" element={<AppLayout><CampaignDetail /></AppLayout>} />
-      <Route path="/app/campaigns/:id/submissions" element={<AppLayout><CampaignSubmissions /></AppLayout>} />
-      <Route path="/app/leaderboard"   element={<AppLayout><Leaderboard /></AppLayout>} />
+      {/* Guarded Private-Beta App Routes */}
+      <Route path="/campaigns"         element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignsRouter /></AppLayout></Protected>} />
+      <Route path="/campaigns/:id"     element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignDetail /></AppLayout></Protected>} />
+      <Route path="/campaigns/:id/submissions" element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignSubmissions /></AppLayout></Protected>} />
+      <Route path="/app/campaigns"     element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignsRouter /></AppLayout></Protected>} />
+      <Route path="/app/campaigns/:id" element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignDetail /></AppLayout></Protected>} />
+      <Route path="/app/campaigns/:id/submissions" element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignSubmissions /></AppLayout></Protected>} />
+      <Route path="/app/leaderboard"   element={<Protected state={{ fromDashboard: true }}><AppLayout><Leaderboard /></AppLayout></Protected>} />
 
       {/* Protected App Routes */}
       <Route path="/app/dashboard"     element={<Protected state={{ fromDashboard: true }}><AppLayout><DashboardRouter /></AppLayout></Protected>} />

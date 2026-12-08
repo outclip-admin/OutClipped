@@ -1,10 +1,13 @@
 import React from "react";
+import { Navigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import EditorDashboard from "@/pages/Dashboard";
 import CreatorDashboard from "@/pages/CreatorDashboard";
 
 export default function DashboardRouter() {
   const { user } = useAuth();
+  if (!user?.role) return <Navigate to="/onboarding" replace />;
+  if (user?.role === "ADMIN") return <Navigate to="/app/admin" replace />;
   if (user?.role === "CREATOR") return <CreatorDashboard />;
   return <EditorDashboard />;
 }

@@ -3,6 +3,7 @@ import {
   adminGetOverview,
   adminGetCreators,
   adminGetEditors,
+  adminGetPendingCampaigns,
   adminListAllCampaigns,
   adminSetCampaignStatus,
   adminApprovalDecision,
@@ -52,14 +53,14 @@ export default function AdminDashboard() {
   const [pendingCamps, setPendingCamps] = useState([]);
   const [activeCamps, setActiveCamps] = useState([]);
   const [withdrawalRequests, setWithdrawalRequests] = useState([]);
-  
+
   // Loading & Busy States
   const [loading, setLoading] = useState(true);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
   const [actionBusyId, setActionBusyId] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
-  
+
   const timer5000 = useRef(null);
 
   // Modals / Details Views
@@ -71,7 +72,7 @@ export default function AdminDashboard() {
   const [leaderboardRankBy, setLeaderboardRankBy] = useState("earnings"); // earnings | points
 
   // Load everything initial or on refresh
-  const loadData = async () => {
+  const loadData = async (forceRefresh = false) => {
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
@@ -81,21 +82,19 @@ export default function AdminDashboard() {
     timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
 
     try {
-      const [over, crs, eds, acs, wds] = await Promise.all([
-        adminGetOverview(),
-        adminGetCreators(),
-        adminGetEditors(),
-        adminListAllCampaigns("ACTIVE"),
-        adminListWithdrawalRequests("PENDING")
+      const [over, crs, eds, acs, wds, pendingRes] = await Promise.all([
+        adminGetOverview({ forceRefresh }),
+        adminGetCreators({ forceRefresh }),
+        adminGetEditors({ forceRefresh }),
+        adminListAllCampaigns("ACTIVE", { forceRefresh }),
+        adminListWithdrawalRequests("PENDING"),
+        adminGetPendingCampaigns({ forceRefresh })
       ]);
       setOverview(over);
       setCreators(crs);
       setEditors(eds);
       setActiveCamps(acs);
       setWithdrawalRequests(wds);
-      
-      // Load pending campaigns
-      const pendingRes = await adminListAllCampaigns("PENDING_APPROVAL");
       setPendingCamps(pendingRes);
     } catch (e) {
       console.error("Failed to load admin data", e);
@@ -115,7 +114,7 @@ export default function AdminDashboard() {
     setActionBusyId(id);
     try {
       await adminApprovalDecision(id, decision);
-      await loadData();
+      await loadData(true);
     } catch (e) {
       alert(e.response?.data?.detail || "Action failed");
     } finally {
@@ -128,7 +127,7 @@ export default function AdminDashboard() {
     setActionBusyId(id);
     try {
       await adminSetCampaignStatus(id, newStatus);
-      await loadData();
+      await loadData(true);
     } catch (e) {
       alert(e.response?.data?.detail || "Action failed");
     } finally {
@@ -165,7 +164,7 @@ export default function AdminDashboard() {
 
   return (
     <div data-testid="admin-dashboard-page" className="max-w-7xl mx-auto pb-20">
-      
+
       {/* HEADER SECTION */}
       <header className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-10">
         <div>
@@ -179,22 +178,20 @@ export default function AdminDashboard() {
         <div className="flex bg-[#F3F4F6] p-1 border-2 border-black rounded-full max-w-sm self-start md:self-auto shadow-[4px_4px_0_0_#000]">
           <button
             onClick={() => setViewMode("CREATOR")}
-            className={`px-4 py-2 rounded-full font-bold text-sm tracking-wider transition-all ${
-              viewMode === "CREATOR"
-                ? "bg-black text-[#2CFF05]"
-                : "text-gray-500 hover:text-black"
-            }`}
+            className={`px-4 py-2 rounded-full font-bold text-sm tracking-wider transition-all ${viewMode === "CREATOR"
+              ? "bg-black text-[#2CFF05]"
+              : "text-gray-500 hover:text-black"
+              }`}
             data-testid="toggle-creator-ops"
           >
             Creator Operations
           </button>
           <button
             onClick={() => setViewMode("EDITOR")}
-            className={`px-4 py-2 rounded-full font-bold text-sm tracking-wider transition-all ${
-              viewMode === "EDITOR"
-                ? "bg-black text-[#2CFF05]"
-                : "text-gray-500 hover:text-black"
-            }`}
+            className={`px-4 py-2 rounded-full font-bold text-sm tracking-wider transition-all ${viewMode === "EDITOR"
+              ? "bg-black text-[#2CFF05]"
+              : "text-gray-500 hover:text-black"
+              }`}
             data-testid="toggle-editor-ops"
           >
             Editor Operations
@@ -278,7 +275,7 @@ export default function AdminDashboard() {
           <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="admin-timeout">
             <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
             <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
-            <button onClick={loadData} className="oc-btn oc-btn-primary mt-4">Retry</button>
+            <button onClick={() => loadData(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
           </div>
         ) : (
           <div className="space-y-8 animate-pulse animate-fade-in p-6" data-testid="admin-skeleton">
@@ -297,41 +294,39 @@ export default function AdminDashboard() {
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="admin-error">
           <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
           <p className="font-display text-lg font-black text-black">{error}</p>
-          <button onClick={loadData} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          <button onClick={() => loadData(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
         </div>
       ) : (
         <div className="grid lg:grid-cols-4 gap-8">
-          
+
           {/* TAB SIDE NAVIGATION */}
           <aside className="lg:col-span-1 space-y-6">
             <div className="oc-card p-4 space-y-1">
               <p className="font-mono text-[10px] text-gray-400 tracking-[0.2em] px-3 mb-2 uppercase">
                 {viewMode} OPERATIONS
               </p>
-              
+
               {viewMode === "CREATOR" ? (
                 <>
                   <button
                     onClick={() => setCreatorTab("PENDING")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${
-                      creatorTab === "PENDING"
-                        ? "bg-black text-[#2CFF05]"
-                        : "hover:bg-[#F3F4F6] text-black"
-                    }`}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${creatorTab === "PENDING"
+                      ? "bg-black text-[#2CFF05]"
+                      : "hover:bg-[#F3F4F6] text-black"
+                      }`}
                   >
                     <span>Pending Campaigns</span>
                     <span className="bg-amber-100 text-amber-800 text-[10px] font-mono px-2 py-0.5 rounded-full font-bold">
                       {pendingCamps.length}
                     </span>
                   </button>
-                  
+
                   <button
                     onClick={() => setCreatorTab("ACTIVE")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${
-                      creatorTab === "ACTIVE"
-                        ? "bg-black text-[#2CFF05]"
-                        : "hover:bg-[#F3F4F6] text-black"
-                    }`}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${creatorTab === "ACTIVE"
+                      ? "bg-black text-[#2CFF05]"
+                      : "hover:bg-[#F3F4F6] text-black"
+                      }`}
                   >
                     <span>Active Campaigns</span>
                     <span className="bg-gray-100 text-gray-800 text-[10px] font-mono px-2 py-0.5 rounded-full font-bold">
@@ -341,11 +336,10 @@ export default function AdminDashboard() {
 
                   <button
                     onClick={() => setCreatorTab("DIRECTORY")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${
-                      creatorTab === "DIRECTORY"
-                        ? "bg-black text-[#2CFF05]"
-                        : "hover:bg-[#F3F4F6] text-black"
-                    }`}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${creatorTab === "DIRECTORY"
+                      ? "bg-black text-[#2CFF05]"
+                      : "hover:bg-[#F3F4F6] text-black"
+                      }`}
                   >
                     <span>Creator Directory</span>
                     <ChevronRight size={14} />
@@ -355,11 +349,10 @@ export default function AdminDashboard() {
                 <>
                   <button
                     onClick={() => setEditorTab("WITHDRAWALS")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${
-                      editorTab === "WITHDRAWALS"
-                        ? "bg-black text-[#2CFF05]"
-                        : "hover:bg-[#F3F4F6] text-black"
-                    }`}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${editorTab === "WITHDRAWALS"
+                      ? "bg-black text-[#2CFF05]"
+                      : "hover:bg-[#F3F4F6] text-black"
+                      }`}
                   >
                     <span>Withdrawal Requests</span>
                     <span className="bg-purple-100 text-purple-800 text-[10px] font-mono px-2 py-0.5 rounded-full font-bold">
@@ -369,11 +362,10 @@ export default function AdminDashboard() {
 
                   <button
                     onClick={() => setEditorTab("DIRECTORY")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${
-                      editorTab === "DIRECTORY"
-                        ? "bg-black text-[#2CFF05]"
-                        : "hover:bg-[#F3F4F6] text-black"
-                    }`}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${editorTab === "DIRECTORY"
+                      ? "bg-black text-[#2CFF05]"
+                      : "hover:bg-[#F3F4F6] text-black"
+                      }`}
                   >
                     <span>Editor Directory</span>
                     <ChevronRight size={14} />
@@ -381,11 +373,10 @@ export default function AdminDashboard() {
 
                   <button
                     onClick={() => setEditorTab("LEADERBOARD")}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${
-                      editorTab === "LEADERBOARD"
-                        ? "bg-black text-[#2CFF05]"
-                        : "hover:bg-[#F3F4F6] text-black"
-                    }`}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${editorTab === "LEADERBOARD"
+                      ? "bg-black text-[#2CFF05]"
+                      : "hover:bg-[#F3F4F6] text-black"
+                      }`}
                   >
                     <span>Top Editors</span>
                     <ChevronRight size={14} />
@@ -399,7 +390,7 @@ export default function AdminDashboard() {
               <p className="font-mono text-[10px] text-gray-400 tracking-[0.2em] px-3 uppercase">
                 Future Operations
               </p>
-              
+
               <div className="space-y-1.5 text-xs text-[#2D2D2D] opacity-60">
                 <div className="flex items-center gap-2 p-2 rounded hover:bg-gray-50 cursor-not-allowed">
                   <Lock size={12} />
@@ -431,33 +422,33 @@ export default function AdminDashboard() {
 
           {/* MAIN OPERATIONS WORKSPACE */}
           <main className="lg:col-span-3 space-y-6">
-            
+
             {/* SEARCH / FILTER SUB-HEADER (only shown for directory views) */}
-            {((viewMode === "CREATOR" && creatorTab === "DIRECTORY") || 
+            {((viewMode === "CREATOR" && creatorTab === "DIRECTORY") ||
               (viewMode === "EDITOR" && editorTab === "DIRECTORY")) && (
-              <div className="flex items-center gap-3 bg-white p-3 border-2 border-black rounded-xl">
-                <Search size={18} className="text-[#2D2D2D]" />
-                <input
-                  type="text"
-                  placeholder="Search profiles by name or username..."
-                  className="flex-1 outline-none text-sm font-medium"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-                {searchQuery && (
-                  <button onClick={() => setSearchQuery("")} className="p-1 hover:bg-gray-100 rounded">
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
-            )}
+                <div className="flex items-center gap-3 bg-white p-3 border-2 border-black rounded-xl">
+                  <Search size={18} className="text-[#2D2D2D]" />
+                  <input
+                    type="text"
+                    placeholder="Search profiles by name or username..."
+                    className="flex-1 outline-none text-sm font-medium"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                  {searchQuery && (
+                    <button onClick={() => setSearchQuery("")} className="p-1 hover:bg-gray-100 rounded">
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+              )}
 
             {/* ======================================================== */}
             {/* CREATOR OPERATIONS WORKSPACE */}
             {/* ======================================================== */}
             {viewMode === "CREATOR" && (
               <div className="space-y-6">
-                
+
                 {/* 1. Pending Campaigns */}
                 {creatorTab === "PENDING" && (
                   <div className="oc-card" data-testid="pending-campaigns-section">
@@ -582,8 +573,8 @@ export default function AdminDashboard() {
                 {creatorTab === "DIRECTORY" && (
                   <div className="oc-card" data-testid="creator-directory-section">
                     <h2 className="font-display text-2xl font-black mb-4">Creator Profiles</h2>
-                    
-                    {creators.filter(c => 
+
+                    {creators.filter(c =>
                       (c.name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
                       (c.username || "").toLowerCase().includes(searchQuery.toLowerCase())
                     ).length === 0 ? (
@@ -591,7 +582,7 @@ export default function AdminDashboard() {
                     ) : (
                       <div className="space-y-4">
                         {creators
-                          .filter(c => 
+                          .filter(c =>
                             (c.name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
                             (c.username || "").toLowerCase().includes(searchQuery.toLowerCase())
                           )
@@ -649,7 +640,7 @@ export default function AdminDashboard() {
             {/* ======================================================== */}
             {viewMode === "EDITOR" && (
               <div className="space-y-6">
-                
+
                 {/* 1. Withdrawal Requests */}
                 {editorTab === "WITHDRAWALS" && (
                   <div className="oc-card" data-testid="withdrawal-requests-section">
@@ -713,8 +704,8 @@ export default function AdminDashboard() {
                 {editorTab === "DIRECTORY" && (
                   <div className="oc-card" data-testid="editor-directory-section">
                     <h2 className="font-display text-2xl font-black mb-4">Editor Profiles</h2>
-                    
-                    {editors.filter(e => 
+
+                    {editors.filter(e =>
                       (e.name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
                       (e.username || "").toLowerCase().includes(searchQuery.toLowerCase())
                     ).length === 0 ? (
@@ -722,7 +713,7 @@ export default function AdminDashboard() {
                     ) : (
                       <div className="space-y-4">
                         {editors
-                          .filter(e => 
+                          .filter(e =>
                             (e.name || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
                             (e.username || "").toLowerCase().includes(searchQuery.toLowerCase())
                           )
@@ -747,7 +738,7 @@ export default function AdminDashboard() {
                                 </div>
                                 <div>
                                   <span className="font-mono text-[9px] text-gray-400 block uppercase">Lifetime OCV</span>
-                                  <span className="font-bold text-sm text-purple-600">{fmt(e.lifetime_points)}</span>
+                                  <span className="font-bold text-sm text-purple-600">{Number(e.lifetime_ocv ?? 0).toFixed(2)}</span>
                                 </div>
                               </div>
 
@@ -778,21 +769,19 @@ export default function AdminDashboard() {
                   <div className="oc-card" data-testid="editor-leaderboard-section">
                     <div className="flex items-center justify-between flex-wrap gap-4 mb-6">
                       <h2 className="font-display text-2xl font-black">Top Editors</h2>
-                      
+
                       <div className="flex bg-[#F3F4F6] p-0.5 border border-black rounded-lg text-xs font-semibold">
                         <button
                           onClick={() => setLeaderboardRankBy("earnings")}
-                          className={`px-3 py-1.5 rounded-md ${
-                            leaderboardRankBy === "earnings" ? "bg-black text-[#2CFF05]" : "text-gray-500"
-                          }`}
+                          className={`px-3 py-1.5 rounded-md ${leaderboardRankBy === "earnings" ? "bg-black text-[#2CFF05]" : "text-gray-500"
+                            }`}
                         >
                           Rank by Earnings
                         </button>
                         <button
                           onClick={() => setLeaderboardRankBy("points")}
-                          className={`px-3 py-1.5 rounded-md ${
-                            leaderboardRankBy === "points" ? "bg-black text-[#2CFF05]" : "text-gray-500"
-                          }`}
+                          className={`px-3 py-1.5 rounded-md ${leaderboardRankBy === "points" ? "bg-black text-[#2CFF05]" : "text-gray-500"
+                            }`}
                         >
                           Rank by OCV
                         </button>
@@ -803,15 +792,14 @@ export default function AdminDashboard() {
                       {[...editors]
                         .sort((a, b) => {
                           if (leaderboardRankBy === "earnings") return b.total_earnings - a.total_earnings;
-                          return b.lifetime_points - a.lifetime_points;
+                          return (b.lifetime_ocv ?? 0) - (a.lifetime_ocv ?? 0);
                         })
                         .slice(0, 10)
                         .map((e, idx) => (
                           <div
                             key={e.user_id}
-                            className={`border-2 border-black rounded-xl p-3 flex items-center justify-between transition-all w-full max-w-full overflow-hidden ${
-                              idx === 0 ? "bg-[#2CFF05]/10 border-[#2CFF05]" : idx === 1 ? "bg-purple-50" : ""
-                            }`}
+                            className={`border-2 border-black rounded-xl p-3 flex items-center justify-between transition-all w-full max-w-full overflow-hidden ${idx === 0 ? "bg-[#2CFF05]/10 border-[#2CFF05]" : idx === 1 ? "bg-purple-50" : ""
+                              }`}
                           >
                             <div className="flex items-center gap-3 min-w-0 flex-1">
                               <span className="font-display font-black text-lg w-6 text-center shrink-0">#{idx + 1}</span>
@@ -825,12 +813,12 @@ export default function AdminDashboard() {
                                 <p className="font-mono text-[10px] text-gray-500 truncate">@{e.username}</p>
                               </div>
                             </div>
-                            
+
                             <div className="text-right shrink-0">
                               {leaderboardRankBy === "earnings" ? (
                                 <p className="font-display font-bold text-sm">₹{fmt(e.total_earnings)}</p>
                               ) : (
-                                <p className="font-mono font-bold text-xs text-purple-600">{fmt(e.lifetime_points)} OCV</p>
+                                <p className="font-mono font-bold text-xs text-purple-600">{Number(e.lifetime_ocv ?? 0).toFixed(2)} OCV</p>
                               )}
                             </div>
                           </div>
@@ -889,7 +877,7 @@ export default function AdminDashboard() {
                     <Check size={12} className="text-green-500" />
                     <span>Created: {fmtDate(selectedCampaign.created_at)}</span>
                   </li>
-                  {selectedCampaign.status === "PENDING_APPROVAL" && (
+                  {["PENDING_APPROVAL", "AWAITING_FUNDING"].includes(selectedCampaign.status) && (
                     <li className="flex items-center gap-2">
                       <Clock size={12} className="text-amber-500" />
                       <span>Submitted for manual approval queue</span>
@@ -906,7 +894,7 @@ export default function AdminDashboard() {
               >
                 Close
               </button>
-              {selectedCampaign.status === "PENDING_APPROVAL" && (
+              {["PENDING_APPROVAL", "AWAITING_FUNDING"].includes(selectedCampaign.status) && (
                 <>
                   <button
                     onClick={() => {
@@ -978,9 +966,8 @@ export default function AdminDashboard() {
                     </div>
                     <div className="text-right">
                       <p className="font-bold">₹{fmt(c.bounty_pool)}</p>
-                      <span className={`inline-block text-[9px] font-mono font-semibold uppercase ${
-                        c.status === "ACTIVE" ? "text-green-600" : c.status === "PENDING_APPROVAL" ? "text-amber-500" : "text-gray-400"
-                      }`}>{c.status}</span>
+                      <span className={`inline-block text-[9px] font-mono font-semibold uppercase ${c.status === "ACTIVE" ? "text-green-600" : c.status === "PENDING_APPROVAL" ? "text-amber-500" : "text-gray-400"
+                        }`}>{c.status}</span>
                     </div>
                   </div>
                 ))
@@ -1057,9 +1044,8 @@ export default function AdminDashboard() {
                       <p className="text-[10px] text-gray-400 font-mono">Date: {fmtDate(w.created_at)}</p>
                     </div>
                     <div>
-                      <span className={`oc-chip text-[9px] ${
-                        w.status === "PAID" ? "bg-green-100 text-green-700" : w.status === "PENDING" ? "bg-amber-100 text-amber-700" : "bg-red-100 text-red-700"
-                      }`}>{w.status}</span>
+                      <span className={`oc-chip text-[9px] ${w.status === "PAID" ? "bg-green-100 text-green-700" : w.status === "PENDING" ? "bg-amber-100 text-amber-700" : "bg-red-100 text-red-700"
+                        }`}>{w.status}</span>
                     </div>
                   </div>
                 ))

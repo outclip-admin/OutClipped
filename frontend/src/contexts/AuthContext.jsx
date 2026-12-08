@@ -9,7 +9,7 @@ export const AuthProvider = ({ children }) => {
 
   const refresh = useCallback(async () => {
     try {
-      const u = await authMe();
+      const u = await authMe({ forceRefresh: true });
       setUser(u);
       console.log('AuthContext: refreshed user', u);
     } catch {

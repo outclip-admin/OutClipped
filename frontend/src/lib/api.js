@@ -1,11 +1,33 @@
 import axios from "axios";
 
+// done by freebuff — local backend resolution (env pointed at a dead port)
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const LOCAL_BACKEND_PORT = 8000; // backend/server.py listens on 8000 by default
+
+const isLocalUrl = (value) => {
+  try {
+    return LOCAL_HOSTS.has(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+};
+
+// Local backend root. Host follows the page so localhost/127.0.0.1 mismatches
+// cannot break API calls (and CORS allows both).
+const localBackendRoot = () => {
+  const pageHost = typeof window !== "undefined" ? window.location.hostname : "";
+  const host = LOCAL_HOSTS.has(pageHost) ? pageHost : "localhost";
+  return `http://${host}:${LOCAL_BACKEND_PORT}`;
+};
+
+const localApiBase = () => `${localBackendRoot()}/api`;
+
 const getBackendUrl = () => {
   const envUrl = process.env.REACT_APP_BACKEND_URL || process.env.REACT_APP_API_URL;
   if (envUrl && envUrl.trim() !== "") {
     return envUrl.trim().replace(/\/+$/, "");
   }
-  return "http://localhost:8000";
+  return localBackendRoot();
 };
 
 export const BACKEND_URL = getBackendUrl();
@@ -53,6 +75,22 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// done by freebuff — If a local API base is unreachable (stale port in env,
+// backend restarted on another port, localhost vs 127.0.0.1), retry once
+// against the canonical local backend instead of failing the whole request.
+const retryAgainstLocalBackend = (error) => {
+  const config = error.config;
+  if (!config || config._localBackendRetry) return null;
+  if (error.code !== "ERR_NETWORK" && error.code !== "ECONNREFUSED") return null;
+
+  const base = (config.baseURL || API_BASE || "").replace(/\/+$/, "");
+  const fallback = localApiBase();
+  if (!isLocalUrl(base) || base === fallback) return null;
+
+  config._localBackendRetry = true;
+  return api.request({ ...config, baseURL: fallback }).catch(() => null);
+};
+
 // Invalidate on mutations
 api.interceptors.response.use(
   (response) => {
@@ -62,7 +100,10 @@ api.interceptors.response.use(
     }
     return response;
   },
-  (error) => {
+  async (error) => {
+    const recovered = await retryAgainstLocalBackend(error);
+    if (recovered) return recovered;
+
     if (error.code === "ERR_NETWORK" || !error.response) {
       console.warn(
         `[API] Network Error / Unreachable: ${error.config?.baseURL || ""}${error.config?.url || ""}`,
@@ -74,21 +115,28 @@ api.interceptors.response.use(
 );
 
 export async function cachedGet(url, config = {}, ttlMs = DEFAULT_TTL_MS) {
-  const cacheKey = `${url}?${JSON.stringify(config.params || {})}`;
+  const { forceRefresh = false, ...axiosConfig } = config || {};
+  const tokenScope = localStorage.getItem("session_token") || "anon";
+  const cacheKey = `${tokenScope}::${url}?${JSON.stringify(axiosConfig.params || {})}`;
   const now = Date.now();
 
-  const cached = _CACHE.get(cacheKey);
-  if (cached && now - cached.timestamp < ttlMs) {
-    return cached.data;
-  }
+  if (forceRefresh) {
+    _CACHE.delete(cacheKey);
+    _IN_FLIGHT.delete(cacheKey);
+  } else {
+    const cached = _CACHE.get(cacheKey);
+    if (cached && now - cached.timestamp < ttlMs) {
+      return cached.data;
+    }
 
-  if (_IN_FLIGHT.has(cacheKey)) {
-    return _IN_FLIGHT.get(cacheKey);
+    if (_IN_FLIGHT.has(cacheKey)) {
+      return _IN_FLIGHT.get(cacheKey);
+    }
   }
 
   const reqEpoch = _cacheEpoch;
   const promise = api
-    .get(url, config)
+    .get(url, axiosConfig)
     .then((r) => {
       if (_cacheEpoch === reqEpoch) {
         _CACHE.set(cacheKey, { data: r.data, timestamp: Date.now() });
@@ -128,78 +176,98 @@ export const openGoogleLoginPopup = (onSuccess, onError) => {
     `width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes,status=yes`
   );
 
+  if (!popup) {
+    if (onError) onError("Popup was blocked by your browser. Please allow popups and try again.");
+    return null;
+  }
+
+  let settled = false;
+  let timer = null;
+
   const handleMessage = (event) => {
     if (event.origin !== window.location.origin) return;
     if (event.data?.type === "OAUTH_AUTH_SUCCESS") {
+      if (settled) return;
+      settled = true;
+      if (timer) clearInterval(timer);
       window.removeEventListener("message", handleMessage);
       clearApiCache();
       if (onSuccess) onSuccess(event.data.user);
     } else if (event.data?.type === "OAUTH_AUTH_ERROR") {
+      if (settled) return;
+      settled = true;
+      if (timer) clearInterval(timer);
       window.removeEventListener("message", handleMessage);
-      if (onError) onError(event.data.error);
+      if (onError) onError(event.data.error || "Google sign-in failed.");
     }
   };
 
   window.addEventListener("message", handleMessage);
 
-  const timer = setInterval(() => {
-    if (!popup || popup.closed) {
+  timer = setInterval(() => {
+    if (popup.closed) {
       clearInterval(timer);
-      window.removeEventListener("message", handleMessage);
+      setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          window.removeEventListener("message", handleMessage);
+          if (onError) onError("Sign-in window was closed before completing authentication.");
+        }
+      }, 150);
     }
-  }, 1000);
+  }, 500);
 
   return popup;
 };
 
 // Auth
-export const authMe = () => cachedGet("/auth/me", {}, 5000);
+export const authMe = (options = {}) => cachedGet("/auth/me", { forceRefresh: Boolean(options.forceRefresh) }, 5000);
 export const authSession = (session_id) => api.post("/auth/session", { session_id }).then(r => r.data);
 export const authLogout = () => api.post("/auth/logout").then(r => r.data).finally(() => { localStorage.removeItem("session_token"); clearApiCache(); });
 export const setRole = (role) => api.post("/auth/set-role", { role }).then(r => r.data);
 export const updateProfile = (data) => api.put("/auth/profile", data).then(r => r.data);
 
 // Dashboard
-export const getDashboard = (limit = 20, offset = 0) => cachedGet(`/dashboard?limit=${limit}&offset=${offset}`, {}, 15000);
+export const getDashboard = (limit = 20, offset = 0, options = {}) => cachedGet(`/dashboard?limit=${limit}&offset=${offset}`, { forceRefresh: Boolean(options.forceRefresh) }, 15000);
 
 // Campaigns
-export const listCampaigns = (params = {}) => cachedGet("/campaigns", { params }, 15000);
-export const getCampaign = (id) => cachedGet(`/campaigns/${id}`, {}, 15000);
+export const listCampaigns = (params = {}, options = {}) => cachedGet("/campaigns", { params, forceRefresh: Boolean(options.forceRefresh) }, 15000);
+export const getCampaign = (id, options = {}) => cachedGet(`/campaigns/${id}`, { forceRefresh: Boolean(options.forceRefresh) }, 15000);
 export const createCampaign = (data) => api.post("/campaigns", data).then(r => r.data);
 export const updateCampaign = (id, data) => api.patch(`/campaigns/${id}`, data).then(r => r.data);
 export const publishCampaign = (id) => api.post(`/campaigns/${id}/publish`).then(r => r.data);
 export const cancelCampaign = (id) => api.post(`/campaigns/${id}/cancel`).then(r => r.data);
 export const adminSetCampaignStatus = (id, status) => api.post(`/admin/campaigns/${id}/status`, { status }).then(r => r.data);
-export const adminVerifyFunding = (id) => api.post(`/admin/campaigns/${id}/verify-funding`).then(r => r.data);
 export const adminStartSettlement = (id) => api.post(`/admin/campaigns/${id}/start-settlement`).then(r => r.data);
 export const adminPayEditor = (partId, payment_reference) => api.post(`/admin/participations/${partId}/pay`, { payment_reference }).then(r => r.data);
-export const adminGetPendingCampaigns = () => cachedGet("/admin/pending-campaigns", {}, 10000);
+export const adminGetPendingCampaigns = (options = {}) => cachedGet("/admin/pending-campaigns", { forceRefresh: Boolean(options.forceRefresh) }, 10000);
 export const adminApprovalDecision = (id, decision) => api.post(`/admin/campaigns/${id}/approval-decision`, { decision }).then(r => r.data);
 export const saveBankDetails = (data) => api.post("/profile/bank-details", data).then(r => r.data);
-export const getEarnings = () => cachedGet("/earnings", {}, 15000);
+export const getEarnings = (options = {}) => cachedGet("/earnings", { forceRefresh: Boolean(options.forceRefresh) }, 15000);
 export const joinCampaign = (id, youtube_channel) => api.post(`/campaigns/${id}/join`, { youtube_channel }).then(r => r.data);
 export const submitShort = (id, short_url) => api.post(`/campaigns/${id}/submit-short`, { short_url }).then(r => r.data);
 export const syncCampaignMetrics = (id) => api.post(`/campaigns/${id}/sync-metrics`).then(r => r.data);
 
 
-// Clips
+// Clips & OCV Preview
 export const submitClip = (data) => api.post("/clips", data).then(r => r.data);
-export const listClips = (params = {}) => cachedGet("/clips", { params }, 15000);
+export const listClips = (params = {}, options = {}) => cachedGet("/clips", { params, forceRefresh: Boolean(options.forceRefresh) }, 15000);
 export const deleteClip = (clipId) => api.delete(`/clips/${clipId}`).then(r => r.data);
+export const previewOcv = (data) => api.post("/ocv/calculate", data).then(r => r.data);
 export const ytFetch = (clip_url) => api.post("/youtube/fetch", { clip_url }).then(r => r.data);
 
 
 // Leaderboard
-export const lbCampaign = (id) => cachedGet(`/leaderboard/campaign/${id}`, {}, 15000);
-export const lbLifetime = () => cachedGet("/leaderboard/lifetime", {}, 20000);
-export const lbMonthly = () => cachedGet("/leaderboard/monthly", {}, 20000);
+export const lbCampaign = (id, options = {}) => cachedGet(`/leaderboard/campaign/${id}`, { forceRefresh: Boolean(options.forceRefresh) }, 15000);
+export const lbLifetime = (options = {}) => cachedGet("/leaderboard/lifetime", { forceRefresh: Boolean(options.forceRefresh) }, 20000);
+export const lbMonthly = (options = {}) => cachedGet("/leaderboard/monthly", { forceRefresh: Boolean(options.forceRefresh) }, 20000);
 
 // Resources / profile
-export const listResources = () => cachedGet("/resources", {}, 30000);
-export const getUser = (id) => cachedGet(`/users/${id}`, {}, 30000);
-export const getMyFullProfile = () => cachedGet("/profile/me/full", {}, 15000);
-export const getProfileByUsername = (u) => cachedGet(`/profile/by-username/${u}`, {}, 15000);
-export const getProfileById = (id) => cachedGet(`/profile/by-id/${id}`, {}, 15000);
+export const listResources = (options = {}) => cachedGet("/resources", { forceRefresh: Boolean(options.forceRefresh) }, 30000);
+export const getUser = (id, options = {}) => cachedGet(`/users/${id}`, { forceRefresh: Boolean(options.forceRefresh) }, 30000);
+export const getMyFullProfile = (options = {}) => cachedGet("/profile/me/full", { forceRefresh: Boolean(options.forceRefresh) }, 15000);
+export const getProfileByUsername = (u, options = {}) => cachedGet(`/profile/by-username/${u}`, { forceRefresh: Boolean(options.forceRefresh) }, 15000);
+export const getProfileById = (id, options = {}) => cachedGet(`/profile/by-id/${id}`, { forceRefresh: Boolean(options.forceRefresh) }, 15000);
 export const addFeaturedClip = (data) => api.post("/profile/featured-clips", data).then(r => r.data);
 export const removeFeaturedClip = (clipId) => api.delete(`/profile/featured-clips/${clipId}`).then(r => r.data);
 
@@ -214,33 +282,33 @@ export const uploadFile = (file) => {
 
 
 // Creator
-export const creatorDashboard = () => cachedGet("/dashboard/creator", {}, 15000);
+export const creatorDashboard = (options = {}) => cachedGet("/dashboard/creator", { forceRefresh: Boolean(options.forceRefresh) }, 15000);
 export const cloneCampaign = (id) => api.post(`/campaigns/${id}/clone`).then(r => r.data);
 
 // Talent
-export const listTalent = (params = {}) => cachedGet("/talent", { params }, 20000);
+export const listTalent = (params = {}, options = {}) => cachedGet("/talent", { params, forceRefresh: Boolean(options.forceRefresh) }, 20000);
 
 // Social Verification
-export const getVerifiedChannels = () => cachedGet("/social/verified-channels", {}, 15000);
+export const getVerifiedChannels = (options = {}) => cachedGet("/social/verified-channels", { forceRefresh: Boolean(options.forceRefresh) }, 15000);
 export const startYoutubeVerification = (youtube_channel) => api.post("/social/start-youtube-verification", { youtube_channel }).then(r => r.data);
 export const verifyYoutube = (youtube_channel) => api.post("/social/verify-youtube", { youtube_channel }).then(r => r.data);
 export const removeVerifiedChannel = (channelId) => api.delete(`/social/verified-channels/${channelId}`).then(r => r.data);
-export const getVerificationStatus = () => cachedGet("/social/verification-status", {}, 15000);
+export const getVerificationStatus = (options = {}) => cachedGet("/social/verification-status", { forceRefresh: Boolean(options.forceRefresh) }, 15000);
 
 // Wallet and Admin
 export const getWithdrawals = () => cachedGet("/wallet/withdrawals", {}, 10000);
-export const adminGetOverview = () => cachedGet("/admin/overview", {}, 10000);
-export const adminGetCreators = () => cachedGet("/admin/creators", {}, 10000);
-export const adminGetEditors = () => cachedGet("/admin/editors", {}, 10000);
+export const adminGetOverview = (options = {}) => cachedGet("/admin/overview", { forceRefresh: Boolean(options.forceRefresh) }, 10000);
+export const adminGetCreators = (options = {}) => cachedGet("/admin/creators", { forceRefresh: Boolean(options.forceRefresh) }, 10000);
+export const adminGetEditors = (options = {}) => cachedGet("/admin/editors", { forceRefresh: Boolean(options.forceRefresh) }, 10000);
 export const adminSuspendUser = (userId) => api.post(`/admin/users/${userId}/suspend`).then(r => r.data);
 export const adminListWithdrawalRequests = (status) => cachedGet("/admin/withdrawal-requests", { params: { status } }, 10000);
 export const adminSetWithdrawalStatus = (requestId, status) => api.post(`/admin/withdrawal-requests/${requestId}/status`, { status }).then(r => r.data);
-export const adminListAllCampaigns = (status) => cachedGet("/admin/campaigns", { params: { status } }, 10000);
-export const adminListSettlements = () => cachedGet("/admin/settlements", {}, 10000);
-export const adminGetSettlementWorkspace = (campaignId) => cachedGet(`/admin/settlements/${campaignId}/workspace`, {}, 10000);
+export const adminListAllCampaigns = (status, options = {}) => cachedGet("/admin/campaigns", { params: { status }, forceRefresh: Boolean(options.forceRefresh) }, 10000);
+export const adminListSettlements = (options = {}) => cachedGet("/admin/settlements", { forceRefresh: Boolean(options.forceRefresh) }, 10000);
+export const adminGetSettlementWorkspace = (campaignId, options = {}) => cachedGet(`/admin/settlements/${campaignId}/workspace`, { forceRefresh: Boolean(options.forceRefresh) }, 10000);
 export const adminReviewEditor = (campaignId, editorId, status, rejectionReason) => api.post(`/admin/settlements/${campaignId}/review`, { editor_id: editorId, status, rejection_reason: rejectionReason }).then(r => r.data);
 export const adminFinalizeSettlement = (campaignId) => api.post(`/admin/settlements/${campaignId}/finalize`).then(r => r.data);
-export const adminListSettlementReports = () => cachedGet("/admin/settlement-reports", {}, 10000);
+export const adminListSettlementReports = (options = {}) => cachedGet("/admin/settlement-reports", { forceRefresh: Boolean(options.forceRefresh) }, 10000);
 export const adminListWithdrawals = () => cachedGet("/admin/withdrawals", {}, 10000);
 export const adminReviewClip = (campaignId, clipId, status, rejectionReason) => api.post(`/admin/settlements/${campaignId}/clips/${clipId}/review`, { status, rejection_reason: rejectionReason }).then(r => r.data);
 
