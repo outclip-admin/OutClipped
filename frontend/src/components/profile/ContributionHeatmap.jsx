@@ -1,5 +1,4 @@
-// frontend/src/components/profile/ContributionHeatmap.jsx
-import { SubmissionHeatmap } from "@/pages/Profile";
+import { SubmissionHeatmap } from "./SubmissionHeatmap";
 
 export const ContributionHeatmap = SubmissionHeatmap;
 export default ContributionHeatmap;
