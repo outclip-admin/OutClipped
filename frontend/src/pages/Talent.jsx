@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from "react";
 import { Link } from "react-router-dom";
 import { listTalent } from "@/lib/api";
-import { Search, Award, TrendingUp, Eye, Wallet, ChevronRight, AlertCircle } from "lucide-react";
+import { Search, Award, TrendingUp, Eye, IndianRupee, ChevronRight, AlertCircle } from "lucide-react";
 import HireEmailModal from "@/components/HireEmailModal";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
@@ -205,7 +205,7 @@ const EditorCard = ({ ed, onHire }) => (
 
     <div className="mt-4 grid grid-cols-2 gap-2">
       <Stat icon={Eye} label="LIFETIME VIEWS" value={fmtViews(ed.lifetime_views)} />
-      <Stat icon={Wallet} label="LIFETIME EARN" value={`₹${fmt(ed.lifetime_earnings)}`} />
+      <Stat icon={IndianRupee} label="EARNINGS & PAYOUTS" value={`₹${fmt(ed.lifetime_earnings)}`} />
       <Stat icon={TrendingUp} label="AVG RETENTION" value={`${ed.avg_retention}%`} />
       <Stat icon={Award} label="CAMPAIGNS" value={ed.campaigns_completed} />
     </div>

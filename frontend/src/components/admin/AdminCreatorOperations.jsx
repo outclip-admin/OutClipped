@@ -8,6 +8,7 @@ const fmtDate = (iso) => {
 
 export const AdminCreatorOperations = ({
   creatorTab,
+  fundingQueue = [],
   pendingCamps,
   activeCamps,
   creators,
@@ -15,6 +16,7 @@ export const AdminCreatorOperations = ({
   actionBusyId,
   setSelectedCampaign,
   setSelectedCreator,
+  handleFundingDecision,
   handleCampaignApproval,
   handleCampaignStatus,
   handleSuspendUser,
@@ -27,6 +29,83 @@ export const AdminCreatorOperations = ({
 
   return (
     <div className="space-y-6">
+      {/* 0. Direct UPI Funding Queue */}
+      {creatorTab === "FUNDING" && (
+        <div className="oc-card" data-testid="funding-queue-section">
+          <div className="mb-4">
+            <h2 className="font-display text-2xl font-black">Direct UPI Funding Queue</h2>
+            <p className="text-xs text-gray-500 mt-0.5">Verify creator 12-digit UPI UTR transfers before moving campaigns to Pending Approval.</p>
+          </div>
+          {fundingQueue.length === 0 ? (
+            <p className="text-sm text-gray-500 py-10 text-center font-mono">NO CAMPAIGNS AWAITING UPI VERIFICATION</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse" data-testid="funding-queue-table">
+                <thead>
+                  <tr className="border-b-2 border-black font-mono text-[9px] tracking-wider text-[#2D2D2D]">
+                    <th className="pb-3">CAMPAIGN</th>
+                    <th className="pb-3">CREATOR</th>
+                    <th className="pb-3 text-right">PAYABLE (INCL. 15%)</th>
+                    <th className="pb-3">UPI UTR</th>
+                    <th className="pb-3 text-center">SUBMITTED AT</th>
+                    <th className="pb-3 text-right">ACTIONS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {fundingQueue.map((c) => {
+                    const bounty = Number(c.bounty_pool || 0);
+                    const fee = Number(c.platform_fee_amount ?? bounty * 0.15);
+                    const totalPayable = bounty + fee;
+                    const utr = c.payment_utr || c.funding_reference || "—";
+                    const submittedAt = c.funding_submitted_at || c.created_at;
+
+                    return (
+                      <tr key={c.campaign_id} className="border-b border-gray-100 hover:bg-gray-50/50" data-testid={`funding-queue-row-${c.campaign_id}`}>
+                        <td className="py-4 min-w-[180px] max-w-[260px]">
+                          <button
+                            onClick={() => setSelectedCampaign(c)}
+                            className="font-bold hover:underline text-left text-sm line-clamp-2 break-words [overflow-wrap:anywhere] block"
+                          >
+                            {c.title}
+                          </button>
+                          <span className="font-mono text-[10px] text-gray-400">Budget: ₹{fmt(bounty)}</span>
+                        </td>
+                        <td className="py-4 text-xs font-semibold truncate max-w-[140px]">{c.creator_name || c.creator?.name || "—"}</td>
+                        <td className="py-4 text-right font-bold text-sm font-mono text-[#BF00FF]">₹{fmt(totalPayable)}</td>
+                        <td className="py-4 font-mono text-xs font-bold select-all" data-testid={`funding-utr-${c.campaign_id}`}>
+                          {utr}
+                        </td>
+                        <td className="py-4 text-center font-mono text-[11px]">{fmtDate(submittedAt)}</td>
+                        <td className="py-4 text-right shrink-0">
+                          <div className="flex gap-2 justify-end">
+                            <button
+                              disabled={actionBusyId !== null}
+                              onClick={() => handleFundingDecision(c.campaign_id, "APPROVE")}
+                              className="p-1 px-2.5 bg-[#2CFF05] text-black border border-black font-bold text-xs rounded hover:brightness-105"
+                              data-testid={`confirm-funding-btn-${c.campaign_id}`}
+                            >
+                              Confirm Funding
+                            </button>
+                            <button
+                              disabled={actionBusyId !== null}
+                              onClick={() => handleFundingDecision(c.campaign_id, "REJECT")}
+                              className="p-1 px-2.5 bg-white text-red-600 border border-red-500 font-bold text-xs rounded hover:bg-red-50"
+                              data-testid={`reject-funding-btn-${c.campaign_id}`}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 1. Pending Campaigns */}
       {creatorTab === "PENDING" && (
         <div className="oc-card" data-testid="pending-campaigns-section">
@@ -41,46 +120,72 @@ export const AdminCreatorOperations = ({
                     <th className="pb-3">CAMPAIGN NAME</th>
                     <th className="pb-3">CREATOR</th>
                     <th className="pb-3 text-right">BUDGET</th>
+                    <th className="pb-3 text-center">FUNDING</th>
                     <th className="pb-3 text-center">SUBMITTED</th>
                     <th className="pb-3 text-right">ACTIONS</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {pendingCamps.map((c) => (
-                    <tr key={c.campaign_id} className="border-b border-gray-100 hover:bg-gray-50/50" data-testid={`pending-campaign-row-${c.campaign_id}`}>
-                      <td className="py-4 min-w-[200px] max-w-[280px]">
-                        <button
-                          onClick={() => setSelectedCampaign(c)}
-                          className="font-bold hover:underline text-left text-sm line-clamp-2 break-words [overflow-wrap:anywhere] block"
-                        >
-                          {c.title}
-                        </button>
-                      </td>
-                      <td className="py-4 text-xs font-semibold truncate max-w-[150px]">{c.creator_name || "—"}</td>
-                      <td className="py-4 text-right font-bold text-sm">₹{fmt(c.bounty_pool)}</td>
-                      <td className="py-4 text-center font-mono text-[11px]">{fmtDate(c.created_at)}</td>
-                      <td className="py-4 text-right shrink-0">
-                        <div className="flex gap-2 justify-end">
+                  {pendingCamps.map((c) => {
+                    const isUnfunded = c.status === "AWAITING_FUNDING" && !c.escrow_funded;
+                    return (
+                      <tr key={c.campaign_id} className="border-b border-gray-100 hover:bg-gray-50/50" data-testid={`pending-campaign-row-${c.campaign_id}`}>
+                        <td className="py-4 min-w-[200px] max-w-[280px]">
                           <button
-                            disabled={actionBusyId !== null}
-                            onClick={() => handleCampaignApproval(c.campaign_id, "APPROVE")}
-                            className="p-1 px-2.5 bg-[#2CFF05] text-black border border-black font-bold text-xs rounded hover:brightness-105"
-                            data-testid={`approve-campaign-btn-${c.campaign_id}`}
+                            onClick={() => setSelectedCampaign(c)}
+                            className="font-bold hover:underline text-left text-sm line-clamp-2 break-words [overflow-wrap:anywhere] block"
                           >
-                            Approve
+                            {c.title}
                           </button>
-                          <button
-                            disabled={actionBusyId !== null}
-                            onClick={() => handleCampaignApproval(c.campaign_id, "REJECT")}
-                            className="p-1 px-2.5 bg-white text-red-600 border border-red-500 font-bold text-xs rounded hover:bg-red-50"
-                            data-testid={`reject-campaign-btn-${c.campaign_id}`}
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="py-4 text-xs font-semibold truncate max-w-[150px]">{c.creator_name || "—"}</td>
+                        <td className="py-4 text-right font-bold text-sm">₹{fmt(c.bounty_pool)}</td>
+                        <td className="py-4 text-center">
+                          {isUnfunded ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-100 text-amber-800 border border-amber-300 font-bold">
+                              Awaiting UTR Verify
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold">
+                              Funded ✓
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-4 text-center font-mono text-[11px]">{fmtDate(c.created_at)}</td>
+                        <td className="py-4 text-right shrink-0">
+                          <div className="flex gap-2 justify-end">
+                            {isUnfunded ? (
+                              <button
+                                disabled={actionBusyId !== null}
+                                onClick={() => handleFundingDecision(c.campaign_id, "APPROVE")}
+                                className="p-1 px-2.5 bg-[#BF00FF] text-white border border-black font-bold text-xs rounded hover:brightness-105"
+                                data-testid={`verify-funding-inline-btn-${c.campaign_id}`}
+                              >
+                                Confirm Funding First
+                              </button>
+                            ) : (
+                              <button
+                                disabled={actionBusyId !== null}
+                                onClick={() => handleCampaignApproval(c.campaign_id, "APPROVE")}
+                                className="p-1 px-2.5 bg-[#2CFF05] text-black border border-black font-bold text-xs rounded hover:brightness-105"
+                                data-testid={`approve-campaign-btn-${c.campaign_id}`}
+                              >
+                                Approve
+                              </button>
+                            )}
+                            <button
+                              disabled={actionBusyId !== null}
+                              onClick={() => isUnfunded ? handleFundingDecision(c.campaign_id, "REJECT") : handleCampaignApproval(c.campaign_id, "REJECT")}
+                              className="p-1 px-2.5 bg-white text-red-600 border border-red-500 font-bold text-xs rounded hover:bg-red-50"
+                              data-testid={`reject-campaign-btn-${c.campaign_id}`}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -176,7 +281,7 @@ export const AdminCreatorOperations = ({
                       <span className="font-bold text-sm">{c.campaigns_count}</span>
                     </div>
                     <div>
-                      <span className="font-mono text-[9px] text-gray-400 block uppercase">Total Spent</span>
+                      <span className="font-mono text-[9px] text-gray-400 block uppercase">Total Budget</span>
                       <span className="font-bold text-sm">₹{fmt(c.total_spend)}</span>
                     </div>
                   </div>

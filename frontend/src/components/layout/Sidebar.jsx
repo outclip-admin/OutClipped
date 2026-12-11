@@ -10,7 +10,7 @@ const editorNav = [
   { to: "/app/dashboard", label: "Dashboard", icon: LayoutDashboard, tid: "nav-dashboard" },
   { to: "/app/campaigns", label: "Campaigns", icon: Megaphone, tid: "nav-campaigns" },
   { to: "/app/leaderboard", label: "Leaderboard", icon: Trophy, tid: "nav-leaderboard" },
-  { to: "/app/earnings", label: "Earnings", icon: WalletIcon, tid: "nav-earnings" },
+  { to: "/app/earnings", label: "Earnings & Payouts", icon: WalletIcon, tid: "nav-earnings" },
   { to: "/app/resources", label: "Resources", icon: BookOpen, tid: "nav-resources" },
   { to: "/app/social-verification", label: "Social Verification", icon: ShieldCheck, tid: "nav-social-verification" },
 ];
@@ -128,7 +128,7 @@ export const Sidebar = () => {
                   </NavLink>
                   <NavLink to="/app/admin/withdrawals" onClick={close} data-testid="nav-admin-withdrawals"
                     className={({ isActive }) => `oc-sidebar-link ${isActive ? "active" : ""}`}>
-                    <WalletIcon size={18} strokeWidth={2.4} /><span>Admin Withdrawals</span>
+                    <WalletIcon size={18} strokeWidth={2.4} /><span>Payout Ledger</span>
                   </NavLink>
                 </>
               )}

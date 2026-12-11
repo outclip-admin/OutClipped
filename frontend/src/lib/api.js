@@ -235,12 +235,15 @@ export const listCampaigns = (params = {}, options = {}) => cachedGet("/campaign
 export const getCampaign = (id, options = {}) => cachedGet(`/campaigns/${id}`, { forceRefresh: Boolean(options.forceRefresh) }, 15000);
 export const createCampaign = (data) => api.post("/campaigns", data).then(r => r.data);
 export const updateCampaign = (id, data) => api.patch(`/campaigns/${id}`, data).then(r => r.data);
-export const publishCampaign = (id) => api.post(`/campaigns/${id}/publish`).then(r => r.data);
-export const cancelCampaign = (id) => api.post(`/campaigns/${id}/cancel`).then(r => r.data);
+export const publishCampaign = (id, payment_reference = "DIRECT_UPI_PENDING") => api.post(`/campaigns/${id}/publish`, { payment_reference }).then(r => r.data);
+export const submitCampaignPaymentRef = (campaignId, paymentUtr) => api.post(`/campaigns/${campaignId}/submit-payment-ref`, { payment_utr: paymentUtr }).then(r => r.data);
+export const cancelCampaign = (id, refundUtr = null) => api.post(`/campaigns/${id}/cancel`, refundUtr ? { refund_utr: refundUtr } : {}).then(r => r.data);
 export const adminSetCampaignStatus = (id, status) => api.post(`/admin/campaigns/${id}/status`, { status }).then(r => r.data);
 export const adminStartSettlement = (id) => api.post(`/admin/campaigns/${id}/start-settlement`).then(r => r.data);
 export const adminPayEditor = (partId, payment_reference) => api.post(`/admin/participations/${partId}/pay`, { payment_reference }).then(r => r.data);
 export const adminGetPendingCampaigns = (options = {}) => cachedGet("/admin/pending-campaigns", { forceRefresh: Boolean(options.forceRefresh) }, 10000);
+export const adminGetFundingQueue = (options = {}) => cachedGet("/admin/funding-queue", { forceRefresh: Boolean(options.forceRefresh) }, 10000);
+export const adminFundingDecision = (id, decision) => api.post(`/admin/campaigns/${id}/funding-decision`, { decision }).then(r => r.data);
 export const adminApprovalDecision = (id, decision) => api.post(`/admin/campaigns/${id}/approval-decision`, { decision }).then(r => r.data);
 export const saveBankDetails = (data) => api.post("/profile/bank-details", data).then(r => r.data);
 export const getEarnings = (options = {}) => cachedGet("/earnings", { forceRefresh: Boolean(options.forceRefresh) }, 15000);
@@ -328,8 +331,10 @@ export const getNotifications = () => api.get("/notifications").then(r => r.data
 export const markNotificationRead = (id) => api.post(`/notifications/${id}/read`).then(r => r.data);
 export const markAllNotificationsRead = () => api.post("/notifications/read-all").then(r => r.data);
 
-// UPI & Payout Settlement
+// UPI & Payout Ledger Settlement
 export const saveUpiDetails = (upi_id) => api.post("/wallet/save-upi", { upi_id }).then(r => r.data);
+export const getAdminPayouts = (status = null, options = {}) => cachedGet("/admin/payouts", { params: status ? { status } : {}, forceRefresh: Boolean(options.forceRefresh) }, 10000);
+export const markAdminPayoutPaid = (payoutId, payoutUtr) => api.post(`/admin/payouts/${payoutId}/mark-paid`, { payout_utr: payoutUtr }).then(r => r.data);
 export const adminGetPendingPayouts = () => api.get("/admin/pending-payouts").then(r => r.data);
 export const adminSettlePayout = (payout_id, bank_utr) => api.post("/admin/settle-payout", { payout_id, bank_utr }).then(r => r.data);
 

@@ -6,9 +6,10 @@ import {
   adminGetPendingCampaigns,
   adminListAllCampaigns,
   adminSetCampaignStatus,
+  adminFundingDecision,
   adminApprovalDecision,
-  adminListWithdrawalRequests,
-  adminSetWithdrawalStatus,
+  getAdminPayouts,
+  markAdminPayoutPaid,
   adminSuspendUser
 } from "@/lib/api";
 import { Search, X, AlertCircle } from "lucide-react";
@@ -16,36 +17,33 @@ import { AdminOverviewCards } from "@/components/admin/AdminOverviewCards";
 import { AdminSidebarNav } from "@/components/admin/AdminSidebarNav";
 import { AdminCreatorOperations } from "@/components/admin/AdminCreatorOperations";
 import { AdminEditorDirectory } from "@/components/admin/AdminEditorDirectory";
+import { AdminPayoutLedgerTable } from "@/components/admin/AdminPayoutLedgerTable";
 import {
   AdminCampaignReviewModal,
   AdminCreatorHistoryModal,
   AdminEditorDetailModal
 } from "@/components/admin/AdminDetailModals";
 
-const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
-const fmtDate = (iso) => {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-};
-
 export default function AdminDashboard() {
   // Navigation & Tabs
   const [viewMode, setViewMode] = useState("CREATOR"); // CREATOR | EDITOR
-  const [creatorTab, setCreatorTab] = useState("PENDING"); // PENDING | ACTIVE | DIRECTORY
-  const [editorTab, setEditorTab] = useState("WITHDRAWALS"); // WITHDRAWALS | DIRECTORY | LEADERBOARD
+  const [creatorTab, setCreatorTab] = useState("FUNDING"); // FUNDING | PENDING | ACTIVE | DIRECTORY
+  const [editorTab, setEditorTab] = useState("PAYOUTS"); // PAYOUTS | DIRECTORY | LEADERBOARD
 
   // Core Data
   const [overview, setOverview] = useState(null);
   const [creators, setCreators] = useState([]);
   const [editors, setEditors] = useState([]);
+  const [fundingQueue, setFundingQueue] = useState([]);
   const [pendingCamps, setPendingCamps] = useState([]);
   const [activeCamps, setActiveCamps] = useState([]);
-  const [withdrawalRequests, setWithdrawalRequests] = useState([]);
+  const [payoutLedger, setPayoutLedger] = useState([]);
 
   // Loading & Busy States
   const [loading, setLoading] = useState(true);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
+  const [actionError, setActionError] = useState("");
   const [actionBusyId, setActionBusyId] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -70,20 +68,26 @@ export default function AdminDashboard() {
     timer5000.current = setTimeout(() => setShowTimeout(true), 5000);
 
     try {
-      const [over, crs, eds, acs, wds, pendingRes] = await Promise.all([
+      const results = await Promise.allSettled([
         adminGetOverview({ forceRefresh }),
         adminGetCreators({ forceRefresh }),
         adminGetEditors({ forceRefresh }),
         adminListAllCampaigns("ACTIVE", { forceRefresh }),
-        adminListWithdrawalRequests("PENDING"),
-        adminGetPendingCampaigns({ forceRefresh })
+        adminListAllCampaigns("AWAITING_FUNDING", { forceRefresh }),
+        adminGetPendingCampaigns({ forceRefresh }),
+        getAdminPayouts(null, { forceRefresh }),
       ]);
-      setOverview(over);
-      setCreators(crs);
-      setEditors(eds);
-      setActiveCamps(acs);
-      setWithdrawalRequests(wds);
-      setPendingCamps(pendingRes);
+      const val = (idx, fallback) => (results[idx].status === "fulfilled" ? results[idx].value : fallback);
+      if (results.every((r) => r.status === "rejected")) {
+        throw results[0].reason || new Error("All admin requests failed");
+      }
+      setOverview(val(0, null));
+      setCreators(val(1, []) || []);
+      setEditors(val(2, []) || []);
+      setActiveCamps(val(3, []) || []);
+      setFundingQueue(val(4, []) || []);
+      setPendingCamps(val(5, []) || []);
+      setPayoutLedger(val(6, []) || []);
     } catch (e) {
       console.error("Failed to load admin data", e);
       setError("Failed to load platform control panel. Please try again.");
@@ -95,16 +99,36 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     loadData();
+    return () => {
+      if (timer5000.current) clearTimeout(timer5000.current);
+    };
   }, []);
+
+  // Direct UPI Funding Confirmation / Rejection
+  const handleFundingDecision = async (id, decision) => {
+    setActionBusyId(id);
+    setActionError("");
+    try {
+      await adminFundingDecision(id, decision);
+      await loadData(true);
+    } catch (e) {
+      const detail = e?.response?.data?.detail;
+      setActionError(typeof detail === "string" ? detail : "Funding verification action failed.");
+    } finally {
+      setActionBusyId(null);
+    }
+  };
 
   // Campaign Approval/Rejection
   const handleCampaignApproval = async (id, decision) => {
     setActionBusyId(id);
+    setActionError("");
     try {
       await adminApprovalDecision(id, decision);
       await loadData(true);
     } catch (e) {
-      alert(e.response?.data?.detail || "Action failed");
+      const detail = e?.response?.data?.detail;
+      setActionError(typeof detail === "string" ? detail : "Approval action failed.");
     } finally {
       setActionBusyId(null);
     }
@@ -113,24 +137,25 @@ export default function AdminDashboard() {
   // Campaign pause / cancel
   const handleCampaignStatus = async (id, newStatus) => {
     setActionBusyId(id);
+    setActionError("");
     try {
       await adminSetCampaignStatus(id, newStatus);
       await loadData(true);
     } catch (e) {
-      alert(e.response?.data?.detail || "Action failed");
+      const detail = e?.response?.data?.detail;
+      setActionError(typeof detail === "string" ? detail : "Status change failed.");
     } finally {
       setActionBusyId(null);
     }
   };
 
-  // Withdrawal approve / reject (preserved untouched in AdminDashboard.jsx)
-  const handleWithdrawal = async (requestId, status) => {
-    setActionBusyId(requestId);
+  // Mark Payout Ledger Row Paid with outgoing UTR
+  const handleMarkPayoutPaid = async (payoutId, payoutUtr) => {
+    setActionBusyId(payoutId);
+    setActionError("");
     try {
-      await adminSetWithdrawalStatus(requestId, status);
-      await loadData();
-    } catch (e) {
-      alert(e.response?.data?.detail || "Action failed");
+      await markAdminPayoutPaid(payoutId, payoutUtr);
+      await loadData(true);
     } finally {
       setActionBusyId(null);
     }
@@ -140,15 +165,19 @@ export default function AdminDashboard() {
   const handleSuspendUser = async (userId) => {
     if (!window.confirm("Are you sure you want to suspend this user?")) return;
     setActionBusyId(userId);
+    setActionError("");
     try {
       const res = await adminSuspendUser(userId);
       alert(res.message || "User suspended successfully!");
     } catch (e) {
-      alert(e.response?.data?.detail || "Action failed");
+      const detail = e?.response?.data?.detail;
+      setActionError(typeof detail === "string" ? detail : "Suspend action failed.");
     } finally {
       setActionBusyId(null);
     }
   };
+
+  const readyPayoutsCount = payoutLedger.filter((p) => p.status === "READY_FOR_PAYOUT").length;
 
   return (
     <div data-testid="admin-dashboard-page" className="max-w-7xl mx-auto pb-20">
@@ -186,8 +215,18 @@ export default function AdminDashboard() {
         </div>
       </header>
 
+      {actionError && (
+        <div className="mb-6 p-4 rounded-xl bg-red-50 border-2 border-red-500 text-red-700 font-mono text-xs flex items-center justify-between gap-3" data-testid="admin-action-error">
+          <div className="flex items-center gap-2">
+            <AlertCircle size={16} className="shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button onClick={() => setActionError("")} className="underline font-bold shrink-0">Dismiss</button>
+        </div>
+      )}
+
       {/* PLATFORM OVERVIEW CARDS */}
-      <AdminOverviewCards overview={overview} />
+      <AdminOverviewCards overview={overview} readyPayoutsCount={readyPayoutsCount} />
 
       {loading ? (
         showTimeout ? (
@@ -199,7 +238,7 @@ export default function AdminDashboard() {
         ) : (
           <div className="space-y-8 animate-pulse animate-fade-in p-6" data-testid="admin-skeleton">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              {[1, 2, 3, 4].map(i => (
+              {[1, 2, 3, 4].map((i) => (
                 <div key={i} className="oc-card h-24 bg-gray-100 border border-gray-200" />
               ))}
             </div>
@@ -224,9 +263,10 @@ export default function AdminDashboard() {
             setCreatorTab={setCreatorTab}
             editorTab={editorTab}
             setEditorTab={setEditorTab}
+            fundingQueueCount={fundingQueue.length}
             pendingCampsCount={pendingCamps.length}
             activeCampsCount={activeCamps.length}
-            withdrawalRequestsCount={withdrawalRequests.length}
+            readyPayoutsCount={readyPayoutsCount}
           />
 
           {/* MAIN OPERATIONS WORKSPACE */}
@@ -255,6 +295,7 @@ export default function AdminDashboard() {
             {viewMode === "CREATOR" && (
               <AdminCreatorOperations
                 creatorTab={creatorTab}
+                fundingQueue={fundingQueue}
                 pendingCamps={pendingCamps}
                 activeCamps={activeCamps}
                 creators={creators}
@@ -262,6 +303,7 @@ export default function AdminDashboard() {
                 actionBusyId={actionBusyId}
                 setSelectedCampaign={setSelectedCampaign}
                 setSelectedCreator={setSelectedCreator}
+                handleFundingDecision={handleFundingDecision}
                 handleCampaignApproval={handleCampaignApproval}
                 handleCampaignStatus={handleCampaignStatus}
                 handleSuspendUser={handleSuspendUser}
@@ -271,62 +313,18 @@ export default function AdminDashboard() {
             {/* EDITOR OPERATIONS WORKSPACE */}
             {viewMode === "EDITOR" && (
               <div className="space-y-6">
-                {/* 1. Withdrawal Requests (kept in-place in AdminDashboard.jsx) */}
-                {editorTab === "WITHDRAWALS" && (
-                  <div className="oc-card" data-testid="withdrawal-requests-section">
-                    <h2 className="font-display text-2xl font-black mb-4">Pending withdrawals</h2>
-                    {withdrawalRequests.length === 0 ? (
-                      <p className="text-sm text-gray-500 py-10 text-center font-mono">NO PENDING PAYOUT REQUESTS</p>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse" data-testid="withdrawals-table">
-                          <thead>
-                            <tr className="border-b-2 border-black font-mono text-[9px] tracking-wider text-[#2D2D2D]">
-                              <th className="pb-3">EDITOR</th>
-                              <th className="pb-3 text-right">AMOUNT</th>
-                              <th className="pb-3 text-center">REQUEST DATE</th>
-                              <th className="pb-3 text-center">STATUS</th>
-                              <th className="pb-3 text-right">ACTIONS</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {withdrawalRequests.map((r) => (
-                              <tr key={r.request_id} className="border-b border-gray-100 hover:bg-gray-50/50" data-testid={`withdrawal-row-${r.request_id}`}>
-                                <td className="py-4 font-bold text-sm min-w-[180px] max-w-[240px]">
-                                  <span className="block truncate">{r.editor_name}</span>
-                                  <span className="font-mono text-xs font-normal text-gray-400 block truncate">@{r.editor_username}</span>
-                                </td>
-                                <td className="py-4 text-right font-display font-bold text-sm">₹{fmt(r.amount)}</td>
-                                <td className="py-4 text-center font-mono text-[11px] text-gray-500">{fmtDate(r.created_at)}</td>
-                                <td className="py-4 text-center">
-                                  <span className="oc-chip bg-amber-100 text-amber-700 text-[10px] tracking-wide py-0.5">{r.status}</span>
-                                </td>
-                                <td className="py-4 text-right">
-                                  <div className="flex gap-2 justify-end">
-                                    <button
-                                      disabled={actionBusyId !== null}
-                                      onClick={() => handleWithdrawal(r.request_id, "PAID")}
-                                      className="p-1 px-3 bg-[#2CFF05] text-black border border-black font-bold text-xs rounded hover:brightness-105"
-                                      data-testid={`approve-wd-btn-${r.request_id}`}
-                                    >
-                                      Approve
-                                    </button>
-                                    <button
-                                      disabled={actionBusyId !== null}
-                                      onClick={() => handleWithdrawal(r.request_id, "REJECTED")}
-                                      className="p-1 px-3 bg-white text-red-600 border border-red-500 font-bold text-xs rounded hover:bg-red-50"
-                                      data-testid={`reject-wd-btn-${r.request_id}`}
-                                    >
-                                      Reject
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
+                {/* 1. Payout Ledger */}
+                {editorTab === "PAYOUTS" && (
+                  <div className="oc-card" data-testid="payout-ledger-section">
+                    <div className="mb-4">
+                      <h2 className="font-display text-2xl font-black">Clipper Payout Ledger</h2>
+                      <p className="text-xs text-gray-500 mt-0.5">Transfer settled OCV rewards directly via UPI or Bank and record the outgoing UTR.</p>
+                    </div>
+                    <AdminPayoutLedgerTable
+                      payouts={payoutLedger}
+                      onMarkPaid={handleMarkPayoutPaid}
+                      busyPayoutId={actionBusyId}
+                    />
                   </div>
                 )}
 
@@ -351,6 +349,7 @@ export default function AdminDashboard() {
         selectedCampaign={selectedCampaign}
         setSelectedCampaign={setSelectedCampaign}
         handleCampaignApproval={handleCampaignApproval}
+        handleFundingDecision={handleFundingDecision}
       />
 
       <AdminCreatorHistoryModal

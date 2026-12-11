@@ -11,8 +11,11 @@ export const AdminCampaignReviewModal = ({
   selectedCampaign,
   setSelectedCampaign,
   handleCampaignApproval,
+  handleFundingDecision,
 }) => {
   if (!selectedCampaign) return null;
+  const utr = selectedCampaign.payment_utr || selectedCampaign.funding_reference;
+  const isUnfunded = selectedCampaign.status === "AWAITING_FUNDING" && !selectedCampaign.escrow_funded;
 
   return (
     <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
@@ -32,7 +35,7 @@ export const AdminCampaignReviewModal = ({
         <div className="space-y-4 text-sm mb-6">
           <div className="grid grid-cols-2 gap-4">
             <div className="bg-gray-50 p-3 rounded-lg border border-gray-100">
-              <span className="font-mono text-[9px] text-gray-400 block uppercase">BUDGET</span>
+              <span className="font-mono text-[9px] text-gray-400 block uppercase">CAMPAIGN BUDGET</span>
               <span className="font-display font-bold text-lg">₹ {fmt(selectedCampaign.bounty_pool)}</span>
             </div>
             <div className="bg-gray-50 p-3 rounded-lg border border-gray-100">
@@ -42,6 +45,16 @@ export const AdminCampaignReviewModal = ({
               </span>
             </div>
           </div>
+
+          {utr && (
+            <div className="bg-gray-50 p-3 rounded-lg border border-gray-200 font-mono text-xs">
+              <span className="text-[9px] text-gray-400 block uppercase">DIRECT UPI UTR</span>
+              <span className="font-bold select-all text-black">{utr}</span>
+              {selectedCampaign.funding_submitted_at && (
+                <span className="block text-[10px] text-gray-500 mt-0.5">Submitted: {fmtDate(selectedCampaign.funding_submitted_at)}</span>
+              )}
+            </div>
+          )}
 
           <div>
             <span className="font-mono text-[9px] text-gray-400 block uppercase">CREATOR INFORMATION</span>
@@ -59,7 +72,7 @@ export const AdminCampaignReviewModal = ({
               {["PENDING_APPROVAL", "AWAITING_FUNDING"].includes(selectedCampaign.status) && (
                 <li className="flex items-center gap-2">
                   <Clock size={12} className="text-amber-500" />
-                  <span>Submitted for manual approval queue</span>
+                  <span>{isUnfunded ? "Awaiting Direct UPI UTR verification" : "Funding verified · Ready for campaign approval"}</span>
                 </li>
               )}
             </ul>
@@ -73,7 +86,28 @@ export const AdminCampaignReviewModal = ({
           >
             Close
           </button>
-          {["PENDING_APPROVAL", "AWAITING_FUNDING"].includes(selectedCampaign.status) && (
+          {isUnfunded && handleFundingDecision ? (
+            <>
+              <button
+                onClick={() => {
+                  handleFundingDecision(selectedCampaign.campaign_id, "APPROVE");
+                  setSelectedCampaign(null);
+                }}
+                className="p-2 px-4 bg-[#2CFF05] text-black border border-black rounded-lg text-xs font-bold hover:brightness-105"
+              >
+                Confirm Funding
+              </button>
+              <button
+                onClick={() => {
+                  handleFundingDecision(selectedCampaign.campaign_id, "REJECT");
+                  setSelectedCampaign(null);
+                }}
+                className="p-2 px-4 bg-red-600 text-white rounded-lg text-xs font-bold hover:bg-red-700"
+              >
+                Reject Funding
+              </button>
+            </>
+          ) : ["PENDING_APPROVAL", "AWAITING_FUNDING"].includes(selectedCampaign.status) && (
             <>
               <button
                 onClick={() => {
@@ -132,7 +166,7 @@ export const AdminCreatorHistoryModal = ({
             <span className="font-display font-bold text-lg">{selectedCreator.campaigns_count}</span>
           </div>
           <div className="bg-gray-50 p-3 rounded-lg border border-gray-100 text-center">
-            <span className="font-mono text-[9px] text-gray-400 block uppercase">Total Distributed Spend</span>
+            <span className="font-mono text-[9px] text-gray-400 block uppercase">Total Campaign Budget</span>
             <span className="font-display font-bold text-lg text-green-600">₹{fmt(selectedCreator.total_spend)}</span>
           </div>
         </div>
@@ -196,49 +230,25 @@ export const AdminEditorDetailModal = ({
 
         <header className="mb-4 min-w-0">
           <span className="font-mono text-[9px] text-[#BF00FF] tracking-wider block uppercase">
-            Editor Profile Summary
+            Editor Earnings & Payouts Summary
           </span>
           <h3 className="font-display text-xl font-black truncate">{selectedEditor.name}</h3>
           <p className="text-xs text-gray-500 font-mono truncate">@{selectedEditor.username || "no-username"} · {selectedEditor.email}</p>
         </header>
 
-        <div className="grid grid-cols-4 gap-2 mb-4 text-center">
-          <div className="bg-gray-50 p-2 rounded border border-gray-100">
-            <span className="font-mono text-[8px] text-gray-400 block uppercase leading-none mb-1">Wallet Bal</span>
-            <span className="font-bold text-xs">₹{fmt(selectedEditor.wallet_balance)}</span>
-          </div>
+        <div className="grid grid-cols-3 gap-2 mb-4 text-center">
           <div className="bg-gray-50 p-2 rounded border border-gray-100">
             <span className="font-mono text-[8px] text-gray-400 block uppercase leading-none mb-1">Total Earned</span>
             <span className="font-bold text-xs">₹{fmt(selectedEditor.total_earnings)}</span>
           </div>
           <div className="bg-gray-50 p-2 rounded border border-gray-100">
-            <span className="font-mono text-[8px] text-gray-400 block uppercase leading-none mb-1">Withdrawn</span>
-            <span className="font-bold text-xs text-green-600">₹{fmt(selectedEditor.total_withdrawn)}</span>
+            <span className="font-mono text-[8px] text-gray-400 block uppercase leading-none mb-1">Paid Out</span>
+            <span className="font-bold text-xs text-green-600">₹{fmt(selectedEditor.total_withdrawn || selectedEditor.total_earnings)}</span>
           </div>
           <div className="bg-gray-50 p-2 rounded border border-gray-100">
-            <span className="font-mono text-[8px] text-gray-400 block uppercase leading-none mb-1">OCV</span>
-            <span className="font-bold text-xs text-purple-600">{fmt(selectedEditor.lifetime_points)}</span>
+            <span className="font-mono text-[8px] text-gray-400 block uppercase leading-none mb-1">Lifetime OCV</span>
+            <span className="font-bold text-xs text-purple-600">{Number(selectedEditor.lifetime_ocv ?? selectedEditor.lifetime_points ?? 0).toFixed(2)}</span>
           </div>
-        </div>
-
-        <h4 className="font-mono text-[10px] text-gray-400 tracking-[0.2em] mb-2 uppercase">Withdrawal History</h4>
-        <div className="flex-1 overflow-y-auto border border-gray-100 rounded-lg p-2 space-y-2 mb-4">
-          {selectedEditor.withdrawal_history.length === 0 ? (
-            <p className="text-xs text-gray-400 py-6 text-center">No withdrawals recorded.</p>
-          ) : (
-            selectedEditor.withdrawal_history.map((w) => (
-              <div key={w.request_id} className="bg-gray-50 p-3 rounded border border-gray-100 flex items-center justify-between text-xs">
-                <div>
-                  <p className="font-bold">₹{fmt(w.amount)}</p>
-                  <p className="text-[10px] text-gray-400 font-mono">Date: {fmtDate(w.created_at)}</p>
-                </div>
-                <div>
-                  <span className={`oc-chip text-[9px] ${w.status === "PAID" ? "bg-green-100 text-green-700" : w.status === "PENDING" ? "bg-amber-100 text-amber-700" : "bg-red-100 text-red-700"
-                    }`}>{w.status}</span>
-                </div>
-              </div>
-            ))
-          )}
         </div>
 
         <footer className="flex justify-between items-center mt-auto pt-2 border-t">

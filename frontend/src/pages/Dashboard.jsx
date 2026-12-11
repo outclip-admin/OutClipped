@@ -158,9 +158,9 @@ const EditorDash = ({ data, onReload }) => {
       </header>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 mb-8 sm:mb-10">
-        <Stat tid="stat-paid" label="Wallet Balance" value={`₹ ${fmt(stats.wallet_balance)}`} bg="#2CFF05" color="#000" />
+        <Stat tid="stat-paid" label="Earnings & Payouts" value={`₹ ${fmt(stats.total_earnings)}`} bg="#2CFF05" color="#000" />
         <Stat tid="stat-pending" label="Pending Settlement" value={`₹ ${fmt(stats.pending_earnings)}`} bg="#BF00FF" color="#fff" />
-        <Stat tid="stat-campaigns" label="Total Earnings" value={`₹ ${fmt(stats.total_earnings)}`} bg="#2D2D2D" color="#fff" />
+        <Stat tid="stat-campaigns" label="Campaigns Joined" value={stats.campaigns_joined ?? active_campaigns.length} bg="#2D2D2D" color="#fff" />
       </div>
 
       {/* Active campaigns FIRST */}
@@ -279,7 +279,7 @@ const CreatorDash = ({ data, navigate }) => {
         <Stat tid="stat-camps" label="Campaigns Posted" value={stats.campaigns_posted} bg="#2CFF05" color="#000" />
         <Stat tid="stat-clips" label="Total Clips Received" value={fmt(stats.total_clips)} bg="#BF00FF" color="#fff" />
         <Stat tid="stat-paid" label="Total Paid Out" value={`₹ ${fmt(stats.total_paid_out)}`} bg="#2D2D2D" color="#fff" />
-        <Stat tid="stat-escrow" label="In Escrow" value={`₹ ${fmt(stats.in_escrow)}`} bg="#fff" color="#000" />
+        <Stat tid="stat-escrow" label="Active Campaign Budget" value={`₹ ${fmt(stats.in_escrow)}`} bg="#fff" color="#000" />
       </div>
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="oc-card lg:col-span-2" data-testid="my-campaigns">

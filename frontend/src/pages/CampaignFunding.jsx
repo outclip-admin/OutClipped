@@ -1,39 +1,61 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { getCampaign, manualDeposit } from "@/lib/api";
-import { useAuth } from "@/contexts/AuthContext";
-import { CreditCard, AlertCircle, ArrowLeft, CheckCircle2 } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import { getCampaign, publishCampaign, submitCampaignPaymentRef } from "@/lib/api";
+import { AlertCircle, ArrowLeft, CheckCircle2, Copy, Check, Smartphone, ShieldCheck } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 
 export default function CampaignFunding() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
-  
+
   const [campaign, setCampaign] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [utrNumber, setUtrNumber] = useState("");
+  const [utrError, setUtrError] = useState("");
   const [submitted, setSubmitted] = useState(false);
+  const [copiedField, setCopiedField] = useState(null);
 
-  useEffect(() => {
-    getCampaign(id)
-      .then(res => {
+  const loadCampaign = (forceRefresh = false) => {
+    setLoading(true);
+    setError(null);
+    getCampaign(id, { forceRefresh })
+      .then((res) => {
         setCampaign(res);
+        const existingUtr = res.payment_utr || res.funding_reference || "";
         if (res.status === "ACTIVE") {
           navigate(`/app/campaigns/${id}`, { replace: true });
-        } else if (res.status === "PENDING_PAYMENT") {
+        } else if (
+          res.escrow_funded ||
+          res.status === "PENDING_APPROVAL" ||
+          (res.status === "AWAITING_FUNDING" && /^\d{12}$/.test(String(existingUtr).trim()))
+        ) {
+          setUtrNumber(String(existingUtr).trim());
           setSubmitted(true);
+        } else if (existingUtr && /^\d{12}$/.test(String(existingUtr).trim())) {
+          setUtrNumber(String(existingUtr).trim());
         }
       })
-      .catch(err => {
+      .catch((err) => {
         console.error(err);
         setError("Failed to load campaign details.");
       })
       .finally(() => setLoading(false));
-  }, [id, navigate]);
+  };
+
+  useEffect(() => {
+    loadCampaign();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const copyValue = (key, val) => {
+    navigator.clipboard.writeText(String(val));
+    setCopiedField(key);
+    setTimeout(() => setCopiedField(null), 1800);
+  };
 
   if (loading) {
     return (
@@ -53,28 +75,36 @@ export default function CampaignFunding() {
     );
   }
 
-  const bounty = campaign.bounty_pool || 0;
-  const fee = campaign.platform_fee_amount || (bounty * 0.15);
-  const total = bounty + fee;
+  const campaignId = campaign.campaign_id || id;
+  const bounty = Number(campaign.bounty_pool || 0);
+  const fee = Number(campaign.platform_fee_amount ?? bounty * 0.15);
+  const totalPayable = Number((bounty + fee).toFixed(2));
+  const upiId = process.env.REACT_APP_PLATFORM_UPI_ID || "outclipped@upi";
+  const upiUri = `upi://pay?pa=${upiId}&pn=OutClipped&am=${totalPayable}&cu=INR&tn=${encodeURIComponent("OutClipped " + campaignId)}`;
 
   const handlePay = async (e) => {
     e.preventDefault();
-    if (!utrNumber || utrNumber.length < 6) {
-      alert("Please enter a valid UTR or Reference Number");
+    setUtrError("");
+    const cleanedUtr = (utrNumber || "").trim();
+    if (!/^\d{12}$/.test(cleanedUtr)) {
+      setUtrError("Please enter a valid 12-digit numeric UPI UTR.");
       return;
     }
-    
+
     setBusy(true);
     try {
-      await manualDeposit({
-        campaign_id: campaign.campaign_id,
-        amount: total,
-        utr_number: utrNumber
-      });
+      // Transition DRAFT -> AWAITING_FUNDING first so submit-payment-ref accepts the UTR
+      if (campaign.status === "DRAFT") {
+        await publishCampaign(campaignId, cleanedUtr);
+      }
+      await submitCampaignPaymentRef(campaignId, cleanedUtr);
+      const updated = await getCampaign(campaignId, { forceRefresh: true });
+      setCampaign(updated);
+      setUtrNumber(cleanedUtr);
       setSubmitted(true);
-      alert("Payment submitted. Your campaign will go live once verified by our team (typically 2-4 hours).");
-    } catch (e) {
-      alert(e.response?.data?.detail || "Payment submission failed");
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      setUtrError(typeof detail === "string" ? detail : "Failed to submit UPI UTR. Please check the number and try again.");
     } finally {
       setBusy(false);
     }
@@ -82,40 +112,73 @@ export default function CampaignFunding() {
 
   if (submitted) {
     return (
-      <div className="p-6 max-w-lg mx-auto text-center space-y-4 py-20">
-        <CheckCircle2 className="mx-auto text-[#2CFF05]" size={48} />
-        <h1 className="font-display text-4xl font-black mt-1">Payment Under Review</h1>
-        <p className="text-gray-600">
-          Your payment (UTR: {campaign.utr_number || utrNumber}) is being verified by our team. 
-          Your campaign will go live automatically once approved.
-        </p>
-        <button onClick={() => navigate("/app/campaigns")} className="oc-btn oc-btn-primary w-full mt-4">
-          Go to Dashboard
-        </button>
+      <div className="p-6 max-w-lg mx-auto space-y-6 py-14" data-testid="campaign-funding-submitted">
+        <div className="oc-card border-2 border-black text-center space-y-4 p-8">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-100 text-amber-900 border-2 border-black font-mono text-xs font-bold uppercase" data-testid="payment-verification-pending-badge">
+            <ShieldCheck size={14} /> Payment Verification Pending
+          </div>
+          <CheckCircle2 className="mx-auto text-[#2CFF05]" size={48} />
+          <h1 className="font-display text-3xl md:text-4xl font-black">UTR Submitted for Verification</h1>
+          <p className="text-sm text-[#2D2D2D]">
+            Your Direct UPI transfer for <strong>{campaign.title}</strong> is queued for admin verification.
+            Once verified, your campaign budget will be locked for clipper payouts and ready for activation.
+          </p>
+
+          <div className="border-2 border-black rounded-xl p-4 bg-[#F8F8F8] text-left font-mono text-xs space-y-2">
+            <div className="flex justify-between gap-2">
+              <span className="text-gray-500">CAMPAIGN ID</span>
+              <span className="font-bold select-all">{campaignId}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-gray-500">AMOUNT PAID</span>
+              <span className="font-bold text-[#BF00FF]">₹{fmt(totalPayable)}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-gray-500">UPI UTR</span>
+              <span className="font-bold select-all" data-testid="submitted-utr-value">{campaign.payment_utr || utrNumber}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <button onClick={() => navigate(`/app/campaigns/${campaignId}`)} className="oc-btn oc-btn-primary flex-1">
+              View Campaign
+            </button>
+            <button onClick={() => navigate("/app/campaigns")} className="oc-btn oc-btn-ghost flex-1">
+              All Campaigns
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="p-6 max-w-lg mx-auto space-y-6" data-testid="campaign-funding-page">
-      <button onClick={() => navigate(`/app/campaigns/new?edit=${campaign.campaign_id}`)} className="font-mono text-xs tracking-[0.2em] flex items-center gap-1 mb-2" data-testid="back-btn">
-        <ArrowLeft size={14}/> BACK TO EDIT
-      </button>
+    <div className="p-4 sm:p-6 max-w-xl mx-auto space-y-6" data-testid="campaign-funding-page">
+      {campaign.status === "DRAFT" ? (
+        <button onClick={() => navigate(`/app/campaigns/new?edit=${campaignId}`)} className="font-mono text-xs tracking-[0.2em] flex items-center gap-1 mb-2" data-testid="back-btn">
+          <ArrowLeft size={14} /> BACK TO EDIT
+        </button>
+      ) : (
+        <button onClick={() => navigate(`/app/campaigns/${campaignId}`)} className="font-mono text-xs tracking-[0.2em] flex items-center gap-1 mb-2" data-testid="back-btn">
+          <ArrowLeft size={14} /> BACK TO CAMPAIGN
+        </button>
+      )}
 
       <div>
-        <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">MANUAL PAYMENT & UPI TRANSFER</p>
-        <h1 className="font-display text-4xl font-black mt-1">Fund campaign.</h1>
+        <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">DIRECT UPI CAMPAIGN CHECKOUT</p>
+        <h1 className="font-display text-4xl font-black mt-1">Fund campaign budget.</h1>
       </div>
 
       <div className="oc-card space-y-6">
         <div>
           <h2 className="font-display text-2xl font-black mb-1">{campaign.title}</h2>
-          <p className="text-xs text-gray-500">Complete payment to activate your campaign and make it visible to editors.</p>
+          <p className="text-xs text-gray-500">Pay the exact campaign budget + service fee directly via UPI, then enter your 12-digit UPI UTR below.</p>
         </div>
 
-        <div className="border-2 border-black rounded-xl p-4 bg-[#F8F8F8] space-y-2" data-testid="checkout-split">
+        {/* Cost breakdown + copyable details */}
+        <div className="border-2 border-black rounded-xl p-4 bg-[#F8F8F8] space-y-2.5" data-testid="checkout-split">
           <div className="flex justify-between text-sm">
-            <span className="text-gray-600 font-medium">Campaign Bounty:</span>
+            <span className="text-gray-600 font-medium">Campaign Budget (Clipper Pool):</span>
             <span className="font-bold font-mono">₹{fmt(bounty)}</span>
           </div>
           <div className="flex justify-between text-sm">
@@ -123,52 +186,129 @@ export default function CampaignFunding() {
             <span className="font-bold font-mono">₹{fmt(fee)}</span>
           </div>
           <hr className="border-black/10 my-1" />
-          <div className="flex justify-between font-display text-lg font-black">
+          <div className="flex items-center justify-between font-display text-lg font-black">
             <span>Total Payable:</span>
-            <span className="text-[#BF00FF]">₹{fmt(total)}</span>
+            <div className="flex items-center gap-2">
+              <span className="text-[#BF00FF] font-mono" data-testid="total-payable-amount">₹{fmt(totalPayable)}</span>
+              <button
+                type="button"
+                onClick={() => copyValue("amount", totalPayable)}
+                className="px-2 py-1 text-[10px] font-mono font-bold border border-black rounded bg-white hover:bg-[#2CFF05] flex items-center gap-1"
+                data-testid="copy-amount-btn"
+              >
+                {copiedField === "amount" ? <Check size={11} /> : <Copy size={11} />}
+                {copiedField === "amount" ? "Copied" : "Copy"}
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="p-4 bg-white border-2 border-black rounded-xl space-y-4">
-          <p className="text-sm font-bold text-center">Scan QR or Pay to UPI ID</p>
-          <div className="w-48 h-48 mx-auto bg-gray-200 border-2 border-dashed border-gray-400 flex items-center justify-center rounded-xl">
-             <span className="text-gray-500 text-xs font-mono">QR PLACEHOLDER</span>
+        {/* Dynamic Direct UPI QR & Mobile Deep Link */}
+        <div className="p-5 bg-white border-2 border-black rounded-2xl space-y-4">
+          <div className="text-center">
+            <p className="font-display text-lg font-black">Scan Dynamic UPI QR</p>
+            <p className="font-mono text-[11px] text-gray-500 mt-0.5">Pre-filled with ₹{fmt(totalPayable)} & campaign note</p>
           </div>
-          <p className="text-center font-mono font-bold text-lg bg-gray-100 p-2 rounded-lg select-all">
-            pay@outclip
-          </p>
+
+          <div className="w-52 h-52 mx-auto bg-white border-2 border-black p-3 flex items-center justify-center rounded-2xl shadow-[4px_4px_0_0_#000]" data-testid="upi-qr-container">
+            <QRCodeSVG value={upiUri} size={180} level="M" includeMargin={false} />
+          </div>
+
+          <a
+            href={upiUri}
+            className="oc-btn oc-btn-secondary w-full flex items-center justify-center gap-2 text-xs font-mono font-bold"
+            data-testid="pay-via-upi-app-link"
+          >
+            <Smartphone size={15} /> Pay via UPI App (GPay / PhonePe / Paytm)
+          </a>
+
+          <div className="space-y-2 pt-2 border-t border-black/10 font-mono text-xs">
+            <div className="flex items-center justify-between gap-2 bg-gray-100 p-2.5 rounded-lg border border-black/15">
+              <div className="min-w-0">
+                <span className="block text-[9px] text-gray-500 uppercase">Platform UPI ID</span>
+                <span className="font-bold select-all break-all" data-testid="platform-upi-id">{upiId}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => copyValue("upi", upiId)}
+                className="px-2.5 py-1 border border-black rounded bg-white hover:bg-[#2CFF05] font-bold text-[10px] shrink-0 flex items-center gap-1"
+                data-testid="copy-upi-btn"
+              >
+                {copiedField === "upi" ? <Check size={11} /> : <Copy size={11} />}
+                {copiedField === "upi" ? "Copied" : "Copy UPI"}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 bg-gray-100 p-2.5 rounded-lg border border-black/15">
+              <div className="min-w-0">
+                <span className="block text-[9px] text-gray-500 uppercase">Campaign Reference Note</span>
+                <span className="font-bold select-all break-all" data-testid="campaign-ref-id">{campaignId}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => copyValue("campaign", campaignId)}
+                className="px-2.5 py-1 border border-black rounded bg-white hover:bg-[#2CFF05] font-bold text-[10px] shrink-0 flex items-center gap-1"
+                data-testid="copy-campaign-id-btn"
+              >
+                {copiedField === "campaign" ? <Check size={11} /> : <Copy size={11} />}
+                {copiedField === "campaign" ? "Copied" : "Copy ID"}
+              </button>
+            </div>
+          </div>
         </div>
 
+        {/* 12-Digit UTR Submission Form */}
         <form onSubmit={handlePay} className="space-y-4">
-          <div className="space-y-1">
-            <label className="text-sm font-bold">Enter 12-digit UPI Reference / UTR Number</label>
+          <div className="space-y-1.5">
+            <label className="text-xs font-mono font-bold tracking-wider uppercase block">
+              12-Digit UPI UTR / Reference Number
+            </label>
             <input
               type="text"
+              inputMode="numeric"
+              maxLength={12}
               required
               value={utrNumber}
-              onChange={(e) => setUtrNumber(e.target.value)}
-              placeholder="e.g. 123456789012"
-              className="w-full p-3 border-2 border-black rounded-xl font-mono focus:outline-none focus:ring-2 focus:ring-[#2CFF05]"
+              onChange={(e) => {
+                const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 12);
+                setUtrNumber(digitsOnly);
+                if (utrError) setUtrError("");
+              }}
+              placeholder="Enter 12-digit UTR (e.g. 412345678901)"
+              className="w-full p-3 border-2 border-black rounded-xl font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#2CFF05]"
+              data-testid="utr-input"
             />
+            <p className="font-mono text-[10px] text-gray-500">
+              {utrNumber.length}/12 digits · Found in your UPI app transaction details
+            </p>
           </div>
-          
-          <button 
+
+          {utrError && (
+            <div className="p-3 rounded-xl bg-red-50 border-2 border-red-500 text-red-700 font-mono text-xs flex items-start gap-2" data-testid="utr-submit-error">
+              <AlertCircle size={15} className="shrink-0 mt-0.5" />
+              <span>{utrError}</span>
+            </div>
+          )}
+
+          <button
             type="submit"
-            disabled={busy} 
-            className="oc-btn oc-btn-primary w-full" 
+            disabled={busy || utrNumber.length !== 12}
+            className="oc-btn oc-btn-primary w-full disabled:opacity-50"
             data-testid="checkout-confirm"
           >
-            {busy ? "Submitting..." : "Submit Payment UTR"}
+            {busy ? "Submitting UTR…" : "Submit 12-Digit UPI UTR"}
           </button>
         </form>
 
-        <button 
-          onClick={() => navigate(`/app/campaigns/new?edit=${campaign.campaign_id}`)}
-          className="oc-btn oc-btn-ghost w-full" 
-          data-testid="edit-campaign-btn"
-        >
-          Go Back & Edit Campaign
-        </button>
+        {campaign.status === "DRAFT" && (
+          <button
+            onClick={() => navigate(`/app/campaigns/new?edit=${campaignId}`)}
+            className="oc-btn oc-btn-ghost w-full"
+            data-testid="edit-campaign-btn"
+          >
+            Go Back & Edit Campaign
+          </button>
+        )}
       </div>
     </div>
   );

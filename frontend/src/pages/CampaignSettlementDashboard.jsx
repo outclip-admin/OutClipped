@@ -213,7 +213,7 @@ export default function CampaignSettlementDashboard() {
       <div className="flex flex-col items-center justify-center min-h-[50vh]" data-testid="finalizing-state">
         <div className="w-10 h-10 border-4 border-black border-t-[#BF00FF] rounded-full animate-spin mb-4" />
         <h2 className="font-display text-2xl font-black text-black">Finalizing Settlement...</h2>
-        <p className="font-mono text-sm text-[#2D2D2D] mt-2">Processing atomic transfers to editor wallets. Please wait...</p>
+        <p className="font-mono text-sm text-[#2D2D2D] mt-2">Recording immutable Payout Ledger entries for approved clippers. Please wait...</p>
       </div>
     );
   }
@@ -245,7 +245,7 @@ export default function CampaignSettlementDashboard() {
     const hasPendingEditors = editors.some((e) => e.review_status === "PENDING");
     const campaignBudget = campaign.bounty_pool || 0;
     const totalAllocated = approvedReward + rejectedReward;
-    const walletCredit = approvedReward;
+    const ledgerPayoutTotal = approvedReward;
     const discrepancy = Math.abs(campaignBudget - totalAllocated);
     const hasDiscrepancy = discrepancy > 0.05;
 
@@ -255,7 +255,7 @@ export default function CampaignSettlementDashboard() {
           <div className="p-6 border-4 border-black rounded-2xl bg-[#D2FFC4] flex flex-col md:flex-row items-center justify-between gap-6 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]" data-testid="finalize-success-banner">
             <div>
               <h2 className="font-display font-black text-black text-2xl">Settlement Completed</h2>
-              <p className="text-sm font-semibold text-zinc-700 mt-2">Wallets Credited Successfully</p>
+              <p className="text-sm font-semibold text-zinc-700 mt-2">Payout Ledger Entries Created (Ready for Payout)</p>
               <p className="text-xs text-zinc-500 mt-1 font-mono">Settlement ID: {finalizeResult?.settlement_id} | Total Paid: ₹{fmt(finalizeResult?.total_paid)}</p>
             </div>
             <button
@@ -416,8 +416,8 @@ export default function CampaignSettlementDashboard() {
               <p className="font-black text-red-600 text-lg mt-1" data-testid="preview-rejected">₹{fmt(rejectedReward)}</p>
             </div>
             <div>
-              <p className="text-xs text-zinc-500 uppercase font-bold">Wallet Credit</p>
-              <p className="font-black text-[#BF00FF] text-lg mt-1" data-testid="preview-wallet-credit">₹{fmt(walletCredit)}</p>
+              <p className="text-xs text-zinc-500 uppercase font-bold">Payout Ledger Total</p>
+              <p className="font-black text-[#BF00FF] text-lg mt-1" data-testid="preview-wallet-credit">₹{fmt(ledgerPayoutTotal)}</p>
             </div>
             <div>
               <p className="text-xs text-zinc-500 uppercase font-bold">Difference</p>
@@ -476,7 +476,7 @@ export default function CampaignSettlementDashboard() {
               <div className="space-y-3 text-sm text-[#2D2D2D] mb-6">
                 <p className="font-bold">This action will:</p>
                 <ul className="list-disc list-inside space-y-1 pl-1 font-semibold">
-                  <li>Credit approved editors' wallets</li>
+                  <li>Create immutable Payout Ledger rows (READY FOR PAYOUT)</li>
                   <li>Mark the campaign as COMPLETED</li>
                   <li>Lock further review changes</li>
                   <li>Generate the permanent settlement report</li>

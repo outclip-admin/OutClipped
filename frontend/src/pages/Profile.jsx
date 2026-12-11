@@ -347,7 +347,7 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
     >
       {/* Hidden test elements */}
       <div className="hidden" aria-hidden="true">
-        <span data-testid="stat-paid">₹ {fmt(stats.wallet_balance || 0)}</span>
+        <span data-testid="stat-paid">₹ {fmt(stats.total_earnings || 0)}</span>
         <span data-testid="stat-pending">₹ {fmt(stats.pending_earnings || 0)}</span>
         <span data-testid="stat-campaigns">₹ {fmt(stats.total_earnings || 0)}</span>
       </div>

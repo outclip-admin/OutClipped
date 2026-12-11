@@ -1,134 +1,147 @@
 import React, { useEffect, useState } from "react";
-import { creatorWalletSummary, walletTransactions, addFunds } from "@/lib/api";
-import { Plus, Wallet as WalletIcon, ArrowDownLeft, ArrowUpRight, RefreshCw, Receipt } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
+import { Link, useNavigate } from "react-router-dom";
+import { listCampaigns } from "@/lib/api";
+import { Plus, Megaphone, ArrowUpRight, RefreshCw, Receipt, CheckCircle2 } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtDate = (iso) => {
-  if (!iso) return "";
+  if (!iso) return "—";
   const d = new Date(iso);
-  return d.toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" }) +
-         " · " + d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
-};
-
-const TX_META = {
-  TOP_UP:           { Icon: ArrowDownLeft, color: "#2CFF05", label: "Top-up" },
-  REFUND:           { Icon: ArrowDownLeft, color: "#2CFF05", label: "Refund" },
-  CAMPAIGN_FUNDING: { Icon: ArrowUpRight,  color: "#BF00FF", label: "Campaign funding" },
-  PAYOUT:           { Icon: ArrowUpRight,  color: "#BF00FF", label: "Editor payout" },
-  PLATFORM_FEE:     { Icon: ArrowUpRight,  color: "#2D2D2D", label: "Platform fee" },
-  PENALTY:          { Icon: ArrowUpRight,  color: "#2D2D2D", label: "Early-close penalty" },
+  return d.toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" });
 };
 
 export default function CreatorWallet() {
-  const { refresh } = useAuth();
-  const [summary, setSummary] = useState(null);
-  const [txs, setTxs] = useState([]);
+  const navigate = useNavigate();
+  const [campaigns, setCampaigns] = useState([]);
   const [filter, setFilter] = useState("ALL");
-  const [showAdd, setShowAdd] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const load = async () => {
+  const load = async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      const [sum, t] = await Promise.all([
-        creatorWalletSummary().catch(() => ({ balance: 0, total_spend: 0, in_escrow: 0, pending_payouts: 0 })),
-        walletTransactions().catch(() => [])
-      ]);
-      setSummary(sum || { balance: 0, total_spend: 0, in_escrow: 0, pending_payouts: 0 });
-      setTxs(t || []);
+      const data = await listCampaigns({ mine: true }, { forceRefresh });
+      setCampaigns(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error("Failed to load creator wallet:", err);
-      setError("Failed to load wallet data. Please check your connection and try again.");
-      setSummary({ balance: 0, total_spend: 0, in_escrow: 0, pending_payouts: 0 });
-      setTxs([]);
+      console.error("Failed to load campaign budgets:", err);
+      setError("Failed to load campaign budgets. Please try again.");
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+  }, []);
 
-  const filtered = filter === "ALL" ? txs : txs.filter(t => t.type === filter);
+  if (loading && campaigns.length === 0) return <p className="font-mono text-sm oc-pulse p-8">LOADING CAMPAIGN BUDGETS…</p>;
 
-  if (loading && !summary) return <p className="font-mono text-sm oc-pulse p-8">LOADING…</p>;
-
-  if (error && !summary) {
+  if (error && campaigns.length === 0) {
     return (
       <div className="oc-card text-center py-12 border-2 border-black">
         <p className="font-display text-lg font-black">{error}</p>
-        <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
       </div>
     );
   }
+
+  const activeBudget = campaigns
+    .filter((c) => ["ACTIVE", "PENDING_REVIEW", "PENDING_APPROVAL"].includes(c.status))
+    .reduce((s, c) => s + Number(c.bounty_pool || 0), 0);
+  const awaitingVerification = campaigns
+    .filter((c) => c.status === "AWAITING_FUNDING")
+    .reduce((s, c) => s + Number(c.bounty_pool || 0), 0);
+  const completedSpend = campaigns
+    .filter((c) => c.status === "COMPLETED")
+    .reduce((s, c) => s + Number(c.bounty_pool || 0), 0);
+  const totalCommitted = activeBudget + completedSpend;
+
+  const filtered =
+    filter === "ALL" ? campaigns : campaigns.filter((c) => c.status === filter);
 
   return (
     <div data-testid="creator-wallet-page">
       <header className="flex items-end justify-between flex-wrap gap-4 mb-8">
         <div>
-          <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">WALLET</p>
-          <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Financial control.</h1>
+          <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">CAMPAIGN BUDGETS</p>
+          <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Campaign Budgets.</h1>
+          <p className="text-sm text-[#2D2D2D] mt-1">
+            Each campaign is funded individually via Direct UPI QR & 12-digit UTR verification.
+          </p>
         </div>
-        <button onClick={() => setShowAdd(true)} className="oc-btn oc-btn-primary" data-testid="add-funds-btn">
-          <Plus size={16}/> Add Funds
+        <button onClick={() => navigate("/app/campaigns/new")} className="oc-btn oc-btn-primary" data-testid="new-campaign-budget-btn">
+          <Plus size={16} /> New Campaign
         </button>
       </header>
 
       <div className="grid md:grid-cols-4 gap-4 mb-8">
-        <BigStat color="#2CFF05" fg="#000" label="WALLET BALANCE" value={`₹ ${fmt(summary.balance)}`} icon={WalletIcon} tid="stat-balance" />
-        <BigStat color="#BF00FF" fg="#fff" label="CAMPAIGN SPEND" value={`₹ ${fmt(summary.total_spend)}`} icon={ArrowUpRight} tid="stat-spend" />
-        <BigStat color="#2D2D2D" fg="#fff" label="IN ESCROW" value={`₹ ${fmt(summary.in_escrow)}`} icon={RefreshCw} tid="stat-escrow" />
-        <BigStat color="#fff"    fg="#000" label="PENDING PAYOUTS" value={`₹ ${fmt(summary.pending_payouts)}`} icon={Receipt} tid="stat-pending" />
+        <BigStat color="#2CFF05" fg="#000" label="ACTIVE CAMPAIGN BUDGET" value={`₹ ${fmt(activeBudget)}`} icon={Megaphone} tid="stat-balance" />
+        <BigStat color="#BF00FF" fg="#fff" label="TOTAL COMMITTED" value={`₹ ${fmt(totalCommitted)}`} icon={ArrowUpRight} tid="stat-spend" />
+        <BigStat color="#2D2D2D" fg="#fff" label="AWAITING UTR VERIFY" value={`₹ ${fmt(awaitingVerification)}`} icon={RefreshCw} tid="stat-escrow" />
+        <BigStat color="#fff" fg="#000" label="SETTLED CAMPAIGNS" value={`₹ ${fmt(completedSpend)}`} icon={CheckCircle2} tid="stat-pending" />
       </div>
 
       <div className="oc-card" data-testid="tx-history">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-          <h2 className="font-display text-2xl font-black">Transaction history</h2>
+          <h2 className="font-display text-2xl font-black">Per-campaign funding history</h2>
           <div className="flex flex-wrap gap-2">
-            {["ALL", "TOP_UP", "CAMPAIGN_FUNDING", "PAYOUT", "REFUND", "PLATFORM_FEE"].map(f => (
-              <button key={f} onClick={() => setFilter(f)}
-                      className={`oc-tab text-xs ${filter === f ? "active" : ""}`}
-                      data-testid={`tx-filter-${f}`}>
+            {["ALL", "DRAFT", "AWAITING_FUNDING", "ACTIVE", "PENDING_REVIEW", "COMPLETED", "CANCELLED"].map((f) => (
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                className={`oc-tab text-xs ${filter === f ? "active" : ""}`}
+                data-testid={`tx-filter-${f}`}
+              >
                 {f.replace("_", " ")}
               </button>
             ))}
           </div>
         </div>
+
         {filtered.length === 0 ? (
           <div className="text-center py-12">
             <Receipt size={32} className="mx-auto text-[#2D2D2D]" />
-            <p className="font-mono text-[10px] tracking-[0.25em] text-[#2D2D2D] mt-3">NO TRANSACTIONS YET</p>
+            <p className="font-mono text-[10px] tracking-[0.25em] text-[#2D2D2D] mt-3">NO CAMPAIGNS IN THIS FILTER</p>
           </div>
         ) : (
-          <ul className="space-y-2">
-            {filtered.map(tx => {
-              const meta = TX_META[tx.type] || { Icon: Receipt, color: "#000", label: tx.type };
-              const positive = tx.amount > 0;
+          <ul className="space-y-2.5">
+            {filtered.map((c) => {
+              const utr = c.payment_utr || c.funding_reference;
               return (
-                <li key={tx.tx_id} className="border-2 border-black rounded-lg p-3 flex items-center gap-3 w-full max-w-full overflow-hidden" data-testid={`tx-${tx.tx_id}`}>
-                  <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
-                       style={{ background: meta.color, color: meta.color === "#2CFF05" ? "#000" : "#fff" }}>
-                    <meta.Icon size={16} />
+                <li
+                  key={c.campaign_id}
+                  className="border-2 border-black rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 bg-white"
+                  data-testid={`tx-${c.campaign_id}`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <Link to={`/app/campaigns/${c.campaign_id}`} className="font-display font-black text-base hover:underline block truncate">
+                      {c.title}
+                    </Link>
+                    <p className="font-mono text-[10px] text-[#2D2D2D] mt-0.5">
+                      {c.status.replace("_", " ")} · Created {fmtDate(c.created_at)}
+                      {utr ? ` · UPI UTR: ${utr}` : ""}
+                      {c.refund_utr ? ` · Refund UTR: ${c.refund_utr}` : ""}
+                    </p>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="font-display font-black text-sm leading-tight truncate">{meta.label}</p>
-                    <p className="font-mono text-[10px] text-[#2D2D2D] truncate">{tx.description}</p>
-                    <p className="font-mono text-[9px] text-[#2D2D2D] mt-0.5 truncate">{fmtDate(tx.created_at)}</p>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    <p className="font-display font-black text-lg">₹{fmt(c.bounty_pool)}</p>
+                    {c.status === "DRAFT" && (
+                      <Link
+                        to={`/app/campaigns/${c.campaign_id}/funding`}
+                        className="oc-btn oc-btn-primary text-xs py-1.5 px-3"
+                      >
+                        Fund via UPI
+                      </Link>
+                    )}
                   </div>
-                  <p className="font-display font-black text-lg shrink-0"
-                     style={{ color: positive ? "#2CFF05" : "#000" }}>
-                    {positive ? "+" : ""}₹{fmt(Math.abs(tx.amount))}
-                  </p>
                 </li>
               );
             })}
           </ul>
         )}
       </div>
-
-      {showAdd && <AddFundsModal onClose={() => setShowAdd(false)} onDone={async () => { setShowAdd(false); await load(); await refresh(); }} />}
     </div>
   );
 }
@@ -140,42 +153,3 @@ const BigStat = ({ color, fg, label, value, icon: Icon, tid }) => (
     <p className="font-display text-3xl font-black mt-1.5 truncate">{value}</p>
   </div>
 );
-
-const AddFundsModal = ({ onClose, onDone }) => {
-  const [amount, setAmount] = useState(5000);
-  const [busy, setBusy] = useState(false);
-  const submit = async () => {
-    if (!amount || amount <= 0) return;
-    setBusy(true);
-    try { await addFunds(Number(amount)); onDone(); }
-    catch (e) { alert(e.response?.data?.detail || "Failed"); }
-    finally { setBusy(false); }
-  };
-  return (
-    <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="add-funds-modal">
-      <div className="oc-card bg-white w-full max-w-md max-h-[90vh] overflow-y-auto">
-        <h2 className="font-display text-2xl font-black">Add funds to wallet</h2>
-        <p className="text-sm text-[#2D2D2D] mt-2">Mock top-up — credits your balance instantly. Real Razorpay ships when keys are configured.</p>
-        <label className="block mt-5">
-          <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">AMOUNT (₹)</span>
-          <input type="number" value={amount} onChange={e => setAmount(e.target.value)}
-                 className="w-full mt-1 p-3 border-2 border-black rounded-lg font-display text-2xl font-black"
-                 data-testid="add-amount" autoFocus />
-        </label>
-        <div className="flex flex-wrap gap-2 mt-3">
-          {[1000, 5000, 10000, 25000, 50000].map(v => (
-            <button key={v} onClick={() => setAmount(v)} className="oc-tab text-xs" data-testid={`preset-${v}`}>
-              ₹{fmt(v)}
-            </button>
-          ))}
-        </div>
-        <div className="mt-6 flex gap-3 justify-end">
-          <button onClick={onClose} className="oc-btn oc-btn-ghost" data-testid="add-cancel">Cancel</button>
-          <button onClick={submit} disabled={busy || !amount} className="oc-btn oc-btn-primary" data-testid="add-confirm">
-            {busy ? "Adding…" : `Add ₹${fmt(amount || 0)}`}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};

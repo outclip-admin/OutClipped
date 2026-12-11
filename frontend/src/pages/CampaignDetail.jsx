@@ -374,12 +374,17 @@ export default function CampaignDetail() {
               <Upload size={16} /> Submit Clip
             </button>
           )}
-          {isCreator && c.status === "DRAFT" && (
+          {isCreator && (c.status === "DRAFT" || (c.status === "AWAITING_FUNDING" && !c.payment_utr && !c.escrow_funded)) && (
             <button onClick={() => navigate(`/app/campaigns/${id}/funding`)} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="publish-btn">
-              Proceed to Funding
+              {c.status === "AWAITING_FUNDING" ? "Submit UPI Payment UTR" : "Fund Campaign Budget"}
             </button>
           )}
-          {isAdmin && ["AWAITING_FUNDING", "PENDING_APPROVAL"].includes(c.status) && (
+          {isAdmin && c.status === "AWAITING_FUNDING" && !c.escrow_funded && (
+            <button onClick={() => navigate("/app/admin")} disabled={busy} className="oc-btn oc-btn-secondary w-full" data-testid="verify-funding-nav-btn">
+              Verify UPI Funding in Admin Queue
+            </button>
+          )}
+          {isAdmin && (c.status === "PENDING_APPROVAL" || (c.status === "AWAITING_FUNDING" && c.escrow_funded)) && (
             <button onClick={handleApproveCampaign} disabled={busy} className="oc-btn oc-btn-primary w-full" data-testid="activate-campaign-btn">
               {busy ? "Activating..." : "Approve & Activate"}
             </button>

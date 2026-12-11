@@ -7,9 +7,10 @@ export const AdminSidebarNav = ({
   setCreatorTab,
   editorTab,
   setEditorTab,
+  fundingQueueCount = 0,
   pendingCampsCount,
   activeCampsCount,
-  withdrawalRequestsCount,
+  readyPayoutsCount = 0,
 }) => {
   return (
     <aside className="lg:col-span-1 space-y-6">
@@ -21,13 +22,27 @@ export const AdminSidebarNav = ({
         {viewMode === "CREATOR" ? (
           <>
             <button
+              onClick={() => setCreatorTab("FUNDING")}
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${creatorTab === "FUNDING"
+                ? "bg-black text-[#2CFF05]"
+                : "hover:bg-[#F3F4F6] text-black"
+                }`}
+              data-testid="tab-funding-queue"
+            >
+              <span>Funding Queue</span>
+              <span className="bg-purple-100 text-purple-800 text-[10px] font-mono px-2 py-0.5 rounded-full font-bold">
+                {fundingQueueCount}
+              </span>
+            </button>
+
+            <button
               onClick={() => setCreatorTab("PENDING")}
               className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${creatorTab === "PENDING"
                 ? "bg-black text-[#2CFF05]"
                 : "hover:bg-[#F3F4F6] text-black"
                 }`}
             >
-              <span>Pending Campaigns</span>
+              <span>Pending Approvals</span>
               <span className="bg-amber-100 text-amber-800 text-[10px] font-mono px-2 py-0.5 rounded-full font-bold">
                 {pendingCampsCount}
               </span>
@@ -60,15 +75,16 @@ export const AdminSidebarNav = ({
         ) : (
           <>
             <button
-              onClick={() => setEditorTab("WITHDRAWALS")}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${editorTab === "WITHDRAWALS"
+              onClick={() => setEditorTab("PAYOUTS")}
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-bold transition-all ${editorTab === "PAYOUTS"
                 ? "bg-black text-[#2CFF05]"
                 : "hover:bg-[#F3F4F6] text-black"
                 }`}
+              data-testid="tab-payout-ledger"
             >
-              <span>Withdrawal Requests</span>
+              <span>Payout Ledger</span>
               <span className="bg-purple-100 text-purple-800 text-[10px] font-mono px-2 py-0.5 rounded-full font-bold">
-                {withdrawalRequestsCount}
+                {readyPayoutsCount}
               </span>
             </button>
 

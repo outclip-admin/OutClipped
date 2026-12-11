@@ -55,7 +55,7 @@ export const SettlementEditorReviewTable = ({
               <th className="py-3 px-4 text-right">Expected Reward</th>
               <th className="py-3 px-4 text-center">Clip Count</th>
               <th className="py-3 px-4 text-center">Review Status</th>
-              <th className="py-3 px-4 text-center">Wallet Status</th>
+              <th className="py-3 px-4 text-center">Payout Ledger</th>
               <th className="py-3 px-4 text-right w-48">Actions</th>
             </tr>
           </thead>

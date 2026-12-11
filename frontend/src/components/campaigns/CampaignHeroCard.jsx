@@ -36,9 +36,9 @@ export const CampaignHeroCard = ({
       <h1 className="font-display text-3xl md:text-5xl font-black break-words break-all [overflow-wrap:anywhere]">{c.title}</h1>
       {c.status === "AWAITING_FUNDING" && (
         <div className="mt-4 p-4 border-2 border-black rounded-lg bg-[#FAF0FF]" data-testid="payment-pending-notice">
-          <p className="font-display font-black">Campaign awaiting funding verification.</p>
-          <p className="text-sm text-[#2D2D2D] mt-1">UTR / Ref: <span className="font-mono break-all text-xs select-all font-bold">{c.funding_reference || "None"}</span></p>
-          <p className="text-sm text-[#2D2D2D] mt-1">Admin manually verifies bank transfers before activation.</p>
+          <p className="font-display font-black">Payment Verification Pending.</p>
+          <p className="text-sm text-[#2D2D2D] mt-1">Direct UPI UTR: <span className="font-mono break-all text-xs select-all font-bold">{c.payment_utr || c.funding_reference || "Not submitted yet"}</span></p>
+          <p className="text-sm text-[#2D2D2D] mt-1">Admin verifies Direct UPI transfers before campaign activation.</p>
         </div>
       )}
       {isCreator && c.status === "DRAFT" && (
@@ -73,7 +73,7 @@ export const CampaignHeroCard = ({
                 Your earnings are currently being verified.
               </p>
               <p className="text-sm text-[#2D2D2D]">
-                Wallet credit will happen once the review is completed.
+                Direct UPI / Bank payout will be queued in your Earnings & Payouts ledger once review is completed.
               </p>
               <p className="text-xs font-mono font-bold mt-2 text-[#BF00FF]">
                 Typical review time: 24–48 hours.
@@ -84,7 +84,7 @@ export const CampaignHeroCard = ({
       )}
       {c.creator && <p className="text-[#2D2D2D] mt-3">by {c.creator.name}</p>}
       <div className="mt-6 grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div><p className="font-mono text-[10px] text-[#2D2D2D]">BOUNTY POOL</p><p className="font-display font-black text-2xl">₹{fmt(c.bounty_pool)}</p></div>
+        <div><p className="font-mono text-[10px] text-[#2D2D2D]">CAMPAIGN BUDGET</p><p className="font-display font-black text-2xl">₹{fmt(c.bounty_pool)}</p></div>
         <div><p className="font-mono text-[10px] text-[#2D2D2D]">EDITORS</p><p className="font-display font-black text-2xl">{c.participant_count ?? 0}</p></div>
         <div><p className="font-mono text-[10px] text-[#2D2D2D]">CLIPS</p><p className="font-display font-black text-2xl">{c.clip_count ?? 0}</p></div>
         <div data-testid="campaign-ocv"><p className="font-mono text-[10px] text-[#2D2D2D]">CAMPAIGN OCV</p><p className="font-display font-black text-2xl">{fmtOcv(campaignOcv)}</p></div>
