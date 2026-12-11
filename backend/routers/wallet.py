@@ -115,9 +115,11 @@ async def cashout(
     session_token: Optional[str] = Cookie(None),
     authorization: Optional[str] = Header(None)
 ):
-    user = await get_current_user(request, session_token, authorization)
-    if user.get("role") != "EDITOR":
-        raise HTTPException(403, "Editor account required")
+    await get_current_user(request, session_token, authorization)
+    raise HTTPException(
+        410,
+        "Wallet cashout is deprecated. OutClipped settles earnings directly via the Payout Ledger.",
+    )
         
     amt = float(payload.amount)
     if amt <= 0:
@@ -268,11 +270,11 @@ async def verify_account(
     session_token: Optional[str] = Cookie(None),
     authorization: Optional[str] = Header(None)
 ):
-    user = await get_current_user(request, session_token, authorization)
-    if user.get("role") != "EDITOR":
-        raise HTTPException(403, "Editor account required")
-        
-    socials = user.get("socials") or {}
+    await get_current_user(request, session_token, authorization)
+    raise HTTPException(
+        410,
+        "Micro-deposit account verification is deprecated. Save your UPI ID or bank details directly.",
+    )
     bank_details = socials.get("bank_details")
     if not bank_details:
         raise HTTPException(400, "Payout account does not exist. Please configure payout details first.")
@@ -534,12 +536,29 @@ async def get_earnings(
     pending_payout_val = float(user.get("pending_payout") or 0.0)
     total_ocv_val = float(user.get("total_ocv") or 0.0)
 
+    ledger_rows = []
+    try:
+        ledger_res = supabase.table("payout_ledger").select("*").eq("editor_id", user["user_id"]).order("created_at", desc=True).execute()
+        ledger_rows = ledger_res.data or []
+    except Exception:
+        ledger_rows = []
+
+    ready_for_payout = [r for r in ledger_rows if r.get("status") == "READY_FOR_PAYOUT"]
+    paid_ledger = [r for r in ledger_rows if r.get("status") == "PAID"]
+    ready_total = round(sum(float(r.get("amount_inr") or 0.0) for r in ready_for_payout), 2)
+    paid_total = round(sum(float(r.get("amount_inr") or 0.0) for r in paid_ledger), 2)
+
     return {
         "paid_earnings": round(user.get("total_earnings") or 0.0, 2),
         "pending_earnings": round(pending_earnings, 2),
         "wallet_balance": round(user.get("wallet_balance") or 0.0, 2),
         "withdrawable_balance": round(user.get("wallet_balance") or 0.0, 2),
         "pending_settlement": round(pending_earnings, 2),
+        "pending_settlement_total": round(pending_earnings, 2),
+        "ready_for_payout_total": ready_total,
+        "paid_total": paid_total,
+        "ready_for_payout": ready_for_payout,
+        "paid": paid_ledger,
         "total_earnings": round(user.get("total_earnings") or 0.0, 2),
         "pending_payout": round(pending_payout_val, 2),
         "total_ocv": round(total_ocv_val, 2),

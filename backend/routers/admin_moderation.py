@@ -129,6 +129,8 @@ async def admin_approval_decision(
 
     decision = payload.decision.upper()
     if decision == "APPROVE":
+        if not campaign.get("escrow_funded"):
+            raise HTTPException(400, "Campaign cannot be approved to ACTIVE until escrow funding is verified")
         upd = {"status": "ACTIVE", "escrow_funded": True}
     elif decision == "REJECT":
         upd = {"status": "REJECTED"}

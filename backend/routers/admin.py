@@ -118,13 +118,6 @@ async def admin_set_campaign_status(
         upd["escrow_funded"] = True
     elif status in ("PENDING_APPROVAL", "REJECTED", "CANCELLED", "PAUSED"):
         if is_funded:
-            creator_id = campaign.get("creator_id")
-            creator_resp = supabase.table("users").select("wallet_balance").eq("user_id", creator_id).single().execute()
-            creator = creator_resp.data
-            if creator:
-                bounty = float(campaign.get("bounty_pool") or 0.0)
-                new_bal = round(float(creator.get("wallet_balance") or 0.0) + bounty, 2)
-                supabase.table("users").update({"wallet_balance": new_bal}).eq("user_id", creator_id).execute()
             upd["escrow_funded"] = False
         
     if status == "COMPLETED":
@@ -414,33 +407,25 @@ async def admin_funding_decision(
     if payload.decision == "APPROVE":
         if campaign.get("escrow_funded") is True or campaign.get("status") == "ACTIVE":
             raise HTTPException(400, "Campaign is already funded and active")
-            
-        creator_id = campaign.get("creator_id")
-        creator_resp = supabase.table("users").select("wallet_balance").eq("user_id", creator_id).single().execute()
-        creator = creator_resp.data
-        if not creator:
-            raise HTTPException(404, "Campaign creator not found")
-            
+
         bounty = float(campaign.get("bounty_pool") or 0.0)
         fee_amt = float(campaign.get("platform_fee_amount") or (bounty * 0.15))
         total_payable = bounty + fee_amt
-        creator_bal = float(creator.get("wallet_balance") or 0.0)
-        if creator_bal < total_payable:
-            raise HTTPException(400, f"Insufficient creator wallet balance (Total Payable: {total_payable:.2f}, Wallet: {creator_bal:.2f})")
-            
-        new_bal = round(creator_bal - total_payable, 2)
-        supabase.table("users").update({"wallet_balance": new_bal}).eq("user_id", creator_id).execute()
-        
+        utr = (campaign.get("payment_utr") or campaign.get("funding_reference") or "").strip()
+
         now = datetime.now(timezone.utc)
         upd = {
             "escrow_funded": True,
-            "status": "ACTIVE",
+            "status": "PENDING_APPROVAL",
             "net_pool": bounty,
+            "funded_at": now.isoformat(),
             "start_date": now.isoformat(),
             "end_date": None
         }
+        if utr:
+            upd["payment_utr"] = utr
     else:
-        upd = {"status": "DRAFT"}
+        upd = {"status": "DRAFT", "escrow_funded": False}
     supabase.table("campaigns").update(upd).eq("campaign_id", campaign_id).execute()
     if payload.decision == "APPROVE":
         add_notification(
@@ -595,24 +580,33 @@ async def admin_finalize_settlement(
     except Exception as rpc_err:
         logger.warning(f"RPC settlement failed or missing: {rpc_err}. Falling back to Python transaction logic.")
         
-        approved_editor_ids = [item["editor_id"] for item in approved_list]
-        original_balances = {}
-        for ed_id in approved_editor_ids:
-            u_res = supabase.table("users").select("wallet_balance, total_earnings").eq("user_id", ed_id).single().execute()
-            original_balances[ed_id] = u_res.data
-            
-        success_payouts = []
         try:
             for item in approved_list:
                 ed_id = item["editor_id"]
                 amt = item["amount"]
-                orig = original_balances[ed_id]
-                new_bal = round(float(orig.get("wallet_balance") or 0.0) + amt, 2)
+                u_res = supabase.table("users").select("total_earnings").eq("user_id", ed_id).single().execute()
+                orig = u_res.data or {}
                 new_earn = round(float(orig.get("total_earnings") or 0.0) + amt, 2)
-                
-                supabase.table("users").update({"wallet_balance": new_bal, "total_earnings": new_earn}).eq("user_id", ed_id).execute()
-                success_payouts.append(ed_id)
-                
+                supabase.table("users").update({"total_earnings": new_earn}).eq("user_id", ed_id).execute()
+
+                existing_ledger = (
+                    supabase.table("payout_ledger")
+                    .select("payout_id")
+                    .eq("campaign_id", campaign_id)
+                    .eq("editor_id", ed_id)
+                    .execute()
+                )
+                if not (existing_ledger.data or []):
+                    supabase.table("payout_ledger").insert({
+                        "payout_id": new_id("pay"),
+                        "campaign_id": campaign_id,
+                        "editor_id": ed_id,
+                        "settlement_id": settlement_id,
+                        "amount_inr": amt,
+                        "status": "READY_FOR_PAYOUT",
+                        "created_at": now_iso(),
+                    }).execute()
+
                 tx = {
                     "tx_id": new_id("tx"),
                     "user_id": ed_id,
@@ -632,7 +626,7 @@ async def admin_finalize_settlement(
                         supabase.table("transactions").insert(tx).execute()
                     else:
                         raise tx_err
-                
+
                 supabase.table("participations").update({
                     "payout_status": "COMPLETED",
                     "payment_reference": "APPROVED",
@@ -668,13 +662,8 @@ async def admin_finalize_settlement(
                 logger.warning(f"Could not insert settlement report: {se}")
                 
         except Exception as err:
-            logger.error(f"Settlement failed. Rolling back changes: {err}")
-            for ed_id in success_payouts:
-                orig = original_balances[ed_id]
-                supabase.table("users").update({
-                    "wallet_balance": orig["wallet_balance"],
-                    "total_earnings": orig["total_earnings"]
-                }).eq("user_id", ed_id).execute()
+            logger.error(f"Settlement failed: {err}")
+            raise HTTPException(500, f"Settlement failed: {err}")
                 
             supabase.table("transactions").delete().eq("razorpay_payment_id", settlement_id).execute()
             
@@ -1032,6 +1021,83 @@ async def admin_settle_payout(
         "status": "completed",
         "paid_at": now_ts
     }
+
+
+class MarkLedgerPaidIn(BaseModel):
+    payout_utr: str
+
+
+@router.get("/admin/payouts")
+async def admin_list_payout_ledger(
+    status: Optional[str] = None,
+    request: Request = None,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    q = supabase.table("payout_ledger").select("*").order("created_at", desc=True)
+    if status:
+        q = q.eq("status", status.strip().upper())
+    try:
+        res = q.execute()
+        rows = res.data or []
+    except Exception as e:
+        logger.warning(f"payout_ledger query failed (migration may not be applied yet): {e}")
+        return []
+
+    ed_ids = sorted({r.get("editor_id") for r in rows if r.get("editor_id")})
+    camp_ids = sorted({r.get("campaign_id") for r in rows if r.get("campaign_id")})
+    editors_map = {}
+    if ed_ids:
+        ed_res = supabase.table("users").select("user_id, name, display_name, username, upi_id, payout_upi, bank_details").in_("user_id", ed_ids).execute()
+        editors_map = {u.get("user_id"): u for u in (ed_res.data or [])}
+    camps_map = {}
+    if camp_ids:
+        c_res = supabase.table("campaigns").select("campaign_id, title").in_("campaign_id", camp_ids).execute()
+        camps_map = {c.get("campaign_id"): c for c in (c_res.data or [])}
+
+    out = []
+    for r in rows:
+        ed = editors_map.get(r.get("editor_id")) or {}
+        camp = camps_map.get(r.get("campaign_id")) or {}
+        out.append({
+            **r,
+            "editor_name": ed.get("display_name") or ed.get("name") or ed.get("username") or "Unknown Editor",
+            "editor_username": ed.get("username") or "",
+            "upi_id": (ed.get("bank_details") or {}).get("upi_id") or ed.get("upi_id") or ed.get("payout_upi"),
+            "bank_details": ed.get("bank_details") or {},
+            "campaign_title": camp.get("title") or r.get("campaign_id"),
+        })
+    return out
+
+
+@router.post("/admin/payouts/{payout_id}/mark-paid")
+async def admin_mark_payout_paid(
+    payout_id: str,
+    payload: MarkLedgerPaidIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    utr = (payload.payout_utr or "").strip()
+    if len(utr) < 6:
+        raise HTTPException(400, "Valid payout_utr is required")
+    res = supabase.table("payout_ledger").select("*").eq("payout_id", payout_id).single().execute()
+    row = res.data if hasattr(res, "data") else None
+    if not row:
+        raise HTTPException(404, "Payout ledger row not found")
+    if row.get("status") == "PAID":
+        raise HTTPException(400, "Payout is already marked PAID")
+    paid_at = now_iso()
+    supabase.table("payout_ledger").update({
+        "status": "PAID",
+        "payout_utr": utr,
+        "paid_at": paid_at,
+    }).eq("payout_id", payout_id).execute()
+    return {"ok": True, "payout_id": payout_id, "status": "PAID", "payout_utr": utr, "paid_at": paid_at}
 
 
 router.include_router(admin_moderation_router)

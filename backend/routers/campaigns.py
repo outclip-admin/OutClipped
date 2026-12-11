@@ -1,7 +1,10 @@
 # backend/routers/campaigns.py
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
+
+from pydantic import BaseModel
 
 import deps
 from deps import (
@@ -316,10 +319,75 @@ async def publish_campaign(
     return {"ok": True, "campaign_id": campaign_id, "status": "PENDING_PAYMENT", "escrow_order_id": payload["payment_reference"]}
 
 
+class SubmitPaymentRefIn(BaseModel):
+    payment_utr: str
+
+
+class CancelCampaignIn(BaseModel):
+    refund_utr: Optional[str] = None
+
+
+@router.post("/campaigns/{campaign_id}/submit-payment-ref")
+async def submit_payment_ref(
+    campaign_id: str,
+    payload: SubmitPaymentRefIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "CREATOR")
+    utr = (payload.payment_utr or "").strip()
+    if not re.fullmatch(r"\d{12}", utr):
+        raise HTTPException(400, "payment_utr must be a valid 12-digit numeric UPI UTR")
+
+    camp_resp = (
+        supabase.table("campaigns")
+        .select("*")
+        .eq("campaign_id", campaign_id)
+        .single()
+        .execute()
+    )
+    campaign = camp_resp.data if hasattr(camp_resp, "data") else camp_resp.get("data")
+    if not campaign:
+        raise HTTPException(404, "Campaign not found")
+    campaign = map_db_campaign(campaign)
+    if campaign.get("creator_id") != user.get("user_id") and user.get("role") != "ADMIN":
+        raise HTTPException(403, "Forbidden")
+    if campaign.get("status") != "AWAITING_FUNDING":
+        raise HTTPException(400, "Campaign is not awaiting funding")
+
+    dup_resp = (
+        supabase.table("campaigns")
+        .select("campaign_id")
+        .eq("payment_utr", utr)
+        .execute()
+    )
+    dup_rows = [r for r in (dup_resp.data or []) if r.get("campaign_id") != campaign_id]
+    if dup_rows:
+        raise HTTPException(409, "This UPI UTR has already been submitted for another campaign")
+
+    submitted_at = now_iso()
+    supabase.table("campaigns").update({
+        "payment_utr": utr,
+        "funding_reference": utr,
+        "funding_submitted_at": submitted_at,
+    }).eq("campaign_id", campaign_id).execute()
+
+    return {
+        "ok": True,
+        "campaign_id": campaign_id,
+        "status": "AWAITING_FUNDING",
+        "payment_utr": utr,
+        "funding_submitted_at": submitted_at,
+    }
+
+
 @router.post("/campaigns/{campaign_id}/cancel")
 async def cancel_campaign(
     campaign_id: str,
     request: Request,
+    payload: Optional[CancelCampaignIn] = None,
     session_token: Optional[str] = Cookie(None),
     authorization: Optional[str] = Header(None)
 ):
@@ -360,28 +428,35 @@ async def cancel_campaign(
             refund = pool
             
         if refund > 0:
-            creator_resp = supabase.table("users").select("wallet_balance").eq("user_id", user["user_id"]).single().execute()
-            creator = creator_resp.data
-            if creator:
-                new_bal = round(float(creator.get("wallet_balance") or 0.0) + refund, 2)
-                supabase.table("users").update({"wallet_balance": new_bal}).eq("user_id", user["user_id"]).execute()
-            
-            supabase.table("transactions").insert({
-                "tx_id": new_id("tx"),
-                "user_id": user["user_id"],
-                "type": "REFUND",
-                "amount": refund,
-                "campaign_id": campaign_id,
-                "description": f"Refund for cancelled campaign '{campaign['title']}'",
-                "created_at": now_iso()
-            }).execute()
-            
-    supabase.table("campaigns").update({
+            try:
+                supabase.table("transactions").insert({
+                    "tx_id": new_id("tx"),
+                    "user_id": user["user_id"],
+                    "type": "REFUND",
+                    "amount": refund,
+                    "campaign_id": campaign_id,
+                    "description": f"Direct UPI refund logged for cancelled campaign '{campaign['title']}'",
+                    "created_at": now_iso()
+                }).execute()
+            except Exception as exc:
+                logger.warning(f"Failed to log refund transaction for {campaign_id}: {exc}")
+
+    cancel_upd = {
         "status": "CANCELLED",
-        "escrow_funded": False
-    }).eq("campaign_id", campaign_id).execute()
-    
-    return {"campaign_id": campaign_id, "status": "CANCELLED"}
+        "escrow_funded": False,
+    }
+    if payload and payload.refund_utr:
+        cancel_upd["refund_utr"] = payload.refund_utr.strip()
+        cancel_upd["refunded_at"] = now_iso()
+
+    supabase.table("campaigns").update(cancel_upd).eq("campaign_id", campaign_id).execute()
+
+    return {
+        "campaign_id": campaign_id,
+        "status": "CANCELLED",
+        "refund_amount": refund,
+        "refund_utr": cancel_upd.get("refund_utr"),
+    }
 
 
 router.include_router(ocv_router)

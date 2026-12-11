@@ -136,6 +136,7 @@ def test_campaign_create_update_status_and_admin_pending_contracts(p01a2_env):
     # Put campaign into AWAITING_FUNDING with a real reference in escrow_order_id
     db_row = next(c for c in fake_db.tables["campaigns"] if c["campaign_id"] == cid)
     db_row["status"] = "AWAITING_FUNDING"
+    db_row["escrow_funded"] = True
     db_row["escrow_order_id"] = "REF_KEEP_123"
 
     pending_resp = client.get("/api/admin/pending-campaigns", headers=_headers(TOKEN_ADMIN))
@@ -503,14 +504,6 @@ def test_leaderboard_ocv_rank_clip_count_and_snapshot_consistency(p01a2_env):
     assert part_a["rank"] == lb[1]["rank"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known gap deferred to the payment/escrow workstream: admin_approval_decision approves an "
-        "AWAITING_FUNDING (unfunded) campaign and writes escrow_funded=True without verifying the "
-        "escrow funding reference. Fixing it needs a backend router change, which WP D forbids."
-    ),
-)
 def test_admin_approval_decision_refuses_unfunded_awaiting_funding(p01a2_env):
     client, fake_db, monkeypatch = p01a2_env
     _seed_admin_and_creator_sessions(fake_db, monkeypatch)
