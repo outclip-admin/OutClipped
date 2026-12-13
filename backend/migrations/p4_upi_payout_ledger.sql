@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS payout_ledger (
   amount_inr NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
   status TEXT NOT NULL DEFAULT 'READY_FOR_PAYOUT',
   payout_utr TEXT,
-  paid_at TIMESTAMPTZ,
+  paid_at TIMESTAMPTZ,-
   created_at TIMESTAMPTZ DEFAULT NOW(),
   CONSTRAINT uq_payout_ledger_campaign_editor UNIQUE (campaign_id, editor_id)
 );

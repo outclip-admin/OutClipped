@@ -237,6 +237,9 @@ export const createCampaign = (data) => api.post("/campaigns", data).then(r => r
 export const updateCampaign = (id, data) => api.patch(`/campaigns/${id}`, data).then(r => r.data);
 export const publishCampaign = (id, payment_reference = "DIRECT_UPI_PENDING") => api.post(`/campaigns/${id}/publish`, { payment_reference }).then(r => r.data);
 export const submitCampaignPaymentRef = (campaignId, paymentUtr) => api.post(`/campaigns/${campaignId}/submit-payment-ref`, { payment_utr: paymentUtr }).then(r => r.data);
+export const getPaymentConfig = () => api.get("/payments/config").then(r => r.data);
+export const createRazorpayOrder = (campaignId) => api.post(`/campaigns/${campaignId}/razorpay/create-order`).then(r => r.data);
+export const verifyRazorpayPayment = (campaignId, payload) => api.post(`/campaigns/${campaignId}/razorpay/verify-payment`, payload).then(r => r.data);
 export const cancelCampaign = (id, refundUtr = null) => api.post(`/campaigns/${id}/cancel`, refundUtr ? { refund_utr: refundUtr } : {}).then(r => r.data);
 export const adminSetCampaignStatus = (id, status) => api.post(`/admin/campaigns/${id}/status`, { status }).then(r => r.data);
 export const adminStartSettlement = (id) => api.post(`/admin/campaigns/${id}/start-settlement`).then(r => r.data);

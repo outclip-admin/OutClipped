@@ -1,14 +1,37 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
-import { getCampaign, publishCampaign, submitCampaignPaymentRef } from "@/lib/api";
-import { AlertCircle, ArrowLeft, CheckCircle2, Copy, Check, Smartphone, ShieldCheck } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+import {
+  getCampaign,
+  publishCampaign,
+  submitCampaignPaymentRef,
+  getPaymentConfig,
+  createRazorpayOrder,
+  verifyRazorpayPayment,
+} from "@/lib/api";
+import { AlertCircle, ArrowLeft, CheckCircle2, Copy, Check, Smartphone, ShieldCheck, CreditCard } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
+
+const loadRazorpayScript = () => {
+  if (typeof window !== "undefined" && window.Razorpay) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+};
 
 export default function CampaignFunding() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const [campaign, setCampaign] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -18,6 +41,9 @@ export default function CampaignFunding() {
   const [utrError, setUtrError] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [copiedField, setCopiedField] = useState(null);
+  const [provider, setProvider] = useState((process.env.REACT_APP_PAYMENT_PROVIDER || "direct_upi").toLowerCase());
+  const [razorpayError, setRazorpayError] = useState("");
+  const [razorpayConfirmed, setRazorpayConfirmed] = useState(false);
 
   const loadCampaign = (forceRefresh = false) => {
     setLoading(true);
@@ -47,6 +73,13 @@ export default function CampaignFunding() {
   };
 
   useEffect(() => {
+    getPaymentConfig()
+      .then((cfg) => {
+        if (cfg?.provider) {
+          setProvider(String(cfg.provider).toLowerCase());
+        }
+      })
+      .catch(() => {});
     loadCampaign();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -109,6 +142,115 @@ export default function CampaignFunding() {
       setBusy(false);
     }
   };
+
+  const handleRazorpayPay = async () => {
+    setRazorpayError("");
+    setBusy(true);
+    try {
+      const loaded = await loadRazorpayScript();
+      if (!loaded || !window.Razorpay) {
+        setRazorpayError("Failed to load Razorpay checkout. Please check your connection and try again.");
+        setBusy(false);
+        return;
+      }
+      if (campaign.status === "DRAFT") {
+        await publishCampaign(campaignId, "");
+      }
+      const order = await createRazorpayOrder(campaignId);
+      const rzp = new window.Razorpay({
+        key: order.key_id,
+        amount: order.amount_paise,
+        currency: order.currency || "INR",
+        order_id: order.order_id,
+        name: "OutClipped",
+        description: campaign.title || "Campaign Funding",
+        prefill: {
+          name: user?.name || "",
+          email: user?.email || "",
+        },
+        handler: async (response) => {
+          try {
+            await verifyRazorpayPayment(campaignId, {
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            });
+            const updated = await getCampaign(campaignId, { forceRefresh: true });
+            setCampaign(updated);
+            setRazorpayConfirmed(true);
+          } catch (err) {
+            const detail = err?.response?.data?.detail;
+            setRazorpayError(
+              typeof detail === "string"
+                ? detail
+                : "Payment verification failed. Please contact support."
+            );
+          } finally {
+            setBusy(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setBusy(false);
+            setRazorpayError("Payment cancelled. You can retry anytime.");
+          },
+        },
+      });
+      rzp.on("payment.failed", (resp) => {
+        setBusy(false);
+        setRazorpayError(resp?.error?.description || "Payment failed. Please try again.");
+      });
+      rzp.open();
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      setRazorpayError(typeof detail === "string" ? detail : "Failed to initiate Razorpay checkout.");
+      setBusy(false);
+    }
+  };
+
+  if (razorpayConfirmed) {
+    return (
+      <div className="p-6 max-w-lg mx-auto space-y-6 py-14" data-testid="campaign-funding-razorpay-confirmed">
+        <div className="oc-card border-2 border-black text-center space-y-4 p-8">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-green-100 text-green-900 border-2 border-black font-mono text-xs font-bold uppercase" data-testid="razorpay-confirmed-badge">
+            <ShieldCheck size={14} /> Funding Confirmed — Pending Admin Approval
+          </div>
+          <CheckCircle2 className="mx-auto text-[#2CFF05]" size={48} />
+          <h1 className="font-display text-3xl md:text-4xl font-black">Funding Confirmed</h1>
+          <p className="text-sm text-[#2D2D2D]">
+            Your payment for <strong>{campaign.title}</strong> has been verified.
+            Your campaign is now queued for admin approval and activation.
+          </p>
+
+          <div className="border-2 border-black rounded-xl p-4 bg-[#F8F8F8] text-left font-mono text-xs space-y-2">
+            <div className="flex justify-between gap-2">
+              <span className="text-gray-500">CAMPAIGN ID</span>
+              <span className="font-bold select-all">{campaignId}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-gray-500">AMOUNT PAID</span>
+              <span className="font-bold text-[#BF00FF]">₹{fmt(totalPayable)}</span>
+            </div>
+            {campaign.funding_reference && (
+              <div className="flex justify-between gap-2">
+                <span className="text-gray-500">PAYMENT REF</span>
+                <span className="font-bold select-all">{campaign.funding_reference}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <button onClick={() => navigate(`/app/campaigns/${campaignId}`)} className="oc-btn oc-btn-primary flex-1">
+              View Campaign
+            </button>
+            <button onClick={() => navigate("/app/campaigns")} className="oc-btn oc-btn-ghost flex-1">
+              All Campaigns
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (submitted) {
     return (
@@ -203,8 +345,30 @@ export default function CampaignFunding() {
           </div>
         </div>
 
-        {/* Dynamic Direct UPI QR & Mobile Deep Link */}
-        <div className="p-5 bg-white border-2 border-black rounded-2xl space-y-4">
+        {provider === "razorpay" ? (
+          <div className="space-y-4" data-testid="razorpay-checkout-card">
+            {razorpayError && (
+              <div className="p-3 rounded-xl bg-red-50 border-2 border-red-500 text-red-700 font-mono text-xs flex items-start gap-2" data-testid="razorpay-error">
+                <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                <span>{razorpayError}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleRazorpayPay}
+              disabled={busy}
+              className="oc-btn oc-btn-primary w-full flex items-center justify-center gap-2 disabled:opacity-50"
+              data-testid="razorpay-pay-btn"
+            >
+              <CreditCard size={16} />
+              {busy ? "Processing…" : `Pay ₹${fmt(totalPayable)} with Razorpay`}
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* Dynamic Direct UPI QR & Mobile Deep Link */}
+            <div className="p-5 bg-white border-2 border-black rounded-2xl space-y-4">
           <div className="text-center">
             <p className="font-display text-lg font-black">Scan Dynamic UPI QR</p>
             <p className="font-mono text-[11px] text-gray-500 mt-0.5">Pre-filled with ₹{fmt(totalPayable)} & campaign note</p>
@@ -299,6 +463,8 @@ export default function CampaignFunding() {
             {busy ? "Submitting UTR…" : "Submit 12-Digit UPI UTR"}
           </button>
         </form>
+          </>
+        )}
 
         {campaign.status === "DRAFT" && (
           <button
