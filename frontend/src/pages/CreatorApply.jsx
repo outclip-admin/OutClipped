@@ -118,7 +118,7 @@ export default function CreatorApply() {
             name: prev.name || loggedInUser.name || "",
           }));
           if (refresh) refresh();
-          if (redirectIfApproved && (loggedInUser.role === "CREATOR" || loggedInUser.role === "ADMIN")) {
+          if (loggedInUser.role === "CREATOR" || loggedInUser.role === "ADMIN") {
             navigate("/app/dashboard", { replace: true });
           }
         }

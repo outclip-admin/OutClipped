@@ -101,10 +101,14 @@ export default function Landing() {
     if (user) {
       setIsSigningIn(true);
       setTimeout(() => {
-        navigate("/app/dashboard");
+        if (user.role === "CREATOR" || user.role === "ADMIN") {
+          navigate("/app/campaigns/new");
+        } else {
+          navigate("/creator-apply");
+        }
       }, 2000);
     } else {
-      redirectToGoogleLogin();
+      navigate("/creator-apply");
     }
   };
 
