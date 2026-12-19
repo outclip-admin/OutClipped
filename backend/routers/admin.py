@@ -723,8 +723,8 @@ async def admin_approve_deposit(
     if not campaign:
         raise HTTPException(404, "Campaign not found")
         
-    if campaign.get("status") != "PENDING_PAYMENT":
-        raise HTTPException(400, "Campaign is not pending payment")
+    if campaign.get("status") not in ("AWAITING_FUNDING", "PENDING_PAYMENT"):
+        raise HTTPException(400, "Campaign is not awaiting funding")
         
     bounty = float(campaign.get("bounty_pool") or 0.0)
     fee_pct = 15.0
@@ -797,6 +797,9 @@ async def admin_reject_deposit(
     campaign = camp_resp.data
     if not campaign:
         raise HTTPException(404, "Campaign not found")
+        
+    if campaign.get("status") not in ("AWAITING_FUNDING", "PENDING_PAYMENT"):
+        raise HTTPException(400, "Campaign is not awaiting funding")
         
     supabase.table("campaigns").update({
         "status": "REJECTED",

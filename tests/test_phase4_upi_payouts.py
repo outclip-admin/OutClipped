@@ -31,6 +31,9 @@ def test_p4_migration_file_present_and_canonical():
     assert "refund_utr" in mig
     assert "CREATE TABLE IF NOT EXISTS payout_ledger" in mig
     assert "UNIQUE (campaign_id, editor_id)" in mig
+    assert "ALTER TABLE payout_ledger ENABLE ROW LEVEL SECURITY;" in mig
+    assert "REVOKE ALL ON TABLE payout_ledger FROM PUBLIC, anon, authenticated;" in mig
+    assert "GRANT ALL ON TABLE payout_ledger TO service_role;" in mig
 
 
 def test_direct_upi_utr_submission_format_and_uniqueness(p01a2_env):
@@ -412,3 +415,137 @@ def test_settlement_with_multiple_approved_editors_creates_ledger_row_per_editor
     assert by_editor[EDITOR_B_ID]["status"] == "READY_FOR_PAYOUT"
     assert by_editor[EDITOR_A_ID]["amount_inr"] == 600.0
     assert by_editor[EDITOR_B_ID]["amount_inr"] == 400.0
+
+
+def test_publish_to_upi_funding_and_deposit_decisions_use_canonical_awaiting_funding(p01a2_env):
+    client, fake_db, _ = _setup_p4_env(p01a2_env)
+
+    p2_sql = (BACKEND_DIR / "migrations" / "p2_baseline_and_status.sql").read_text(encoding="utf-8")
+    assert "'AWAITING_FUNDING'" in p2_sql
+
+    canonical_statuses = {
+        "DRAFT",
+        "PENDING_APPROVAL",
+        "AWAITING_FUNDING",
+        "ACTIVE",
+        "PAUSED",
+        "PENDING_REVIEW",
+        "COMPLETED",
+        "CANCELLED",
+        "REJECTED",
+    }
+
+    fake_db.tables["campaigns"].extend([
+        {
+            "campaign_id": "camp_p4_pub_1",
+            "creator_id": CREATOR_ID,
+            "title": "P4 Publish Canonical Flow",
+            "bounty_pool": 2500.0,
+            "status": "DRAFT",
+            "escrow_funded": False,
+        },
+        {
+            "campaign_id": "camp_p4_dep_approve",
+            "creator_id": CREATOR_ID,
+            "title": "P4 Deposit Approve Canonical",
+            "bounty_pool": 3000.0,
+            "status": "DRAFT",
+            "escrow_funded": False,
+        },
+        {
+            "campaign_id": "camp_p4_dep_reject",
+            "creator_id": CREATOR_ID,
+            "title": "P4 Deposit Reject Canonical",
+            "bounty_pool": 1500.0,
+            "status": "AWAITING_FUNDING",
+            "escrow_funded": False,
+        },
+        {
+            "campaign_id": "camp_p4_legacy_pending",
+            "creator_id": CREATOR_ID,
+            "title": "P4 Pre-Backfill Legacy Row",
+            "bounty_pool": 1200.0,
+            "status": "PENDING_PAYMENT",
+            "escrow_funded": False,
+        },
+    ])
+
+    # 1. Creator publishes DRAFT campaign (as CampaignFunding.jsx does before submit-payment-ref)
+    pub_resp = client.post(
+        "/api/campaigns/camp_p4_pub_1/publish",
+        headers=_headers(TOKEN_CREATOR),
+        json={"payment_reference": "411223344556"},
+    )
+    assert pub_resp.status_code == 200, pub_resp.text
+    pub_body = pub_resp.json()
+    assert pub_body["status"] == "AWAITING_FUNDING"
+
+    raw_row = next(c for c in fake_db.tables["campaigns"] if c["campaign_id"] == "camp_p4_pub_1")
+    assert raw_row["status"] == "AWAITING_FUNDING"
+    assert raw_row["status"] in canonical_statuses
+
+    # 2. Submit 12-digit UPI UTR immediately after publish and confirm admin funding-queue finds it
+    utr_resp = client.post(
+        "/api/campaigns/camp_p4_pub_1/submit-payment-ref",
+        headers=_headers(TOKEN_CREATOR),
+        json={"payment_utr": "411223344556"},
+    )
+    assert utr_resp.status_code == 200, utr_resp.text
+
+    queue_resp = client.get("/api/admin/funding-queue", headers=_headers(TOKEN_ADMIN))
+    assert queue_resp.status_code == 200, queue_resp.text
+    queued_ids = {row["campaign_id"] for row in queue_resp.json()}
+    assert "camp_p4_pub_1" in queued_ids
+
+    # 3. Deposit endpoints reject DRAFT campaigns, accept canonical AWAITING_FUNDING, and preserve legacy read support
+    draft_approve = client.post(
+        "/api/admin/approve-deposit",
+        headers=_headers(TOKEN_ADMIN),
+        json={"campaign_id": "camp_p4_dep_approve", "utr_number": "422334455667"},
+    )
+    assert draft_approve.status_code == 400
+
+    pub2 = client.post(
+        "/api/campaigns/camp_p4_dep_approve/publish",
+        headers=_headers(TOKEN_CREATOR),
+        json={"payment_reference": "422334455667"},
+    )
+    assert pub2.status_code == 200
+
+    ok_approve = client.post(
+        "/api/admin/approve-deposit",
+        headers=_headers(TOKEN_ADMIN),
+        json={"campaign_id": "camp_p4_dep_approve", "utr_number": "422334455667"},
+    )
+    assert ok_approve.status_code == 200, ok_approve.text
+    assert ok_approve.json()["status"] == "ACTIVE"
+
+    # Rejecting deposit on an already ACTIVE campaign is blocked
+    active_reject = client.post(
+        "/api/admin/reject-deposit",
+        headers=_headers(TOKEN_ADMIN),
+        json={"campaign_id": "camp_p4_dep_approve", "reason": "Already active"},
+    )
+    assert active_reject.status_code == 400
+
+    # Rejecting deposit on canonical AWAITING_FUNDING campaign transitions to canonical REJECTED
+    ok_reject = client.post(
+        "/api/admin/reject-deposit",
+        headers=_headers(TOKEN_ADMIN),
+        json={"campaign_id": "camp_p4_dep_reject", "reason": "UTR mismatch"},
+    )
+    assert ok_reject.status_code == 200, ok_reject.text
+    assert ok_reject.json()["status"] == "REJECTED"
+    rej_row = next(c for c in fake_db.tables["campaigns"] if c["campaign_id"] == "camp_p4_dep_reject")
+    assert rej_row["status"] in canonical_statuses
+
+    # Legacy pre-backfill PENDING_PAYMENT row remains readable/approvable without expanding DB check constraint
+    legacy_approve = client.post(
+        "/api/admin/approve-deposit",
+        headers=_headers(TOKEN_ADMIN),
+        json={"campaign_id": "camp_p4_legacy_pending", "utr_number": "433445566778"},
+    )
+    assert legacy_approve.status_code == 200, legacy_approve.text
+    leg_row = next(c for c in fake_db.tables["campaigns"] if c["campaign_id"] == "camp_p4_legacy_pending")
+    assert leg_row["status"] == "ACTIVE"
+    assert leg_row["status"] in canonical_statuses

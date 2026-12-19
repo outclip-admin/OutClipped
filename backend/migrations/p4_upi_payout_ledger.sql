@@ -26,3 +26,9 @@ CREATE TABLE IF NOT EXISTS payout_ledger (
 
 CREATE INDEX IF NOT EXISTS idx_payout_ledger_editor_status
   ON payout_ledger (editor_id, status);
+
+-- Lock down direct PostgREST client access; payout_ledger is backend service_role only.
+ALTER TABLE payout_ledger ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE payout_ledger FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE payout_ledger TO service_role;
