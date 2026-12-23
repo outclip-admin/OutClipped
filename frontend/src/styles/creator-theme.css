@@ -1,0 +1,279 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+.creator-portal {            /* light */
+  --bg: #F6F2EA;
+  --card: #FFFDF8;
+  --border: #E4DCCD;
+  --text: #1A1712;
+  --muted: #6B655B;
+  --accent: #2F4FD0;          /* buttons, progress, checks */
+  --on-accent: #FFFFFF;
+  --accent-soft: #E4E8FA;     /* active nav item */
+  --accent-mid: #A9B6EC;      /* artwork, thumbnails */
+  --success: #2F6B45;         /* approved, paid ONLY */
+  --checkbox-border: #C4BBA8;
+  --stage-bg: #ECE5D8;
+  --strip-outer: #C9D2F0;
+
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'IBM Plex Sans', sans-serif;
+  letter-spacing: -0.01em;
+  min-height: 100vh;
+}
+
+.creator-portal.dark {
+  --bg: #12100E;              /* page and sidebar */
+  --card: #1C1916;
+  --border: #302B26;
+  --text: #F4EFE4;
+  --muted: #A8A196;
+  --accent: #7C9CFF;
+  --on-accent: #0E1430;
+  --accent-soft: #262B40;
+  --accent-mid: #3C4A7A;
+  --success: #6FBF8B;         /* approved, paid ONLY */
+  --checkbox-border: #5C554C; /* empty checkbox outlines */
+  --stage-bg: #0B0A09;
+  --strip-outer: #222942;
+}
+
+/* Override index.css global hsl(var(--border)) rule inside creator portal */
+.creator-portal,
+.creator-portal *,
+.creator-portal *::before,
+.creator-portal *::after {
+  border-color: var(--border);
+}
+
+.creator-portal ::selection {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.creator-portal .font-display {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+/* Semantic Creator Portal primitives */
+.creator-portal .cp-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+.creator-portal .cp-subcard {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.creator-portal .cp-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  font-size: 13.5px;
+  padding: 10px 18px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+  cursor: pointer;
+}
+
+.creator-portal .cp-btn-primary:hover {
+  opacity: 0.92;
+}
+
+.creator-portal .cp-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.creator-portal .cp-btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent-mid);
+  font-weight: 600;
+  font-size: 13px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  cursor: pointer;
+}
+
+.creator-portal .cp-btn-outline:hover {
+  background: var(--accent-soft);
+}
+
+.creator-portal .cp-btn-outline:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.creator-portal .cp-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+  font-weight: 500;
+  font-size: 13px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  cursor: pointer;
+}
+
+.creator-portal .cp-btn-ghost:hover {
+  background: var(--accent-soft);
+}
+
+.creator-portal .cp-btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.creator-portal .cp-input,
+.creator-portal .oc-input {
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 14px;
+  background-color: var(--bg) !important;
+  color: var(--text) !important;
+  -webkit-text-fill-color: var(--text) !important;
+  caret-color: var(--accent) !important;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease;
+}
+
+.creator-portal .cp-input:focus,
+.creator-portal .oc-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: none;
+}
+
+.creator-portal .cp-input::placeholder,
+.creator-portal .oc-input::placeholder {
+  color: var(--muted) !important;
+  -webkit-text-fill-color: var(--muted) !important;
+  opacity: 0.75;
+}
+
+.creator-portal .cp-input:disabled,
+.creator-portal .oc-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Harmonize shared .oc-* components when rendered inside CreatorLayout */
+.creator-portal .oc-card {
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: none;
+}
+
+.creator-portal .oc-card-offset {
+  box-shadow: none;
+}
+
+.creator-portal .oc-btn {
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 9px 16px;
+  border: 1px solid transparent;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.creator-portal .oc-btn:hover {
+  filter: none;
+  transform: none;
+  opacity: 0.92;
+}
+
+.creator-portal .oc-btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+
+.creator-portal .oc-btn-secondary {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: var(--accent-mid);
+}
+
+.creator-portal .oc-btn-ghost {
+  background: transparent;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.creator-portal .oc-btn-ghost:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.creator-portal .oc-tab {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-weight: 500;
+  font-size: 13px;
+  padding: 7px 14px;
+}
+
+.creator-portal .oc-tab:hover {
+  color: var(--text);
+  border-color: var(--accent-mid);
+}
+
+.creator-portal .oc-tab.active {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-color: var(--accent-mid);
+  font-weight: 600;
+}
+
+.creator-portal .oc-chip {
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  padding: 3px 10px;
+}
+
+/* Subtle scrollbar scoped to creator portal */
+.creator-portal ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.creator-portal ::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+.creator-portal ::-webkit-scrollbar-track {
+  background: transparent;
+}

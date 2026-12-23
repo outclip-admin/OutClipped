@@ -2,6 +2,7 @@ import React from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { AppLayout } from "@/components/layout/AppLayout";
+import CreatorLayout, { RoleAwareLayout } from "@/components/CreatorLayout";
 import Landing from "@/pages/Landing";
 import AuthCallback from "@/pages/AuthCallback";
 import DashboardRouter from "@/pages/DashboardRouter";
@@ -15,6 +16,8 @@ import Resources from "@/pages/Resources";
 import Profile, { PublicProfile } from "@/pages/Profile";
 import ContactUs from "@/pages/ContactUs";
 import AdminDashboard from "@/pages/AdminDashboard";
+import CreatorDashboard from "@/pages/CreatorDashboard";
+import CreatorWallet from "@/pages/CreatorWallet";
 import CampaignSettlementDashboard from "@/pages/CampaignSettlementDashboard";
 import AdminWithdrawals from "@/pages/AdminWithdrawals";
 import Talent from "@/pages/Talent";
@@ -54,23 +57,25 @@ function Router() {
       <Route path="/creator-apply" element={<CreatorApply />} />
       
       {/* Guarded Private-Beta App Routes */}
-      <Route path="/campaigns"         element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignsRouter /></AppLayout></Protected>} />
-      <Route path="/campaigns/:id"     element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignDetail /></AppLayout></Protected>} />
-      <Route path="/campaigns/:id/submissions" element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignSubmissions /></AppLayout></Protected>} />
-      <Route path="/app/campaigns"     element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignsRouter /></AppLayout></Protected>} />
-      <Route path="/app/campaigns/:id" element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignDetail /></AppLayout></Protected>} />
-      <Route path="/app/campaigns/:id/submissions" element={<Protected state={{ fromDashboard: true }}><AppLayout><CampaignSubmissions /></AppLayout></Protected>} />
+      <Route path="/campaigns"         element={<Protected state={{ fromDashboard: true }}><RoleAwareLayout><CampaignsRouter /></RoleAwareLayout></Protected>} />
+      <Route path="/campaigns/:id"     element={<Protected state={{ fromDashboard: true }}><RoleAwareLayout><CampaignDetail /></RoleAwareLayout></Protected>} />
+      <Route path="/campaigns/:id/submissions" element={<Protected state={{ fromDashboard: true }}><RoleAwareLayout><CampaignSubmissions /></RoleAwareLayout></Protected>} />
+      <Route path="/app/campaigns"     element={<Protected state={{ fromDashboard: true }}><RoleAwareLayout><CampaignsRouter /></RoleAwareLayout></Protected>} />
+      <Route path="/app/campaigns/:id" element={<Protected state={{ fromDashboard: true }}><RoleAwareLayout><CampaignDetail /></RoleAwareLayout></Protected>} />
+      <Route path="/app/campaigns/:id/submissions" element={<Protected state={{ fromDashboard: true }}><RoleAwareLayout><CampaignSubmissions /></RoleAwareLayout></Protected>} />
       <Route path="/app/leaderboard"   element={<Protected state={{ fromDashboard: true }}><AppLayout><Leaderboard /></AppLayout></Protected>} />
 
       {/* Protected App Routes */}
-      <Route path="/app/dashboard"     element={<Protected state={{ fromDashboard: true }}><AppLayout><DashboardRouter /></AppLayout></Protected>} />
-      <Route path="/app/campaigns/new" element={<Protected role="CREATOR"><AppLayout><CreateCampaign /></AppLayout></Protected>} />
-      <Route path="/app/campaigns/:id/funding" element={<Protected role="CREATOR"><AppLayout><CampaignFunding /></AppLayout></Protected>} />
-      <Route path="/app/resources"     element={<Protected><AppLayout><Resources /></AppLayout></Protected>} />
-      <Route path="/app/talent"        element={<Protected role="CREATOR"><AppLayout><Talent /></AppLayout></Protected>} />
+      <Route path="/app/dashboard"     element={<Protected state={{ fromDashboard: true }}><RoleAwareLayout><DashboardRouter /></RoleAwareLayout></Protected>} />
+      <Route path="/app/analytics"     element={<Protected role="CREATOR"><CreatorLayout><CreatorDashboard view="analytics" /></CreatorLayout></Protected>} />
+      <Route path="/app/wallet"        element={<Protected role="CREATOR"><CreatorLayout><CreatorWallet /></CreatorLayout></Protected>} />
+      <Route path="/app/campaigns/new" element={<Protected role="CREATOR"><CreatorLayout><CreateCampaign /></CreatorLayout></Protected>} />
+      <Route path="/app/campaigns/:id/funding" element={<Protected role="CREATOR"><CreatorLayout><CampaignFunding /></CreatorLayout></Protected>} />
+      <Route path="/app/resources"     element={<Protected><RoleAwareLayout><Resources /></RoleAwareLayout></Protected>} />
+      <Route path="/app/talent"        element={<Protected role="CREATOR"><RoleAwareLayout><Talent /></RoleAwareLayout></Protected>} />
       <Route path="/app/earnings"      element={<Protected role="EDITOR"><AppLayout><Earnings /></AppLayout></Protected>} />
-      <Route path="/app/profile"       element={<Protected><AppLayout><Profile /></AppLayout></Protected>} />
-      <Route path="/app/contact"       element={<Protected><AppLayout><ContactUs /></AppLayout></Protected>} />
+      <Route path="/app/profile"       element={<Protected><RoleAwareLayout><Profile /></RoleAwareLayout></Protected>} />
+      <Route path="/app/contact"       element={<Protected><RoleAwareLayout><ContactUs /></RoleAwareLayout></Protected>} />
       <Route path="/app/social-verification" element={<Protected><AppLayout><SocialVerification /></AppLayout></Protected>} />
       <Route path="/admin" element={<Navigate to="/app/admin" replace />} />
       <Route path="/app/admin" element={<Protected role="ADMIN"><AppLayout><AdminDashboard /></AppLayout></Protected>} />

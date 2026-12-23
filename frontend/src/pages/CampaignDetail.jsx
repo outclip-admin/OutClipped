@@ -191,6 +191,7 @@ export default function CampaignDetail() {
 
   const myPart = (lb || []).find((r) => r.editor?.user_id === user?.user_id);
   const isCreator = user?.user_id === c.creator_id;
+  const isCreatorPortal = user?.role === "CREATOR";
   const isEditor = user?.role === "EDITOR";
   const isAdmin = user?.role === "ADMIN";
   const joined = !!myPart;
@@ -314,6 +315,29 @@ export default function CampaignDetail() {
       setBusy(false);
     }
   };
+
+  if (isCreatorPortal) {
+    return (
+      <CreatorCampaignDetailView
+        c={c}
+        id={id}
+        isCreator={isCreator}
+        lb={lb}
+        tab={tab}
+        setTab={setTab}
+        busy={busy}
+        actionError={actionError}
+        setActionError={setActionError}
+        campaignOcv={campaignOcv}
+        targetOcv={targetOcv}
+        progressPct={progressPct}
+        meId={user?.user_id}
+        handleCancel={handleCancel}
+        navigate={navigate}
+        toast={toast}
+      />
+    );
+  }
 
   return (
     <div data-testid="campaign-detail" className="w-full max-w-full overflow-hidden">
@@ -647,6 +671,487 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor, campa
             );
           })}
         </ol>}
+    </div>
+  );
+};
+
+const CREATOR_STATUS_LABELS = {
+  DRAFT: "Draft",
+  PENDING_APPROVAL: "Pending approval",
+  AWAITING_FUNDING: "Awaiting funding",
+  ACTIVE: "Active",
+  PAUSED: "Paused",
+  PENDING_REVIEW: "Under review",
+  COMPLETED: "Completed",
+  CANCELLED: "Cancelled",
+  REJECTED: "Rejected",
+};
+
+const CreatorCampaignDetailView = ({
+  c,
+  id,
+  isCreator,
+  lb,
+  tab,
+  setTab,
+  busy,
+  actionError,
+  setActionError,
+  campaignOcv,
+  targetOcv,
+  progressPct,
+  meId,
+  handleCancel,
+  navigate,
+  toast,
+}) => {
+  const status = c.status || "DRAFT";
+  const statusLabel = CREATOR_STATUS_LABELS[status] || status.replace(/_/g, " ");
+  const isApproved = status === "ACTIVE" || status === "COMPLETED";
+  const clampedProgress = Math.min(100, Math.max(0, Number(progressPct || 0)));
+
+  const brief = c.brief || {};
+  const briefRows = [
+    ["Objective", brief.objective],
+    ["Target audience", brief.target_audience],
+    ["Content style", brief.content_style],
+    ["Topics to focus on", brief.topics_focus],
+    ["Topics to avoid", brief.topics_avoid],
+    ["Hook style", brief.hook_style],
+    ["Clip length", brief.length_guidelines],
+    ["Caption guidelines", brief.caption_guidelines || c.clip_guidelines],
+    ["Video type wanted", brief.video_type],
+  ];
+  const hasBrief = briefRows.some(([, v]) => Boolean(v));
+  const assets = c.assets || {};
+  const sourceUrls = c.source_video_urls || [];
+
+  return (
+    <div data-testid="campaign-detail" className="w-full max-w-full space-y-5">
+      {/* Header row */}
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div className="min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="text-[13px] font-medium text-[var(--muted)] hover:text-[var(--text)] flex items-center gap-1.5 mb-3 transition-colors"
+            data-testid="back-btn"
+          >
+            <ArrowLeft size={14} /> Back
+          </button>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] break-words">
+              {c.title}
+            </h1>
+            <span
+              className="px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold border"
+              style={
+                isApproved
+                  ? { color: "var(--success)", borderColor: "var(--success)", background: "transparent" }
+                  : { color: "var(--muted)", borderColor: "var(--border)", background: "var(--card)" }
+              }
+            >
+              {statusLabel}
+            </span>
+            {c.content_type && (
+              <span className="px-2.5 py-0.5 rounded-full text-[11.5px] font-medium text-[var(--muted)] border border-[var(--border)]">
+                {c.content_type}
+              </span>
+            )}
+          </div>
+          {c.creator?.name && (
+            <p className="text-[13px] text-[var(--muted)] mt-1">by {c.creator.name}</p>
+          )}
+        </div>
+
+        {/* Creator actions */}
+        <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+          {isCreator &&
+            (c.status === "DRAFT" ||
+              (c.status === "AWAITING_FUNDING" && !c.payment_utr && !c.escrow_funded)) && (
+              <button
+                type="button"
+                onClick={() => navigate(`/app/campaigns/${id}/funding`)}
+                disabled={busy}
+                className="cp-btn-primary"
+                data-testid="publish-btn"
+              >
+                {c.status === "AWAITING_FUNDING"
+                  ? "Submit UPI Payment UTR"
+                  : "Fund Campaign Budget"}
+              </button>
+            )}
+          {isCreator && c.status === "DRAFT" && (
+            <button
+              type="button"
+              onClick={handleCancel}
+              disabled={busy}
+              className="cp-btn-ghost"
+              data-testid="cancel-btn"
+            >
+              Cancel campaign
+            </button>
+          )}
+        </div>
+      </div>
+
+      {actionError && (
+        <div
+          className="p-3.5 rounded-[12px] border border-[var(--accent-mid)] bg-[var(--accent-soft)] text-[var(--text)] text-[13px] flex items-center justify-between gap-3"
+          data-testid="campaign-action-error"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle size={15} style={{ color: "var(--accent)" }} className="shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError("")}
+            className="text-[var(--accent)] font-semibold shrink-0 hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Status callout banners */}
+      {c.status === "AWAITING_FUNDING" && (
+        <div
+          className="p-4 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-mid)] space-y-1"
+          data-testid="payment-pending-notice"
+        >
+          <p className="text-[14px] font-bold text-[var(--text)]">Payment Verification Pending</p>
+          <p className="text-[13px] text-[var(--muted)]">
+            Direct UPI UTR:{" "}
+            <span className="font-mono font-semibold text-[var(--text)] select-all">
+              {c.payment_utr || c.funding_reference || "Not submitted yet"}
+            </span>
+          </p>
+          <p className="text-[12.5px] text-[var(--muted)]">
+            Admin verifies payments before campaign activation.
+          </p>
+        </div>
+      )}
+
+      {isCreator && c.status === "DRAFT" && (
+        <div
+          className="p-4 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-mid)] flex items-center justify-between gap-4 flex-wrap"
+          data-testid="draft-notice"
+        >
+          <div>
+            <p className="text-[14px] font-bold text-[var(--text)]">Campaign is in Draft status</p>
+            <p className="text-[13px] text-[var(--muted)] mt-0.5">
+              It must be funded before activation to make it visible to editors.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate(`/app/campaigns/${id}/funding`)}
+            className="cp-btn-primary text-[12.5px] py-2 px-4"
+            data-testid="proceed-to-funding-banner-btn"
+          >
+            Proceed to Funding
+          </button>
+        </div>
+      )}
+
+      {c.status === "PENDING_REVIEW" && (
+        <div
+          className="p-4 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-mid)] space-y-1"
+          data-testid="review-pending-notice"
+        >
+          <p className="text-[14px] font-bold text-[var(--text)]">Campaign is under review</p>
+          <p className="text-[13px] text-[var(--muted)]">
+            Our team is verifying campaign results before settlement. Typical review time: 24–48 hours.
+          </p>
+        </div>
+      )}
+
+      {/* KPIs + Progress */}
+      <div className="cp-card p-6 space-y-5">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]">
+            <p className="text-[11.5px] text-[var(--muted)]">Campaign budget</p>
+            <p className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] mt-0.5">
+              ₹{fmt(c.bounty_pool)}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]">
+            <p className="text-[11.5px] text-[var(--muted)]">Editors</p>
+            <p className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] mt-0.5">
+              {c.participant_count ?? 0}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]">
+            <p className="text-[11.5px] text-[var(--muted)]">Clips</p>
+            <p className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] mt-0.5">
+              {c.clip_count ?? 0}
+            </p>
+          </div>
+          <div
+            className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]"
+            data-testid="campaign-ocv"
+          >
+            <p className="text-[11.5px] text-[var(--muted)]">Campaign OCV</p>
+            <p className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] mt-0.5">
+              {fmtOcv(campaignOcv)}
+            </p>
+          </div>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-2 text-[12.5px]">
+            <span className="text-[var(--muted)]">Campaign progress</span>
+            <span className="font-semibold text-[var(--text)]">{clampedProgress.toFixed(0)}%</span>
+          </div>
+          <div className="h-[6px] w-full rounded-full bg-[var(--border)] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[var(--accent)] transition-all"
+              style={{ width: `${clampedProgress}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between mt-2 text-[12px] text-[var(--muted)] flex-wrap gap-2">
+            <span>
+              {fmt(campaignOcv)} / {fmt(targetOcv)} OCV
+            </span>
+            <span>
+              Proportional to valid OCV share
+              {c.ocv_value > 0 ? ` · Target rate: ₹${Number(c.ocv_value).toFixed(2)} / OCV` : ""}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex gap-2 flex-wrap">
+        {["OVERVIEW", "BRIEF", "ASSETS", "LEADERBOARD", "SUBMISSIONS"].map((t) => {
+          const active = tab === t;
+          const label = t.charAt(0) + t.slice(1).toLowerCase();
+          return (
+            <button
+              key={t}
+              type="button"
+              onClick={() =>
+                t === "SUBMISSIONS" ? navigate(`/app/campaigns/${id}/submissions`) : setTab(t)
+              }
+              className={
+                active
+                  ? "px-4 py-2 rounded-[10px] text-[13px] font-semibold bg-[var(--accent-soft)] text-[var(--text)] border border-[var(--accent-mid)]"
+                  : "px-4 py-2 rounded-[10px] text-[13px] font-medium text-[var(--muted)] hover:text-[var(--text)] border border-[var(--border)] transition-colors"
+              }
+              data-testid={`tab-${t}`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Tab Content */}
+      {tab === "OVERVIEW" && (
+        <div className="cp-card p-6 space-y-5">
+          <div>
+            <h2 className="text-[16px] font-bold text-[var(--text)]">Description</h2>
+            <p className="text-[13.5px] text-[var(--muted)] whitespace-pre-wrap mt-2 leading-relaxed">
+              {c.description || "—"}
+            </p>
+          </div>
+          {c.clip_guidelines && (
+            <div className="pt-4 border-t border-[var(--border)]">
+              <h3 className="text-[14px] font-bold text-[var(--text)]">Clip guidelines</h3>
+              <p className="text-[13.5px] text-[var(--muted)] whitespace-pre-wrap mt-1.5 leading-relaxed">
+                {c.clip_guidelines}
+              </p>
+            </div>
+          )}
+          <div className="grid sm:grid-cols-3 gap-4 pt-4 border-t border-[var(--border)]">
+            <div>
+              <p className="text-[11.5px] text-[var(--muted)]">Start date</p>
+              <p className="text-[14px] font-semibold text-[var(--text)] mt-0.5">
+                {(c.start_date || "").slice(0, 10) || "—"}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11.5px] text-[var(--muted)]">Daily limit</p>
+              <p className="text-[14px] font-semibold text-[var(--text)] mt-0.5">10 Clips / Day</p>
+            </div>
+            <div>
+              <p className="text-[11.5px] text-[var(--muted)]">Lock window</p>
+              <p className="text-[14px] font-semibold text-[var(--text)] mt-0.5">
+                {c.min_duration_days || 7} days · {c.early_close_penalty_pct || 20}% penalty
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "BRIEF" && (
+        <div className="cp-card p-6" data-testid="brief-view">
+          <h2 className="text-[16px] font-bold text-[var(--text)] mb-4">Campaign brief</h2>
+          {!hasBrief ? (
+            <p className="text-[13px] text-[var(--muted)] py-6 text-center">No brief provided.</p>
+          ) : (
+            <div className="space-y-4">
+              {briefRows.map(([label, value]) =>
+                value ? (
+                  <div
+                    key={label}
+                    className="border-b border-[var(--border)] pb-3.5 last:border-0 last:pb-0"
+                  >
+                    <p className="text-[11.5px] font-medium text-[var(--muted)]">{label}</p>
+                    <p className="text-[13.5px] text-[var(--text)] mt-1 whitespace-pre-wrap leading-relaxed">
+                      {value}
+                    </p>
+                  </div>
+                ) : null
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "ASSETS" && (
+        <div className="cp-card p-6" data-testid="assets-view">
+          <h2 className="text-[16px] font-bold text-[var(--text)] mb-4">Assets</h2>
+          {sourceUrls.length > 0 && (
+            <div className="mb-4">
+              <p className="text-[11.5px] font-medium text-[var(--muted)] mb-2">Source videos</p>
+              <ul className="space-y-1.5">
+                {sourceUrls.map((u, i) => (
+                  <li key={i}>
+                    <a
+                      href={u}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[13.5px] font-medium underline break-all"
+                      style={{ color: "var(--accent)" }}
+                      data-testid={`source-${i}`}
+                    >
+                      {getPlatformName(u)}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {Object.entries({
+            "Raw footage notes": assets.raw_footage,
+            Logos: assets.logos,
+            "Brand assets": assets.brand_assets,
+            "Additional notes": assets.notes,
+          }).map(([k, v]) =>
+            v ? (
+              <div key={k} className="border-t border-[var(--border)] pt-3.5 mt-3.5">
+                <p className="text-[11.5px] font-medium text-[var(--muted)]">{k}</p>
+                <p className="text-[13.5px] text-[var(--text)] mt-1 whitespace-pre-wrap break-words">
+                  {v}
+                </p>
+              </div>
+            ) : null
+          )}
+          {sourceUrls.length === 0 && !Object.values(assets).some(Boolean) && (
+            <p className="text-[13px] text-[var(--muted)] py-6 text-center">No assets uploaded.</p>
+          )}
+        </div>
+      )}
+
+      {tab === "LEADERBOARD" && (
+        <div className="cp-card p-6" data-testid="campaign-leaderboard">
+          <h2 className="text-[16px] font-bold text-[var(--text)] mb-4">Leaderboard</h2>
+          {!lb || lb.length === 0 ? (
+            <p className="text-[13px] text-[var(--muted)] py-8 text-center">
+              No editors have submitted clips yet.
+            </p>
+          ) : (
+            <ol className="space-y-2.5">
+              {lb.map((r, idx) => {
+                const isMe = r.editor?.user_id === meId;
+                const hasRank = Number.isInteger(r.rank) && r.rank > 0;
+                const ch = r.yt_channel || {};
+                const cleanHandle = (ch.handle || "").replace(/^@+/, "");
+                const chLabel = ch.title || (cleanHandle ? `@${cleanHandle}` : null);
+                const projectedEarningVal = r.projected_payout_inr ?? r.projected_payout ?? 0;
+                const payoutAmountVal =
+                  r.payout_amount !== null && r.payout_amount !== undefined
+                    ? r.payout_amount
+                    : projectedEarningVal;
+                const sharePct = Number(r.reward_share_pct ?? 0);
+                const isPaid = r.payout_status === "PAID";
+
+                return (
+                  <li
+                    key={r.editor?.user_id || r.participation_id || idx}
+                    className={`rounded-[12px] border p-3.5 flex items-center gap-3.5 flex-wrap sm:flex-nowrap ${
+                      hasRank && r.rank === 1
+                        ? "border-[var(--accent-mid)] bg-[var(--accent-soft)]"
+                        : "border-[var(--border)] bg-[var(--bg)]"
+                    }`}
+                    data-testid={`lb-row-${hasRank ? r.rank : `unranked-${idx}`}`}
+                  >
+                    <span className="text-[15px] font-bold w-8 shrink-0 text-[var(--text)]">
+                      {hasRank ? `#${r.rank}` : "—"}
+                    </span>
+                    <img
+                      src={
+                        r.editor?.avatar_url ||
+                        `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor?.name}`
+                      }
+                      className="w-9 h-9 rounded-full border border-[var(--border)] shrink-0"
+                      alt=""
+                    />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-[14px] font-semibold text-[var(--text)] truncate">
+                        {r.editor?.name}{" "}
+                        {isMe && <span className="text-[11px] text-[var(--muted)]">(You)</span>}
+                      </p>
+                      <div className="flex items-center gap-2 mt-0.5 flex-wrap text-[12px] text-[var(--muted)]">
+                        <span>{r.clips_submitted} clips</span>
+                        {chLabel && (
+                          <a
+                            href={ch.url || (cleanHandle ? `https://youtube.com/@${cleanHandle}` : "#")}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 hover:underline"
+                            style={{ color: "var(--accent)" }}
+                          >
+                            <Youtube size={12} /> {chLabel}
+                            {ch.verified && <span>✓</span>}
+                          </a>
+                        )}
+                        {isPaid && (
+                          <span
+                            className="inline-flex items-center gap-1 font-semibold"
+                            style={{ color: "var(--success)" }}
+                          >
+                            <Check size={12} /> Paid
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 min-w-[90px]">
+                      <p className="text-[15px] font-bold text-[var(--text)]">
+                        ₹{fmt(payoutAmountVal)}
+                      </p>
+                      <p className="text-[11.5px] text-[var(--muted)]">
+                        {fmtOcv(r.total_ocv)} OCV · {sharePct.toFixed(1)}%
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </div>
+      )}
+
+      {toast && (
+        <div
+          className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-[10px] border border-[var(--accent-mid)] bg-[var(--accent-soft)] text-[var(--text)] text-[13px] font-semibold"
+          data-testid="toast"
+        >
+          {toast}
+        </div>
+      )}
     </div>
   );
 };

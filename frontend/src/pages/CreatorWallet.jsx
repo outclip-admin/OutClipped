@@ -10,6 +10,21 @@ const fmtDate = (iso) => {
   return d.toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" });
 };
 
+const STATUS_LABELS = {
+  ALL: "All",
+  DRAFT: "Draft",
+  AWAITING_FUNDING: "Awaiting funding",
+  PENDING_APPROVAL: "Pending approval",
+  ACTIVE: "Active",
+  PENDING_REVIEW: "Under review",
+  COMPLETED: "Completed",
+  CANCELLED: "Cancelled",
+  REJECTED: "Rejected",
+  PAUSED: "Paused",
+};
+
+const isApprovedStatus = (status) => status === "ACTIVE" || status === "COMPLETED";
+
 export default function CreatorWallet() {
   const navigate = useNavigate();
   const [campaigns, setCampaigns] = useState([]);
@@ -35,13 +50,27 @@ export default function CreatorWallet() {
     load();
   }, []);
 
-  if (loading && campaigns.length === 0) return <p className="font-mono text-sm oc-pulse p-8">LOADING CAMPAIGN BUDGETS…</p>;
+  if (loading && campaigns.length === 0) {
+    return (
+      <div className="space-y-5 animate-pulse">
+        <div className="h-7 w-28 rounded-lg" style={{ background: "var(--card)" }} />
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="cp-card h-24" />
+          ))}
+        </div>
+        <div className="cp-card h-64" />
+      </div>
+    );
+  }
 
   if (error && campaigns.length === 0) {
     return (
-      <div className="oc-card text-center py-12 border-2 border-black">
-        <p className="font-display text-lg font-black">{error}</p>
-        <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
+      <div className="cp-card p-12 text-center">
+        <p className="text-[15px] font-semibold text-[var(--text)]">{error}</p>
+        <button type="button" onClick={() => load(true)} className="cp-btn-primary mt-4">
+          Retry
+        </button>
       </div>
     );
   }
@@ -62,77 +91,131 @@ export default function CreatorWallet() {
 
   return (
     <div data-testid="creator-wallet-page">
-      <header className="flex items-end justify-between flex-wrap gap-4 mb-8">
+      <header className="flex items-center justify-between flex-wrap gap-4 mb-5">
         <div>
-          <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">CAMPAIGN BUDGETS</p>
-          <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Campaign Budgets.</h1>
-          <p className="text-sm text-[#2D2D2D] mt-1">
-            Each campaign is funded individually via Direct UPI QR & 12-digit UTR verification.
+          <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)]">
+            Wallet
+          </h1>
+          <p className="text-[13.5px] text-[var(--muted)] mt-0.5">
+            Per-campaign budgets and Direct UPI / Razorpay funding history.
           </p>
         </div>
-        <button onClick={() => navigate("/app/campaigns/new")} className="oc-btn oc-btn-primary" data-testid="new-campaign-budget-btn">
-          <Plus size={16} /> New Campaign
+        <button
+          type="button"
+          onClick={() => navigate("/app/campaigns/new")}
+          className="cp-btn-primary"
+          data-testid="new-campaign-budget-btn"
+        >
+          <Plus size={15} /> Launch a campaign
         </button>
       </header>
 
-      <div className="grid md:grid-cols-4 gap-4 mb-8">
-        <BigStat color="#2CFF05" fg="#000" label="ACTIVE CAMPAIGN BUDGET" value={`₹ ${fmt(activeBudget)}`} icon={Megaphone} tid="stat-balance" />
-        <BigStat color="#BF00FF" fg="#fff" label="TOTAL COMMITTED" value={`₹ ${fmt(totalCommitted)}`} icon={ArrowUpRight} tid="stat-spend" />
-        <BigStat color="#2D2D2D" fg="#fff" label="AWAITING UTR VERIFY" value={`₹ ${fmt(awaitingVerification)}`} icon={RefreshCw} tid="stat-escrow" />
-        <BigStat color="#fff" fg="#000" label="SETTLED CAMPAIGNS" value={`₹ ${fmt(completedSpend)}`} icon={CheckCircle2} tid="stat-pending" />
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5">
+        <SummaryStat
+          label="Active Campaign Budget"
+          value={`₹${fmt(activeBudget)}`}
+          icon={Megaphone}
+          tid="stat-balance"
+        />
+        <SummaryStat
+          label="Total Committed"
+          value={`₹${fmt(totalCommitted)}`}
+          icon={ArrowUpRight}
+          tid="stat-spend"
+        />
+        <SummaryStat
+          label="Awaiting Verification"
+          value={`₹${fmt(awaitingVerification)}`}
+          icon={RefreshCw}
+          tid="stat-escrow"
+        />
+        <SummaryStat
+          label="Settled Campaigns"
+          value={`₹${fmt(completedSpend)}`}
+          icon={CheckCircle2}
+          tid="stat-pending"
+          highlightSuccess={completedSpend > 0}
+        />
       </div>
 
-      <div className="oc-card" data-testid="tx-history">
+      <div className="cp-card p-6" data-testid="tx-history">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-          <h2 className="font-display text-2xl font-black">Per-campaign funding history</h2>
-          <div className="flex flex-wrap gap-2">
-            {["ALL", "DRAFT", "AWAITING_FUNDING", "ACTIVE", "PENDING_REVIEW", "COMPLETED", "CANCELLED"].map((f) => (
-              <button
-                key={f}
-                onClick={() => setFilter(f)}
-                className={`oc-tab text-xs ${filter === f ? "active" : ""}`}
-                data-testid={`tx-filter-${f}`}
-              >
-                {f.replace("_", " ")}
-              </button>
-            ))}
+          <h2 className="text-[17px] font-bold text-[var(--text)]">
+            Per-campaign funding history
+          </h2>
+          <div className="flex flex-wrap gap-1.5">
+            {["ALL", "DRAFT", "AWAITING_FUNDING", "ACTIVE", "PENDING_REVIEW", "COMPLETED", "CANCELLED"].map((f) => {
+              const isActive = filter === f;
+              return (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setFilter(f)}
+                  className={
+                    isActive
+                      ? "px-3 py-1.5 rounded-[8px] text-[12px] font-semibold bg-[var(--accent-soft)] text-[var(--text)] border border-[var(--accent-mid)]"
+                      : "px-3 py-1.5 rounded-[8px] text-[12px] font-medium text-[var(--muted)] hover:text-[var(--text)] border border-[var(--border)] transition-colors"
+                  }
+                  data-testid={`tx-filter-${f}`}
+                >
+                  {STATUS_LABELS[f] || f.replace("_", " ")}
+                </button>
+              );
+            })}
           </div>
         </div>
 
         {filtered.length === 0 ? (
           <div className="text-center py-12">
-            <Receipt size={32} className="mx-auto text-[#2D2D2D]" />
-            <p className="font-mono text-[10px] tracking-[0.25em] text-[#2D2D2D] mt-3">NO CAMPAIGNS IN THIS FILTER</p>
+            <Receipt size={28} className="mx-auto text-[var(--muted)]" />
+            <p className="text-[13px] text-[var(--muted)] mt-3">
+              No campaigns match this filter.
+            </p>
           </div>
         ) : (
           <ul className="space-y-2.5">
             {filtered.map((c) => {
               const utr = c.payment_utr || c.funding_reference;
+              const approved = isApprovedStatus(c.status);
               return (
                 <li
                   key={c.campaign_id}
-                  className="border-2 border-black rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 bg-white"
+                  className="rounded-[12px] border border-[var(--border)] p-3.5 flex flex-wrap items-center justify-between gap-3 hover:border-[var(--accent-mid)] transition-colors"
                   data-testid={`tx-${c.campaign_id}`}
                 >
-                  <div className="min-w-0 flex-1">
-                    <Link to={`/app/campaigns/${c.campaign_id}`} className="font-display font-black text-base hover:underline block truncate">
-                      {c.title}
-                    </Link>
-                    <p className="font-mono text-[10px] text-[#2D2D2D] mt-0.5">
-                      {c.status.replace("_", " ")} · Created {fmtDate(c.created_at)}
-                      {utr ? ` · UPI UTR: ${utr}` : ""}
-                      {c.refund_utr ? ` · Refund UTR: ${c.refund_utr}` : ""}
-                    </p>
+                  <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                    <div
+                      className="w-[40px] h-[40px] rounded-[10px] shrink-0"
+                      style={{ background: "var(--accent-mid)" }}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <Link
+                        to={`/app/campaigns/${c.campaign_id}`}
+                        className="text-[14px] font-semibold text-[var(--text)] hover:underline block truncate"
+                      >
+                        {c.title}
+                      </Link>
+                      <p className="text-[12px] text-[var(--muted)] mt-0.5 truncate">
+                        <span style={{ color: approved ? "var(--success)" : "var(--muted)" }}>
+                          {STATUS_LABELS[c.status] || c.status.replace("_", " ")}
+                        </span>
+                        {" · "}Created {fmtDate(c.created_at)}
+                        {utr ? ` · Ref: ${utr}` : ""}
+                        {c.refund_utr ? ` · Refund UTR: ${c.refund_utr}` : ""}
+                      </p>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0">
-                    <p className="font-display font-black text-lg">₹{fmt(c.bounty_pool)}</p>
+                    <p className="text-[15px] font-bold text-[var(--text)]">
+                      ₹{fmt(c.bounty_pool)}
+                    </p>
                     {c.status === "DRAFT" && (
                       <Link
                         to={`/app/campaigns/${c.campaign_id}/funding`}
-                        className="oc-btn oc-btn-primary text-xs py-1.5 px-3"
+                        className="cp-btn-primary text-[12px] py-1.5 px-3"
                       >
-                        Fund via UPI
+                        Fund campaign
                       </Link>
                     )}
                   </div>
@@ -146,10 +229,20 @@ export default function CreatorWallet() {
   );
 }
 
-const BigStat = ({ color, fg, label, value, icon: Icon, tid }) => (
-  <div className="oc-card oc-card-offset min-w-0 overflow-hidden" style={{ background: color, color: fg, borderColor: "#000" }} data-testid={tid}>
-    <Icon size={18} />
-    <p className="font-mono text-[10px] tracking-[0.25em] mt-3 opacity-80 truncate">{label}</p>
-    <p className="font-display text-3xl font-black mt-1.5 truncate">{value}</p>
+const SummaryStat = ({ label, value, icon: Icon, tid, highlightSuccess = false }) => (
+  <div className="cp-card p-5 min-w-0 overflow-hidden" data-testid={tid}>
+    <div
+      className="w-8 h-8 rounded-[8px] flex items-center justify-center mb-3"
+      style={{
+        background: "var(--accent-soft)",
+        color: highlightSuccess ? "var(--success)" : "var(--accent)",
+      }}
+    >
+      <Icon size={16} strokeWidth={2.2} />
+    </div>
+    <p className="text-[12px] text-[var(--muted)] truncate">{label}</p>
+    <p className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] mt-0.5 truncate">
+      {value}
+    </p>
   </div>
 );

@@ -1,15 +1,15 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { createCampaign, publishCampaign, updateCampaign, getCampaign } from "@/lib/api";
+import { createCampaign, updateCampaign, getCampaign } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { Check, Info, FileText, FolderOpen, IndianRupee, AlertTriangle } from "lucide-react";
+import { Check, Info, FileText, FolderOpen, IndianRupee } from "lucide-react";
 
 const TYPES = ["GAMING", "PODCAST", "COMMENTARY", "IRL", "SPORTS", "EDUCATION", "OTHER"];
 const STEPS = [
-  { id: 1, label: "Campaign Info",  icon: Info },
+  { id: 1, label: "Campaign Info", icon: Info },
   { id: 2, label: "Campaign Brief", icon: FileText },
-  { id: 3, label: "Assets",         icon: FolderOpen },
-  { id: 4, label: "Funding",        icon: IndianRupee },
+  { id: 3, label: "Assets", icon: FolderOpen },
+  { id: 4, label: "Funding", icon: IndianRupee },
 ];
 const MIN_DAYS = 7;          // editor-protected window
 const EARLY_PENALTY = 20;    // %
@@ -19,10 +19,9 @@ const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 export default function CreateCampaign() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, refresh } = useAuth();
+  const { refresh } = useAuth();
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
-  const [utr, setUtr] = useState("");
 
   const queryParams = new URLSearchParams(location.search);
   const editId = queryParams.get("edit");
@@ -99,9 +98,9 @@ export default function CreateCampaign() {
     }
   }, [editId]);
 
-  const setF  = (k, v) => setForm(s => ({ ...s, [k]: v }));
-  const setB  = (k, v) => setForm(s => ({ ...s, brief:  { ...s.brief,  [k]: v } }));
-  const setA  = (k, v) => setForm(s => ({ ...s, assets: { ...s.assets, [k]: v } }));
+  const setF = (k, v) => setForm((s) => ({ ...s, [k]: v }));
+  const setB = (k, v) => setForm((s) => ({ ...s, brief: { ...s.brief, [k]: v } }));
+  const setA = (k, v) => setForm((s) => ({ ...s, assets: { ...s.assets, [k]: v } }));
 
   const submit = async (publish) => {
     if (!isStep1Valid) {
@@ -112,7 +111,7 @@ export default function CreateCampaign() {
     setBusy(true);
     try {
       const drive_links = (form.assets.drive_links || "")
-        .split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+        .split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
       const payload = {
         ...form,
         clip_guidelines: form.brief.caption_guidelines || form.clip_guidelines,
@@ -132,165 +131,323 @@ export default function CreateCampaign() {
       }
     } catch (e) {
       alert(e.response?.data?.detail || "Failed");
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const PLATFORM_FEE_RATE = 0.15; // 15% platform fee added on top
   const fee = (form.bounty_pool || 0) * PLATFORM_FEE_RATE;
   const totalPayable = (form.bounty_pool || 0) + fee;
-  // Per-campaign OCV value: bounty_pool / target_ocv (target_ocv = bounty_pool * 10)
-  const ocvRate = (form.bounty_pool || 0) > 0 ? 1 / 10 : null; // ₹ per OCV for this campaign
-  const canPublish = true;
 
   return (
     <div data-testid="create-campaign">
-      <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">NEW CAMPAIGN</p>
-      <h1 className="font-display text-4xl md:text-5xl font-black mt-1 mb-6 sm:mb-8">Post a bounty.</h1>
+      <header className="mb-6">
+        <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)]">
+          {editId ? "Edit campaign" : "Create campaign"}
+        </h1>
+        <p className="text-[13.5px] text-[var(--muted)] mt-1">
+          Configure your campaign details, editor brief, assets, and budget.
+        </p>
+      </header>
 
-      {/* stepper */}
-      <div className="flex items-center gap-2 mb-6 sm:mb-8 max-w-4xl overflow-x-auto">
-        {STEPS.map((s, i) => (
-          <React.Fragment key={s.id}>
-            <button onClick={() => {
-                      if (s.id < step) {
-                        setStep(s.id);
-                      } else if (!isStep1Valid) {
-                        setSubmittedAttempt(true);
-                      } else {
-                        setStep(s.id);
-                      }
-                    }}
-                    className={`flex items-center gap-2 px-4 py-2.5 rounded-full border-2 border-black flex-shrink-0
-                                ${step === s.id ? "bg-[#2CFF05] text-black" : step > s.id ? "bg-black text-white" : "bg-white text-[#2D2D2D]"}`}
-                    data-testid={`step-${s.id}`}>
-              {step > s.id ? <Check size={14} /> : <s.icon size={14} />}
-              <span className="font-mono text-[10px] tracking-[0.2em] font-bold">{s.label.toUpperCase()}</span>
-            </button>
-            {i < STEPS.length - 1 && <div className={`flex-1 h-0.5 min-w-[20px] ${step > s.id ? "bg-black" : "bg-[#E0E0E0]"}`} />}
-          </React.Fragment>
-        ))}
+      {/* Stepper */}
+      <div className="flex items-center gap-2 mb-6 max-w-3xl overflow-x-auto pb-1">
+        {STEPS.map((s, i) => {
+          const isActive = step === s.id;
+          const isCompleted = step > s.id;
+          return (
+            <React.Fragment key={s.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (s.id < step) {
+                    setStep(s.id);
+                  } else if (!isStep1Valid) {
+                    setSubmittedAttempt(true);
+                  } else {
+                    setStep(s.id);
+                  }
+                }}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-[10px] border flex-shrink-0 text-[12.5px] font-medium transition-colors ${
+                  isActive
+                    ? "bg-[var(--accent-soft)] text-[var(--text)] border-[var(--accent-mid)] font-semibold"
+                    : isCompleted
+                    ? "bg-[var(--card)] text-[var(--text)] border-[var(--border)]"
+                    : "bg-transparent text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)]"
+                }`}
+                data-testid={`step-${s.id}`}
+              >
+                {isCompleted ? (
+                  <Check size={14} style={{ color: "var(--accent)" }} strokeWidth={2.5} />
+                ) : (
+                  <s.icon size={14} style={{ color: isActive ? "var(--accent)" : "var(--muted)" }} />
+                )}
+                <span>{s.label}</span>
+              </button>
+              {i < STEPS.length - 1 && (
+                <div
+                  className="flex-1 h-px min-w-[16px]"
+                  style={{ background: isCompleted ? "var(--accent-mid)" : "var(--border)" }}
+                />
+              )}
+            </React.Fragment>
+          );
+        })}
       </div>
 
-      <div className="oc-card max-w-4xl">
+      {/* Form Card */}
+      <div className="cp-card p-6 sm:p-7 max-w-3xl">
         {step === 1 && (
           <div className="space-y-4">
-            <h2 className="font-display text-2xl font-black">Campaign information</h2>
-            <Field label="CAMPAIGN NAME">
+            <h2 className="text-[17px] font-bold text-[var(--text)]">Campaign information</h2>
+            <Field label="Campaign name">
               <input
                 value={form.title}
-                onChange={e => setF("title", e.target.value)}
-                className={`oc-input ${submittedAttempt && !isTitleValid ? "border-red-600 focus:border-red-600" : ""}`}
+                onChange={(e) => setF("title", e.target.value)}
+                className={`cp-input ${submittedAttempt && !isTitleValid ? "!border-red-500" : ""}`}
                 data-testid="f-title"
                 placeholder="e.g. Creator Clip Challenge"
               />
               {submittedAttempt && !isTitleValid && (
-                <p className="font-mono text-[11px] text-red-600 font-bold mt-1" data-testid="err-title">
+                <p className="text-[12px] text-red-400 font-medium mt-1" data-testid="err-title">
                   Campaign Name is required.
                 </p>
               )}
             </Field>
-            <Field label="CONTENT CATEGORY">
+            <Field label="Content category">
               <select
                 value={form.content_type}
-                onChange={e => setF("content_type", e.target.value)}
-                className={`oc-input ${submittedAttempt && !isCategoryValid ? "border-red-600 focus:border-red-600" : ""}`}
+                onChange={(e) => setF("content_type", e.target.value)}
+                className={`cp-input ${submittedAttempt && !isCategoryValid ? "!border-red-500" : ""}`}
                 data-testid="f-type"
               >
                 <option value="">Select a category...</option>
-                {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                {TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
               </select>
               {submittedAttempt && !isCategoryValid && (
-                <p className="font-mono text-[11px] text-red-600 font-bold mt-1" data-testid="err-type">
+                <p className="text-[12px] text-red-400 font-medium mt-1" data-testid="err-type">
                   Content Category is required.
                 </p>
               )}
             </Field>
-            <Field label="CAMPAIGN DESCRIPTION">
-              <textarea rows={5} value={form.description} onChange={e => setF("description", e.target.value)}
-                        placeholder="What's this campaign about? Who's the creator? Why now?"
-                        className="oc-input" data-testid="f-desc" />
+            <Field label="Campaign description">
+              <textarea
+                rows={5}
+                value={form.description}
+                onChange={(e) => setF("description", e.target.value)}
+                placeholder="What's this campaign about? Who's the creator? Why now?"
+                className="cp-input"
+                data-testid="f-desc"
+              />
             </Field>
           </div>
         )}
 
         {step === 2 && (
           <div className="space-y-4">
-            <h2 className="font-display text-2xl font-black">Campaign brief</h2>
-            <p className="text-sm text-[#2D2D2D]">Your SOPs — visible publicly to every participating editor.</p>
-            <Field label="OBJECTIVE">
-              <input value={form.brief.objective} onChange={e => setB("objective", e.target.value)}
-                     placeholder="What outcome do you want? e.g. drive 10M views to the main channel." className="oc-input" data-testid="b-obj" />
+            <div>
+              <h2 className="text-[17px] font-bold text-[var(--text)]">Campaign brief</h2>
+              <p className="text-[13px] text-[var(--muted)] mt-0.5">
+                Your SOPs — visible to every participating editor.
+              </p>
+            </div>
+            <Field label="Objective">
+              <input
+                value={form.brief.objective}
+                onChange={(e) => setB("objective", e.target.value)}
+                placeholder="What outcome do you want? e.g. drive 10M views to the main channel."
+                className="cp-input"
+                data-testid="b-obj"
+              />
             </Field>
-            <div className="grid md:grid-cols-2 gap-3">
-              <Field label="TARGET AUDIENCE"><input value={form.brief.target_audience} onChange={e => setB("target_audience", e.target.value)} placeholder="18-28, gaming, NA/EU" className="oc-input" data-testid="b-aud" /></Field>
-              <Field label="CONTENT STYLE"><input value={form.brief.content_style} onChange={e => setB("content_style", e.target.value)} placeholder="Fast-cut, meme-y, podcast hooks" className="oc-input" data-testid="b-style" /></Field>
+            <div className="grid md:grid-cols-2 gap-3.5">
+              <Field label="Target audience">
+                <input
+                  value={form.brief.target_audience}
+                  onChange={(e) => setB("target_audience", e.target.value)}
+                  placeholder="18-28, gaming, NA/EU"
+                  className="cp-input"
+                  data-testid="b-aud"
+                />
+              </Field>
+              <Field label="Content style">
+                <input
+                  value={form.brief.content_style}
+                  onChange={(e) => setB("content_style", e.target.value)}
+                  placeholder="Fast-cut, meme-y, podcast hooks"
+                  className="cp-input"
+                  data-testid="b-style"
+                />
+              </Field>
             </div>
-            <div className="grid md:grid-cols-2 gap-3">
-              <Field label="TOPICS TO FOCUS ON"><textarea rows={3} value={form.brief.topics_focus} onChange={e => setB("topics_focus", e.target.value)} className="oc-input" data-testid="b-focus" /></Field>
-              <Field label="TOPICS TO AVOID"><textarea rows={3} value={form.brief.topics_avoid} onChange={e => setB("topics_avoid", e.target.value)} className="oc-input" data-testid="b-avoid" /></Field>
+            <div className="grid md:grid-cols-2 gap-3.5">
+              <Field label="Topics to focus on">
+                <textarea
+                  rows={3}
+                  value={form.brief.topics_focus}
+                  onChange={(e) => setB("topics_focus", e.target.value)}
+                  className="cp-input"
+                  data-testid="b-focus"
+                />
+              </Field>
+              <Field label="Topics to avoid">
+                <textarea
+                  rows={3}
+                  value={form.brief.topics_avoid}
+                  onChange={(e) => setB("topics_avoid", e.target.value)}
+                  className="cp-input"
+                  data-testid="b-avoid"
+                />
+              </Field>
             </div>
-            <div className="grid md:grid-cols-3 gap-3">
-              <Field label="HOOK STYLE"><input value={form.brief.hook_style} onChange={e => setB("hook_style", e.target.value)} placeholder="Pattern interrupt, payoff promise…" className="oc-input" data-testid="b-hook" /></Field>
-              <Field label="CLIP LENGTH"><input value={form.brief.length_guidelines} onChange={e => setB("length_guidelines", e.target.value)} placeholder="30-60s ideal" className="oc-input" data-testid="b-len" /></Field>
-              <Field label="CAPTION GUIDELINES"><input value={form.brief.caption_guidelines} onChange={e => setB("caption_guidelines", e.target.value)} placeholder="Bold, centered, 2-line max" className="oc-input" data-testid="b-cap" /></Field>
+            <div className="grid md:grid-cols-3 gap-3.5">
+              <Field label="Hook style">
+                <input
+                  value={form.brief.hook_style}
+                  onChange={(e) => setB("hook_style", e.target.value)}
+                  placeholder="Pattern interrupt, payoff promise…"
+                  className="cp-input"
+                  data-testid="b-hook"
+                />
+              </Field>
+              <Field label="Clip length">
+                <input
+                  value={form.brief.length_guidelines}
+                  onChange={(e) => setB("length_guidelines", e.target.value)}
+                  placeholder="30-60s ideal"
+                  className="cp-input"
+                  data-testid="b-len"
+                />
+              </Field>
+              <Field label="Caption guidelines">
+                <input
+                  value={form.brief.caption_guidelines}
+                  onChange={(e) => setB("caption_guidelines", e.target.value)}
+                  placeholder="Bold, centered, 2-line max"
+                  className="cp-input"
+                  data-testid="b-cap"
+                />
+              </Field>
             </div>
-            <Field label="WHAT TYPE OF VIDEOS DO YOU WANT DISTRIBUTED?">
-              <textarea rows={4} value={form.brief.video_type} onChange={e => setB("video_type", e.target.value)}
-                        placeholder="what type of videos do you want to be distributed…"
-                        className="oc-input" data-testid="b-videotype" />
+            <Field label="What type of videos do you want distributed?">
+              <textarea
+                rows={4}
+                value={form.brief.video_type}
+                onChange={(e) => setB("video_type", e.target.value)}
+                placeholder="Describe the type of videos you want distributed…"
+                className="cp-input"
+                data-testid="b-videotype"
+              />
             </Field>
           </div>
         )}
 
         {step === 3 && (
           <div className="space-y-4">
-            <h2 className="font-display text-2xl font-black">Assets</h2>
-            <p className="text-sm text-[#2D2D2D]">Make sure all Drive links are set to "Anyone with the link can view".</p>
-            <Field label="GOOGLE DRIVE LINKS (one per line or comma-separated)">
-              <textarea rows={3} value={form.assets.drive_links} onChange={e => setA("drive_links", e.target.value)}
-                        placeholder="https://drive.google.com/file/d/…" className="oc-input" data-testid="a-drive" />
-            </Field>
-            <Field label="RAW FOOTAGE NOTES"><textarea rows={2} value={form.assets.raw_footage} onChange={e => setA("raw_footage", e.target.value)} className="oc-input" data-testid="a-raw" /></Field>
-            <div className="grid md:grid-cols-2 gap-3">
-              <Field label="LOGOS (links)"><input value={form.assets.logos} onChange={e => setA("logos", e.target.value)} className="oc-input" data-testid="a-logos" /></Field>
-              <Field label="BRAND ASSETS (links)"><input value={form.assets.brand_assets} onChange={e => setA("brand_assets", e.target.value)} className="oc-input" data-testid="a-brand" /></Field>
+            <div>
+              <h2 className="text-[17px] font-bold text-[var(--text)]">Assets</h2>
+              <p className="text-[13px] text-[var(--muted)] mt-0.5">
+                Make sure all Drive links are set to "Anyone with the link can view".
+              </p>
             </div>
-            <Field label="ADDITIONAL NOTES"><textarea rows={3} value={form.assets.notes} onChange={e => setA("notes", e.target.value)} className="oc-input" data-testid="a-notes" /></Field>
+            <Field label="Google Drive links (one per line or comma-separated)">
+              <textarea
+                rows={3}
+                value={form.assets.drive_links}
+                onChange={(e) => setA("drive_links", e.target.value)}
+                placeholder="https://drive.google.com/file/d/…"
+                className="cp-input"
+                data-testid="a-drive"
+              />
+            </Field>
+            <Field label="Raw footage notes">
+              <textarea
+                rows={2}
+                value={form.assets.raw_footage}
+                onChange={(e) => setA("raw_footage", e.target.value)}
+                className="cp-input"
+                data-testid="a-raw"
+              />
+            </Field>
+            <div className="grid md:grid-cols-2 gap-3.5">
+              <Field label="Logos (links)">
+                <input
+                  value={form.assets.logos}
+                  onChange={(e) => setA("logos", e.target.value)}
+                  className="cp-input"
+                  data-testid="a-logos"
+                />
+              </Field>
+              <Field label="Brand assets (links)">
+                <input
+                  value={form.assets.brand_assets}
+                  onChange={(e) => setA("brand_assets", e.target.value)}
+                  className="cp-input"
+                  data-testid="a-brand"
+                />
+              </Field>
+            </div>
+            <Field label="Additional notes">
+              <textarea
+                rows={3}
+                value={form.assets.notes}
+                onChange={(e) => setA("notes", e.target.value)}
+                className="cp-input"
+                data-testid="a-notes"
+              />
+            </Field>
           </div>
         )}
 
         {step === 4 && (
-          <div className="space-y-4">
-            <h2 className="font-display text-2xl font-black">Funding</h2>
+          <div className="space-y-5">
+            <h2 className="text-[17px] font-bold text-[var(--text)]">Funding</h2>
 
-            <div className="grid md:grid-cols-2 gap-3">
-              <Field label="CAMPAIGN BUDGET (₹)">
-                <input type="number" value={form.bounty_pool} onChange={e => setF("bounty_pool", Number(e.target.value))} className="oc-input" data-testid="f-pool" />
+            <div className="grid md:grid-cols-2 gap-3.5">
+              <Field label="Campaign budget (₹)">
+                <input
+                  type="number"
+                  value={form.bounty_pool}
+                  onChange={(e) => setF("bounty_pool", Number(e.target.value))}
+                  className="cp-input"
+                  data-testid="f-pool"
+                />
               </Field>
-              <Field label="DAILY SUBMISSION LIMIT">
-                <input type="text" value="10 Clips / Day" disabled className="oc-input bg-[#F3F3F3] text-[#888888] cursor-not-allowed" data-testid="f-maxclips" />
+              <Field label="Daily submission limit">
+                <input
+                  type="text"
+                  value="10 Clips / Day"
+                  disabled
+                  className="cp-input"
+                  data-testid="f-maxclips"
+                />
               </Field>
             </div>
 
             {/* Fund split */}
             <div className="grid md:grid-cols-3 gap-3" data-testid="fund-split">
-              <Pill label="CAMPAIGN AMOUNT" value={`₹${fmt(form.bounty_pool)}`} bg="#000" fg="#fff" />
-              <Pill label="PLATFORM SERVICE FEE (15%)" value={`₹${fmt(fee)}`} bg="#2D2D2D" fg="#fff" />
-              <Pill label="TOTAL PAYABLE" value={`₹${fmt(totalPayable)}`} bg="#2CFF05" fg="#000" />
+              <Pill label="Campaign amount" value={`₹${fmt(form.bounty_pool)}`} />
+              <Pill label="Platform service fee (15%)" value={`₹${fmt(fee)}`} />
+              <Pill label="Total payable" value={`₹${fmt(totalPayable)}`} highlighted />
             </div>
 
-            <div className="p-4 border-2 border-black rounded-lg bg-[#F8F8F8] space-y-4">
-              <div>
-                <p className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D] uppercase font-bold">Campaign Checkout & Payment</p>
-                <p className="text-sm text-[#2D2D2D] mt-2">
-                  Upon proceeding, you will check out and pay the total campaign fee.
-                </p>
-                <p className="text-sm text-[#2D2D2D] mt-1 font-bold">
-                  India payments use UPI/Bank transfers. International campaigns are handled manually.
-                </p>
-              </div>
+            <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--bg)] space-y-1.5">
+              <p className="text-[12px] font-semibold text-[var(--text)]">
+                Campaign checkout &amp; payment
+              </p>
+              <p className="text-[13px] text-[var(--muted)]">
+                Upon proceeding, you will check out and pay the total campaign fee.
+              </p>
+              <p className="text-[13px] text-[var(--text)] font-medium">
+                India payments use UPI / Razorpay checkout. International campaigns are handled manually.
+              </p>
               {form.bounty_pool < 1000 && (
-                <p className="font-mono text-[11px] text-red-600 font-bold mt-2">
+                <p className="text-[12px] text-red-400 font-medium pt-1">
                   Campaign budget must be at least ₹1,000.
                 </p>
               )}
@@ -299,10 +456,21 @@ export default function CreateCampaign() {
         )}
       </div>
 
-      <div className="mt-6 flex gap-3 max-w-4xl">
-        {step > 1 && <button onClick={() => setStep(step - 1)} className="oc-btn oc-btn-ghost" data-testid="prev-step">Back</button>}
+      {/* Actions */}
+      <div className="mt-5 flex items-center gap-3 max-w-3xl flex-wrap">
+        {step > 1 && (
+          <button
+            type="button"
+            onClick={() => setStep(step - 1)}
+            className="cp-btn-ghost"
+            data-testid="prev-step"
+          >
+            Back
+          </button>
+        )}
         {step < 4 && (
           <button
+            type="button"
             onClick={() => {
               if (step === 1 && !isStep1Valid) {
                 setSubmittedAttempt(true);
@@ -310,7 +478,7 @@ export default function CreateCampaign() {
               }
               setStep(step + 1);
             }}
-            className="oc-btn oc-btn-primary"
+            className="cp-btn-primary"
             data-testid="next-step"
           >
             Continue →
@@ -318,47 +486,52 @@ export default function CreateCampaign() {
         )}
         {step === 4 && (
           <>
-            <button onClick={() => submit(false)} disabled={busy || !isStep1Valid || form.bounty_pool < 1000} className="oc-btn oc-btn-ghost" data-testid="save-draft">Save as draft</button>
-            <button onClick={() => submit(true)} disabled={busy || !isStep1Valid || form.bounty_pool < 1000} className="oc-btn oc-btn-primary" data-testid="publish-now">
+            <button
+              type="button"
+              onClick={() => submit(false)}
+              disabled={busy || !isStep1Valid || form.bounty_pool < 1000}
+              className="cp-btn-ghost"
+              data-testid="save-draft"
+            >
+              Save as draft
+            </button>
+            <button
+              type="button"
+              onClick={() => submit(true)}
+              disabled={busy || !isStep1Valid || form.bounty_pool < 1000}
+              className="cp-btn-primary"
+              data-testid="publish-now"
+            >
               {busy ? "Proceeding…" : "Pay & Publish"}
             </button>
           </>
         )}
       </div>
-
-      <style>{`
-.oc-input{
-  width:100%;
-  padding:.7rem 1rem;
-  border:2px solid #000;
-  border-radius:.5rem;
-  font-family:'IBM Plex Sans';
-  font-size:.9rem;
-  background:#fff;
-  color:#000 !important;
-  -webkit-text-fill-color:#000 !important;
-  caret-color:#000;
-}
-
-.oc-input:focus{
-  outline:none;
-  border-color:#BF00FF;
-}
-`}</style>
     </div>
   );
 }
 
 const Field = ({ label, children }) => (
   <label className="block">
-    <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">{label}</span>
+    <span className="text-[12px] font-medium text-[var(--muted)]">{label}</span>
     <div className="mt-1.5">{children}</div>
   </label>
 );
 
-const Pill = ({ label, value, bg, fg, border }) => (
-  <div className="p-3 rounded-lg" style={{ background: bg, color: fg, border: border ? "2px solid #000" : "none" }}>
-    <p className="font-mono text-[9px] tracking-[0.15em] opacity-80">{label}</p>
-    <p className="font-display text-lg font-black mt-1 leading-tight">{value}</p>
+const Pill = ({ label, value, highlighted = false }) => (
+  <div
+    className={`p-3.5 rounded-[12px] border ${
+      highlighted
+        ? "bg-[var(--accent-soft)] border-[var(--accent-mid)]"
+        : "bg-[var(--bg)] border-[var(--border)]"
+    }`}
+  >
+    <p className="text-[11.5px] text-[var(--muted)]">{label}</p>
+    <p
+      className="text-[18px] font-bold mt-1 leading-tight"
+      style={{ color: highlighted ? "var(--accent)" : "var(--text)" }}
+    >
+      {value}
+    </p>
   </div>
 );
