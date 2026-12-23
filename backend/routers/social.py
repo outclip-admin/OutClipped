@@ -1,4 +1,5 @@
 # backend/routers/social.py
+import asyncio
 import os
 import re
 import uuid
@@ -17,6 +18,10 @@ from deps import (
     mark_notification_read, mark_all_notifications_read,
     invalidate_user_session_cache, get_local_user_by_id, save_local_user,
     YOUTUBE_API_KEY,
+)
+from services.social_accounts import (
+    disconnect_social_account,
+    list_connected_social_accounts,
 )
 
 router = APIRouter(prefix="/api", tags=["social"])
@@ -566,7 +571,21 @@ async def remove_verified_channel(
         for sa in matched_rows:
             sa_id = sa.get("id")
             acc_id = str(sa.get("account_id") or "").strip()
-            query = supabase.table("social_accounts").update({"verified": False}).eq("user_id", user_id)
+            rev_upd = {"verified": False}
+            if (
+                sa.get("encrypted_access_token") is not None
+                or sa.get("encrypted_refresh_token") is not None
+                or str(sa.get("auth_method") or "").strip().lower() == "oauth"
+            ):
+                ts_now = now_iso()
+                rev_upd.update({
+                    "encrypted_access_token": None,
+                    "encrypted_refresh_token": None,
+                    "token_status": "revoked",
+                    "disconnected_at": ts_now,
+                    "updated_at": ts_now,
+                })
+            query = supabase.table("social_accounts").update(rev_upd).eq("user_id", user_id)
             if sa_id:
                 query = query.eq("id", sa_id)
             else:
@@ -582,6 +601,45 @@ async def remove_verified_channel(
 
     _sync_user_verified_yt_mirror(user_id)
     return {"ok": True}
+
+
+@router.get("/social/accounts")
+async def get_connected_social_accounts(
+    request: Request,
+    platform: Optional[str] = None,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    accounts = await asyncio.to_thread(
+        list_connected_social_accounts,
+        user["user_id"],
+        platform=platform,
+        sb=supabase,
+    )
+    by_platform = {
+        "youtube": [a for a in accounts if a.get("platform") == "youtube"],
+        "instagram": [a for a in accounts if a.get("platform") == "instagram"],
+    }
+    return {"accounts": accounts, "by_platform": by_platform}
+
+
+@router.delete("/social/accounts/{account_ref}")
+async def remove_connected_social_account(
+    account_ref: str,
+    request: Request,
+    platform: Optional[str] = None,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    return await asyncio.to_thread(
+        disconnect_social_account,
+        user["user_id"],
+        account_ref,
+        platform=platform,
+        sb=supabase,
+    )
 
 
 @router.get("/social/verification-status")

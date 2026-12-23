@@ -261,6 +261,12 @@ def clean_doc(d):
         cleaned = dict(d)
         cleaned.pop('_id', None)
         cleaned.pop('yt_verification_code', None)
+        cleaned.pop('encrypted_access_token', None)
+        cleaned.pop('encrypted_refresh_token', None)
+        cleaned.pop('access_token', None)
+        cleaned.pop('refresh_token', None)
+        cleaned.pop('code_verifier', None)
+        cleaned.pop('encrypted_code_verifier', None)
         return cleaned
     return d
 
