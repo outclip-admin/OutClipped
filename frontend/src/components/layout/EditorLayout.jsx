@@ -200,7 +200,10 @@ export const EditorLayout = ({ children }) => {
       return true;
     }
   });
-  const [collapsed, setCollapsed] = useState(false);
+  // done by freebuff: keep sidebar collapsed state between tab changes
+  const [collapsed, setCollapsed] = useState(
+    () => localStorage.getItem("outclipped_editor_sidebar_collapsed") === "1"
+  );
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
@@ -314,20 +317,16 @@ export const EditorLayout = ({ children }) => {
             <button
               type="button"
               className="ed-collapse-btn hidden lg:inline-flex"
-              onClick={() => setCollapsed((v) => !v)}
+              onClick={() =>
+                setCollapsed((v) => {
+                  const next = !v;
+                  localStorage.setItem("outclipped_editor_sidebar_collapsed", next ? "1" : "0");
+                  return next;
+                })
+              }
               aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             >
               <CollapseIcon rotated={collapsed} />
-            </button>
-
-            <button
-              type="button"
-              className="ed-collapse-btn lg:hidden"
-              onClick={() => setMobileOpen(false)}
-              aria-label="Close sidebar"
-              data-testid="sidebar-close"
-            >
-              <X size={16} />
             </button>
           </div>
 
