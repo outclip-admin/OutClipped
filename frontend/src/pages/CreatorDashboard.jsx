@@ -227,13 +227,17 @@ export default function CreatorDashboard({ view = "overview" }) {
     } = d;
 
     const chartPalette = ["#4C6EF5", "#4CC2FF", "#B69CFF", "#25D366", "#FF949D", "#7C9CFF"];
+    // done by freebuff: set item/label colors so tooltip text stays readable in dark mode
     const tooltipStyle = {
       background: "var(--card)",
       border: "1px solid var(--border)",
       color: "var(--text)",
       borderRadius: 12,
       fontSize: 12,
+      boxShadow: "0 8px 24px rgba(0, 0, 0, 0.35)",
     };
+    const tooltipItemStyle = { color: "var(--text)" };
+    const tooltipLabelStyle = { color: "var(--text)" };
 
     return (
       <div className="space-y-5" data-testid="creator-dashboard-page">
@@ -291,7 +295,7 @@ export default function CreatorDashboard({ view = "overview" }) {
                   </defs>
                   <XAxis dataKey="month" stroke="#868686" fontSize={12} tickLine={false} axisLine={false} />
                   <YAxis stroke="#868686" fontSize={12} tickLine={false} axisLine={false} />
-                  <Tooltip contentStyle={tooltipStyle} />
+                  <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} />
                   <Area type="monotone" dataKey="views" stroke="#4C6EF5" strokeWidth={2} fill="url(#cpViewsGrad)" />
                   <Area type="monotone" name="OCV" dataKey="ocv" stroke="#4CC2FF" strokeWidth={2} fill="url(#cpOcvGrad)" />
                 </AreaChart>
@@ -322,7 +326,7 @@ export default function CreatorDashboard({ view = "overview" }) {
                       <Cell key={i} fill={chartPalette[i % chartPalette.length]} />
                     ))}
                   </Pie>
-                  <Tooltip contentStyle={tooltipStyle} />
+                  <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} />
                   <Legend wrapperStyle={{ fontSize: 12, color: "var(--muted)", paddingTop: 8 }} />
                 </PieChart>
               </ResponsiveContainer>
@@ -343,7 +347,7 @@ export default function CreatorDashboard({ view = "overview" }) {
               <BarChart data={timeline} margin={{ top: 6, right: 16, left: -10, bottom: 0 }}>
                 <XAxis dataKey="month" stroke="#868686" fontSize={12} tickLine={false} axisLine={false} />
                 <YAxis stroke="#868686" fontSize={12} tickLine={false} axisLine={false} />
-                <Tooltip contentStyle={tooltipStyle} />
+                <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} labelStyle={tooltipLabelStyle} />
                 <Bar dataKey="clips" radius={[6, 6, 0, 0]}>
                   {timeline.map((_, i) => (
                     <Cell key={i} fill={i % 2 === 0 ? "#4C6EF5" : "#4CC2FF"} />
