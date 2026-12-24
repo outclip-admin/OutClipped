@@ -316,18 +316,183 @@ def _sync_editor_participation_snapshot(
     }).eq("campaign_id", campaign_id).eq("editor_id", editor_id).execute()
 
 
+def _is_instagram_clip(clip: dict) -> bool:
+    return str(clip.get("platform") or "").strip().upper() == "INSTAGRAM_REELS"
+
+
+async def _has_active_instagram_clips(sb, campaign_id: Optional[str]) -> bool:
+    """True when at least one non-deleted Instagram clip exists in an ACTIVE campaign."""
+    try:
+        q = sb.table("campaigns").select("campaign_id").eq("status", "ACTIVE")
+        if campaign_id:
+            q = q.eq("campaign_id", campaign_id)
+        camps = (await db_exec(q)).data or []
+        ids = [c["campaign_id"] for c in camps if c.get("campaign_id")]
+        if not ids:
+            return False
+        clips = (await db_exec(sb.table("clips").select("*").in_("campaign_id", ids).limit(10000))).data or []
+        return any(_is_instagram_clip(cl) and not _clip_is_deleted(cl) for cl in clips)
+    except Exception:
+        return False
+
+
+async def _sync_instagram_clips(
+    ig_clips: list,
+    *,
+    sb,
+    now,
+    target_ocv_by_camp: Dict[str, float],
+    camp_clip_ocvs: Dict[str, Dict[str, float]],
+) -> dict:
+    """Refresh Instagram Reel metrics. Never zeroes/deletes clips because of token or upstream problems."""
+    import asyncio
+    from fastapi import HTTPException
+    from services.instagram_oauth import (
+        MEDIA_FIELDS,
+        InstagramGraphError,
+        fetch_instagram_media_insights_raw,
+        get_valid_instagram_access_token,
+        graph_get,
+    )
+
+    res = {
+        "synced": [], "removed": [], "failed_batches": 0, "failed_clips": 0,
+        "campaigns": set(), "editors": set(),
+    }
+    groups: Dict[tuple, list] = defaultdict(list)
+    for cl in ig_clips:
+        groups[(cl.get("editor_id"), cl.get("channel_id"))].append(cl)
+
+    sem = asyncio.Semaphore(5)
+
+    for (editor_id, channel_id), clips in groups.items():
+        try:
+            _row, token_secret = await get_valid_instagram_access_token(
+                user_id=str(editor_id or ""), account_id=str(channel_id or "") or None, sb=sb
+            )
+        except HTTPException as exc:
+            res["failed_batches"] += 1
+            logger.warning(f"Instagram sync skipped for editor group (HTTP {exc.status_code}); metrics left unchanged.")
+            continue
+        except Exception as exc:
+            res["failed_batches"] += 1
+            logger.warning(f"Instagram sync token lookup failed ({type(exc).__name__}); metrics left unchanged.")
+            continue
+
+        token = token_secret.get_secret_value()
+        media_by_id: Dict[str, dict] = {}
+        list_ok = True
+        try:
+            page = await graph_get("me/media", token, {"fields": MEDIA_FIELDS, "limit": 50})
+            for m in (page.get("data") or []):
+                if isinstance(m, dict) and m.get("id"):
+                    media_by_id[str(m["id"])] = m
+        except InstagramGraphError as exc:
+            list_ok = False
+            logger.warning(f"Instagram /me/media failed during sync (HTTP {exc.status_code}).")
+
+        async def _process(c_doc: dict):
+            async with sem:
+                vid = str(c_doc.get("video_id") or "")
+                c_id_key = c_doc["clip_id"]
+                camp_key = c_doc["campaign_id"]
+                try:
+                    item = media_by_id.get(vid)
+                    if item is None:
+                        try:
+                            item = await graph_get(vid, token, {"fields": MEDIA_FIELDS})
+                        except InstagramGraphError as exc:
+                            if exc.code == 100 and exc.status_code == 400:
+                                try:
+                                    await graph_get("me", token, {"fields": "id"})
+                                except InstagramGraphError:
+                                    res["failed_clips"] += 1
+                                    return
+                                await db_exec(sb.table("clips").update({
+                                    "last_synced_at": now.isoformat(),
+                                    "is_deleted": True,
+                                    "deleted_at": now.isoformat(),
+                                    "ocv": 0.0,
+                                    "points": 0.0,
+                                }).eq("clip_id", c_id_key))
+                                camp_clip_ocvs[camp_key][c_id_key] = 0.0
+                                res["removed"].append(c_id_key)
+                                res["synced"].append(c_id_key)
+                                res["campaigns"].add(camp_key)
+                                res["editors"].add(c_doc["editor_id"])
+                                return
+                            res["failed_clips"] += 1
+                            return
+
+                    likes = item.get("like_count")
+                    comments = item.get("comments_count")
+                    likes = int(likes) if likes is not None else int(c_doc.get("likes") or 0)
+                    comments = int(comments) if comments is not None else int(c_doc.get("comments") or 0)
+
+                    insights = await fetch_instagram_media_insights_raw(access_token=token, media_id=vid)
+                    ins = insights.get("metrics") or {}
+                    if insights.get("available") and ins.get("views") is not None:
+                        views = max(0, int(ins["views"]))
+                    else:
+                        views = int(c_doc.get("views") or 0)
+
+                    ocv_res = calculate_ocv_metrics(views=views, likes=likes, comments=comments, shares=0)
+                    raw_ocv = float(ocv_res["total_ocv"])
+                    target_ocv = target_ocv_by_camp.get(camp_key, 0.0)
+                    if target_ocv > 0:
+                        other = sum(v for k, v in camp_clip_ocvs[camp_key].items() if k != c_id_key)
+                        ocv_val = round(min(raw_ocv, max(0.0, round(target_ocv - other, 2))), 2)
+                    else:
+                        ocv_val = round(raw_ocv, 2)
+
+                    prior = c_doc.get("yt_meta") if isinstance(c_doc.get("yt_meta"), dict) else {}
+                    new_meta = {**prior, "views": views, "likes": likes, "comments": comments, "raw_ocv": raw_ocv,
+                                "insights_available": bool(insights.get("available"))}
+                    for k in ("shares", "saved", "reach"):
+                        if ins.get(k) is not None:
+                            new_meta[k] = ins[k]
+                    if item.get("thumbnail_url"):
+                        new_meta["thumbnail_url"] = item["thumbnail_url"]
+
+                    await db_exec(sb.table("clips").update({
+                        "views": views, "likes": likes, "comments": comments,
+                        "engagement_pct": ocv_res["engagement_rate"],
+                        "points": ocv_val, "retention_mult": 1.0,
+                        "engagement_mult": ocv_res["engagement_multiplier"], "hit_mult": 1.0,
+                        "ocv": ocv_val, "last_synced_at": now.isoformat(), "yt_meta": new_meta,
+                    }).eq("clip_id", c_id_key))
+                    camp_clip_ocvs[camp_key][c_id_key] = ocv_val
+                    res["synced"].append(c_id_key)
+                    res["campaigns"].add(camp_key)
+                    res["editors"].add(c_doc["editor_id"])
+                except Exception as exc:
+                    res["failed_clips"] += 1
+                    logger.warning(f"Instagram metric sync failed for clip {c_id_key}: {type(exc).__name__}")
+
+        if not list_ok:
+            # /me/media failed: still try per-clip lookups, which classify auth/rate problems safely.
+            pass
+        # Sequential ordering keeps shared campaign OCV caps deterministic; Semaphore bounds API pressure.
+        for c_doc in sorted(clips, key=lambda c: (str(c.get("submitted_at") or ""), str(c.get("clip_id") or ""))):
+            await _process(c_doc)
+
+    return res
+
+
 async def sync_clips_internal(campaign_id: Optional[str] = None, manual: bool = False) -> dict:
     """Single authoritative metric-sync worker (used by the scheduler, the admin/internal endpoint and
     the per-campaign refresh button)."""
     sb = _db()
     api_key = _get_youtube_api_key()
-    if not api_key or api_key.startswith("AIzaSyMOCK"):
-        logger.error("Metric sync skipped: YOUTUBE_API_KEY is not configured.")
-        return {
-            "status": "skipped",
-            "synced_clips_count": 0,
-            "message": "YouTube API is not configured. Existing metrics were not changed.",
-        }
+    yt_available = bool(api_key) and not api_key.startswith("AIzaSyMOCK")
+    if not yt_available:
+        logger.error("YouTube metric sync unavailable: YOUTUBE_API_KEY is not configured.")
+        if not await _has_active_instagram_clips(sb, campaign_id):
+            return {
+                "status": "skipped",
+                "synced_clips_count": 0,
+                "message": "YouTube API is not configured. Existing metrics were not changed.",
+            }
 
     camps_query = sb.table("campaigns").select("campaign_id,bounty_pool,ocv_target,target_ocv").eq("status", "ACTIVE")
     if campaign_id:
@@ -394,8 +559,25 @@ async def sync_clips_internal(campaign_id: Optional[str] = None, manual: bool = 
     affected_campaigns = set()
     affected_editors = set()
 
-    for i in range(0, len(stale_clips), 50):
-        batch = stale_clips[i:i + 50]
+    ig_stale = [c for c in stale_clips if _is_instagram_clip(c)]
+    yt_stale = [c for c in stale_clips if not _is_instagram_clip(c)]
+    if yt_stale and not yt_available:
+        failed_batches += 1
+        yt_stale = []
+
+    if ig_stale:
+        ig_res = await _sync_instagram_clips(
+            ig_stale, sb=sb, now=now, target_ocv_by_camp=target_ocv_by_camp, camp_clip_ocvs=camp_clip_ocvs
+        )
+        synced_clip_ids.extend(ig_res["synced"])
+        removed_clip_ids.extend(ig_res["removed"])
+        failed_batches += ig_res["failed_batches"]
+        failed_clips += ig_res["failed_clips"]
+        affected_campaigns.update(ig_res["campaigns"])
+        affected_editors.update(ig_res["editors"])
+
+    for i in range(0, len(yt_stale), 50):
+        batch = yt_stale[i:i + 50]
         by_video: Dict[str, List[dict]] = defaultdict(list)
         for c_doc in batch:
             vid = c_doc.get("video_id") or extract_shorts_video_id(c_doc.get("clip_url") or "")

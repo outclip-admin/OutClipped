@@ -26,12 +26,34 @@ export const CampaignHeroCard = ({
   navigate,
 }) => {
   const sc = statusColor(c.status);
+  const allowedPlatforms =
+    Array.isArray(c.allowed_platforms) && c.allowed_platforms.length > 0
+      ? c.allowed_platforms
+      : ["YOUTUBE_SHORTS"];
 
   return (
     <div className="lg:col-span-2 oc-card w-full max-w-full overflow-hidden">
       <div className="flex items-center gap-2 mb-3 flex-wrap">
         <span className="oc-chip shrink-0" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
         <span className="oc-chip shrink-0" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
+        {allowedPlatforms.includes("YOUTUBE_SHORTS") && (
+          <span
+            className="oc-chip shrink-0"
+            style={{ background: "#FF0000", color: "#fff", fontSize: "0.62rem" }}
+            data-testid="campaign-platform-youtube"
+          >
+            YouTube Shorts
+          </span>
+        )}
+        {allowedPlatforms.includes("INSTAGRAM_REELS") && (
+          <span
+            className="oc-chip shrink-0"
+            style={{ background: "#E1306C", color: "#fff", fontSize: "0.62rem" }}
+            data-testid="campaign-platform-instagram"
+          >
+            Instagram Reels
+          </span>
+        )}
       </div>
       <h1 className="font-display text-3xl md:text-5xl font-black break-words break-all [overflow-wrap:anywhere]">{c.title}</h1>
       {c.status === "AWAITING_FUNDING" && (

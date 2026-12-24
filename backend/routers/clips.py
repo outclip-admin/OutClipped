@@ -26,11 +26,27 @@ from services.campaign_metrics import (
     _sync_editor_participation_snapshot,
     sync_clips_internal,
 )
+from services.instagram_submission import (
+    _resolve_verified_join_instagram_account,
+    _verify_and_persist_instagram_submission,
+)
 from services.youtube_submission import (
     SubmitShortIn,
     _resolve_verified_join_channel,
     _verify_and_persist_youtube_submission,
 )
+
+_SUPPORTED_PLATFORMS = ("YOUTUBE_SHORTS", "INSTAGRAM_REELS")
+
+
+def _get_campaign_allowed_platforms(camp: dict) -> list:
+    """Legacy campaigns (no allowed_platforms) stay YouTube Shorts only."""
+    raw = camp.get("allowed_platforms") if isinstance(camp, dict) else None
+    if isinstance(raw, list):
+        out = [str(p).strip().upper() for p in raw if str(p).strip().upper() in _SUPPORTED_PLATFORMS]
+        if out:
+            return list(dict.fromkeys(out))
+    return ["YOUTUBE_SHORTS"]
 
 router = APIRouter(tags=["campaigns"])
 internal_router = APIRouter(tags=["internal"])
@@ -61,7 +77,19 @@ async def join_campaign(
     if camp.get("status") != "ACTIVE" or not camp.get("escrow_funded"):
         raise HTTPException(400, "Campaign not joinable")
 
-    channel = await _resolve_verified_join_channel(user, payload.youtube_channel)
+    allowed_platforms = _get_campaign_allowed_platforms(camp)
+    join_platform = (payload.platform or "").strip().upper()
+    wants_instagram = join_platform in ("INSTAGRAM_REELS", "INSTAGRAM") or (
+        bool(payload.instagram_account) and not payload.youtube_channel
+    )
+    if wants_instagram:
+        if "INSTAGRAM_REELS" not in allowed_platforms:
+            raise HTTPException(400, "This campaign does not accept Instagram Reels.")
+        channel = _resolve_verified_join_instagram_account(user, payload.instagram_account)
+    else:
+        if "YOUTUBE_SHORTS" not in allowed_platforms:
+            raise HTTPException(400, "This campaign only accepts Instagram Reels.")
+        channel = await _resolve_verified_join_channel(user, payload.youtube_channel)
 
     part_resp = (
         (await db_exec(sb.table("participations")
@@ -229,7 +257,7 @@ async def submit_clip(
         await _check_role(user, "EDITOR")
 
         platform_norm = (payload.platform or "").strip().upper()
-        if platform_norm != "YOUTUBE_SHORTS":
+        if platform_norm not in _SUPPORTED_PLATFORMS:
             raise HTTPException(
                 status_code=400,
                 detail="Only YouTube Shorts submissions are supported. Instagram Reels, TikTok, and other platforms are not accepted.",
@@ -244,6 +272,15 @@ async def submit_clip(
         c = campaign_resp.data
         if not c:
             raise HTTPException(404, "Campaign not found")
+
+        allowed_platforms = _get_campaign_allowed_platforms(c)
+        if platform_norm not in allowed_platforms:
+            if allowed_platforms == ["YOUTUBE_SHORTS"]:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Only YouTube Shorts submissions are supported for this campaign. Instagram Reels, TikTok, and other platforms are not accepted.",
+                )
+            raise HTTPException(status_code=400, detail="Only Instagram Reels submissions are supported for this campaign.")
         if c.get("status") != "ACTIVE" or not c.get("escrow_funded"):
             raise HTTPException(400, "Campaign not accepting clips")
 
@@ -256,6 +293,17 @@ async def submit_clip(
         part = part_resp.data if hasattr(part_resp, "data") else part_resp.get("data")
         if not part:
             raise HTTPException(400, "Join the campaign first")
+
+        if platform_norm == "INSTAGRAM_REELS":
+            return await _verify_and_persist_instagram_submission(
+                campaign_id=payload.campaign_id,
+                camp=c,
+                user=user,
+                raw_url=payload.clip_url,
+                media_id_hint=payload.media_id,
+                duplicate_detail="This clip has already been submitted to this campaign.",
+                sync_participation_snapshot=True,
+            )
 
         return await _verify_and_persist_youtube_submission(
             campaign_id=payload.campaign_id,

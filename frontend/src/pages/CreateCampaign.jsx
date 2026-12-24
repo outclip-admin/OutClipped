@@ -32,6 +32,7 @@ export default function CreateCampaign() {
   const [form, setForm] = useState({
     // step 1
     title: "", content_type: "", description: "",
+    allowed_platforms: ["YOUTUBE_SHORTS"],
     // step 2 - brief
     brief: {
       objective: "", target_audience: "", content_style: "",
@@ -69,6 +70,10 @@ export default function CreateCampaign() {
             title: res.title || "",
             content_type: res.content_type || "",
             description: res.description || "",
+            allowed_platforms:
+              Array.isArray(res.allowed_platforms) && res.allowed_platforms.length > 0
+                ? res.allowed_platforms
+                : ["YOUTUBE_SHORTS"],
             brief: res.brief || {
               objective: "", target_audience: "", content_style: "",
               topics_focus: "", topics_avoid: "",
@@ -102,6 +107,18 @@ export default function CreateCampaign() {
   const setF  = (k, v) => setForm(s => ({ ...s, [k]: v }));
   const setB  = (k, v) => setForm(s => ({ ...s, brief:  { ...s.brief,  [k]: v } }));
   const setA  = (k, v) => setForm(s => ({ ...s, assets: { ...s.assets, [k]: v } }));
+  const togglePlatform = (platformKey) => {
+    setForm((s) => {
+      const current = Array.isArray(s.allowed_platforms) && s.allowed_platforms.length > 0
+        ? s.allowed_platforms
+        : ["YOUTUBE_SHORTS"];
+      if (current.includes(platformKey)) {
+        if (current.length <= 1) return s;
+        return { ...s, allowed_platforms: current.filter((p) => p !== platformKey) };
+      }
+      return { ...s, allowed_platforms: [...current, platformKey] };
+    });
+  };
 
   const submit = async (publish) => {
     if (!isStep1Valid) {
@@ -204,6 +221,42 @@ export default function CreateCampaign() {
                   Content Category is required.
                 </p>
               )}
+            </Field>
+            <Field label="ALLOWED SUBMISSION PLATFORMS">
+              <div className="grid sm:grid-cols-2 gap-3" data-testid="allowed-platforms-picker">
+                {[
+                  { key: "YOUTUBE_SHORTS", label: "YouTube Shorts", desc: "Public Shorts from verified channels" },
+                  { key: "INSTAGRAM_REELS", label: "Instagram Reels", desc: "Reels from connected Creator/Business accounts" },
+                ].map((opt) => {
+                  const selected = (form.allowed_platforms || ["YOUTUBE_SHORTS"]).includes(opt.key);
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => togglePlatform(opt.key)}
+                      className={`text-left p-3 rounded-lg border-2 border-black transition-all ${
+                        selected ? "bg-[#2CFF05]/20 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]" : "bg-white hover:bg-[#F8F8F8]"
+                      }`}
+                      data-testid={`toggle-platform-${opt.key}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display font-black text-sm">{opt.label}</span>
+                        <span
+                          className={`w-5 h-5 rounded border-2 border-black flex items-center justify-center ${
+                            selected ? "bg-black text-[#2CFF05]" : "bg-white"
+                          }`}
+                        >
+                          {selected && <Check size={12} strokeWidth={3} />}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#2D2D2D] mt-1">{opt.desc}</p>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="font-mono text-[10px] text-[#2D2D2D] mt-1.5">
+                Select at least one platform. Existing campaigns default to YouTube Shorts only.
+              </p>
             </Field>
             <Field label="CAMPAIGN DESCRIPTION">
               <textarea rows={5} value={form.description} onChange={e => setF("description", e.target.value)}

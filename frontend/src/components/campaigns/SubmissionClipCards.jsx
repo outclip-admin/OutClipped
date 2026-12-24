@@ -20,16 +20,21 @@ export const fmtDate = (iso) => {
   return d.toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" });
 };
 
+const FALLBACK_THUMBNAIL = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=400&q=80";
+
 export const getThumbnail = (clip) => {
+  const url = clip.clip_url || "";
+  if (clip.platform === "INSTAGRAM_REELS" || url.toLowerCase().includes("instagram.com")) {
+    return clip.yt_meta?.thumbnail_url || clip.thumbnail_url || FALLBACK_THUMBNAIL;
+  }
   if (clip.video_id) {
     return `https://i.ytimg.com/vi/${clip.video_id}/mqdefault.jpg`;
   }
-  const url = clip.clip_url || "";
   const match = url.match(/(?:shorts\/|v=|\/vi\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
   if (match && match[1]) {
     return `https://i.ytimg.com/vi/${match[1]}/mqdefault.jpg`;
   }
-  return `https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=400&q=80`;
+  return FALLBACK_THUMBNAIL;
 };
 
 export const SubmissionClipCards = ({
@@ -63,7 +68,12 @@ export const SubmissionClipCards = ({
               return (
                 <div key={cl.clip_id} className={`oc-card border-2 border-black p-4 flex flex-col sm:flex-row gap-4 ${cl.is_deleted ? "opacity-60" : ""}`} data-testid={`my-clip-${cl.clip_id}`}>
                   <div className="w-full sm:w-36 aspect-video rounded-lg overflow-hidden border-2 border-black relative flex-shrink-0 bg-black">
-                    <img src={thumbnail} className="w-full h-full object-cover" alt={cl.title || "Clip thumbnail"} />
+                    <img
+                      src={thumbnail}
+                      onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = FALLBACK_THUMBNAIL; }}
+                      className="w-full h-full object-cover"
+                      alt={cl.title || "Clip thumbnail"}
+                    />
                     <div className="absolute top-2 left-2 bg-[#BF00FF] text-white px-2 py-0.5 rounded font-display font-black text-xs border border-black shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
                       {fmtOcv(cl.ocv)} OCV
                     </div>
@@ -172,7 +182,12 @@ export const SubmissionClipCards = ({
                     </div>
 
                     <div className="w-28 aspect-video rounded-lg overflow-hidden border-2 border-black relative shrink-0 bg-black sm:hidden block">
-                      <img src={thumbnail} className="w-full h-full object-cover" alt={cl.title || "Clip thumbnail"} />
+                      <img
+                        src={thumbnail}
+                        onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = FALLBACK_THUMBNAIL; }}
+                        className="w-full h-full object-cover"
+                        alt={cl.title || "Clip thumbnail"}
+                      />
                       <div className="absolute bottom-1 right-1 bg-black/80 text-white px-1 py-0.5 rounded font-mono text-[9px] border border-black/40">
                         {fmt(cl.views)} views
                       </div>
@@ -180,7 +195,12 @@ export const SubmissionClipCards = ({
                   </div>
 
                   <div className="w-28 aspect-video rounded-lg overflow-hidden border-2 border-black relative shrink-0 bg-black hidden sm:block">
-                    <img src={thumbnail} className="w-full h-full object-cover" alt={cl.title || "Clip thumbnail"} />
+                    <img
+                      src={thumbnail}
+                      onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = FALLBACK_THUMBNAIL; }}
+                      className="w-full h-full object-cover"
+                      alt={cl.title || "Clip thumbnail"}
+                    />
                     <div className="absolute bottom-1 right-1 bg-black/80 text-white px-1 py-0.5 rounded font-mono text-[9px] border border-black/40">
                       {fmt(cl.views)} views
                     </div>

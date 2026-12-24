@@ -34,7 +34,7 @@ from routers.auth import router as auth_router
 from routers.campaigns import router as campaigns_router, internal_router, recompute_campaign, complete_campaign_and_credit_wallets, sync_clips_internal
 from routers.admin import router as admin_router, map_withdrawal_db_row, map_payout_status_bypass
 from routers.wallet import router as wallet_router, create_razorpay_payout
-from routers.social import router as social_router
+from routers.social import router as social_router, social_oauth_callback_router
 
 metrics_scheduler = AsyncIOScheduler()
 
@@ -168,6 +168,8 @@ async def health_check():
 #   GET  /health, /api/health            - liveness checks (static payload)
 #   POST /api/auth/session               - OAuth session exchange (allowlist enforced inside)
 #   POST /api/auth/logout                - session revocation
+#   GET  /api/social/instagram/oauth/callback - Instagram OAuth callback (single-use CSRF state + allowlist enforced inside)
+#   POST /api/social/instagram/webhooks/*     - Meta deauthorize / data-deletion (HMAC signed_request enforced inside)
 #   CORS preflight OPTIONS               - answered by CORSMiddleware before routing
 # INTERNAL (own authorization):
 #   POST /api/internal/sync-clips        - INTERNAL_SYNC_TOKEN via X-Internal-Key, or ADMIN session
@@ -179,6 +181,7 @@ PRIVATE_BETA_DEPENDENCIES = [Depends(require_private_beta_user)]
 
 app.include_router(auth_router)
 app.include_router(internal_router)
+app.include_router(social_oauth_callback_router)
 app.include_router(campaigns_router, dependencies=PRIVATE_BETA_DEPENDENCIES)
 app.include_router(admin_router, dependencies=PRIVATE_BETA_DEPENDENCIES)
 app.include_router(wallet_router, dependencies=PRIVATE_BETA_DEPENDENCIES)

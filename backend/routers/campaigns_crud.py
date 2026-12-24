@@ -19,6 +19,20 @@ from services.campaign_metrics import _check_role, _clip_is_deleted, _current_us
 
 router = APIRouter(tags=["campaigns"])
 
+_SUPPORTED_CAMPAIGN_PLATFORMS = ("YOUTUBE_SHORTS", "INSTAGRAM_REELS")
+
+
+def normalize_campaign_allowed_platforms(raw) -> list:
+    """Validate an explicitly supplied allowed_platforms list (order preserved, de-duplicated)."""
+    out = []
+    for item in (raw or []):
+        val = str(item or "").strip().upper()
+        if val in _SUPPORTED_CAMPAIGN_PLATFORMS and val not in out:
+            out.append(val)
+    if not out:
+        raise HTTPException(400, "Select at least one supported platform (YOUTUBE_SHORTS or INSTAGRAM_REELS).")
+    return out
+
 
 @router.get("/campaigns")
 async def list_campaigns(
@@ -316,6 +330,8 @@ async def create_campaign(
             "created_at": now_iso(),
             "escrow_funded": False
         }
+        if "allowed_platforms" in payload.model_fields_set:
+            campaign["allowed_platforms"] = normalize_campaign_allowed_platforms(payload.allowed_platforms)
 
         (await db_exec(sb.table("campaigns").insert(campaign)))
         enrich_campaign_ocv_metrics(campaign)
@@ -388,6 +404,8 @@ async def update_campaign(
             "clip_guidelines": payload.clip_guidelines,
             "source_video_urls": payload.source_video_urls,
         }
+        if "allowed_platforms" in payload.model_fields_set:
+            upd["allowed_platforms"] = normalize_campaign_allowed_platforms(payload.allowed_platforms)
 
         result = (await db_exec(sb.table("campaigns").update(upd).eq("campaign_id", campaign_id)))
         updated_camp = result.data[0] if hasattr(result, "data") else result.get("data")[0]
@@ -452,6 +470,8 @@ async def clone_campaign(
         "created_at": now_iso(),
         "escrow_funded": False,
     }
+    if orig.get("allowed_platforms"):
+        cloned["allowed_platforms"] = orig.get("allowed_platforms")
     try:
         (await db_exec(sb.table("campaigns").insert(cloned)))
     except Exception as e:

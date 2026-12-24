@@ -1,10 +1,16 @@
 import React, { useEffect, useState, useRef } from "react";
-import { Youtube, Instagram, CheckCircle, Plus, Trash2, Clock, AlertCircle } from "lucide-react";
-import { getVerifiedChannels, removeVerifiedChannel } from "@/lib/api";
+import { Youtube, Instagram, CheckCircle, Plus, Trash2, Clock, AlertCircle, RefreshCw, X } from "lucide-react";
+import {
+  getVerifiedChannels,
+  removeVerifiedChannel,
+  getConnectedSocialAccounts,
+  disconnectSocialAccount,
+} from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { AddYouTubeModal } from "@/components/social/AddYouTubeModal";
+import { ConnectInstagramModal } from "@/components/social/ConnectInstagramModal";
 
-export { AddYouTubeModal };
+export { AddYouTubeModal, ConnectInstagramModal };
 
 const fmt_date = (iso) => {
   if (!iso) return "";
@@ -57,28 +63,56 @@ const XIcon = ({ size = 20, color = "#fff" }) => (
 export default function SocialVerification() {
   const auth = useAuth();
   const [channels, setChannels] = useState([]);
+  const [igAccounts, setIgAccounts] = useState([]);
+  const [igAvatarErrors, setIgAvatarErrors] = useState({});
   const [loading, setLoading] = useState(true);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
+  const [igError, setIgError] = useState(null);
+  const [igBanner, setIgBanner] = useState(null);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showIgModal, setShowIgModal] = useState(false);
   const [removingId, setRemovingId] = useState(null);
+  const [removingIgId, setRemovingIgId] = useState(null);
 
   const timer5000 = useRef(null);
 
-  const load = async () => {
+  const load = async (forceRefresh = false) => {
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
     setShowTimeout(false);
     setError(null);
+    setIgError(null);
 
     timer5000.current = setTimeout(() => {
       setShowTimeout(true);
     }, 5000);
 
     try {
-      const res = await getVerifiedChannels();
-      setChannels(res.youtube || []);
+      const [ytRes, igRes] = await Promise.allSettled([
+        getVerifiedChannels({ forceRefresh }),
+        getConnectedSocialAccounts("instagram", { forceRefresh }),
+      ]);
+
+      if (ytRes.status === "fulfilled") {
+        setChannels(ytRes.value?.youtube || []);
+      } else {
+        console.error(ytRes.reason);
+        setError("Failed to load verified channels. Please try again.");
+      }
+
+      if (igRes.status === "fulfilled") {
+        const list = Array.isArray(igRes.value?.accounts)
+          ? igRes.value.accounts
+          : Array.isArray(igRes.value?.instagram)
+            ? igRes.value.instagram
+            : [];
+        setIgAccounts(list.filter((a) => a && a.verified !== false));
+      } else {
+        console.error(igRes.reason);
+        setIgError("Failed to load connected Instagram accounts. Please try again.");
+      }
     } catch (e) {
       console.error(e);
       setError("Failed to load verified channels. Please try again.");
@@ -89,7 +123,30 @@ export default function SocialVerification() {
   };
 
   useEffect(() => {
-    load();
+    const params = new URLSearchParams(window.location.search);
+    const igStatus = params.get("instagram");
+    let shouldForceRefresh = false;
+
+    if (igStatus === "connected") {
+      shouldForceRefresh = true;
+      const acct = params.get("account");
+      setIgBanner({
+        type: "success",
+        message: acct
+          ? `Connected Instagram account @${acct.replace(/^@+/, "")}.`
+          : "Instagram account connected successfully.",
+      });
+      if (auth?.refresh) {
+        auth.refresh();
+      }
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (igStatus === "error") {
+      const msg = params.get("message") || "Instagram connection failed. Please try again.";
+      setIgBanner({ type: "error", message: msg });
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+
+    load(shouldForceRefresh);
     return () => {
       if (timer5000.current) clearTimeout(timer5000.current);
     };
@@ -117,6 +174,21 @@ export default function SocialVerification() {
     }
   };
 
+  const handleRemoveIg = async (accountId) => {
+    setRemovingIgId(accountId);
+    try {
+      await disconnectSocialAccount(accountId, "instagram");
+      setIgAccounts((prev) => prev.filter((a) => a.id !== accountId));
+      if (auth?.refresh) {
+        await auth.refresh();
+      }
+    } catch (e) {
+      alert(e.response?.data?.detail || "Failed to disconnect Instagram account.");
+    } finally {
+      setRemovingIgId(null);
+    }
+  };
+
   return (
     <div data-testid="social-verification-page">
       {/* Header */}
@@ -124,6 +196,30 @@ export default function SocialVerification() {
         <h1 className="font-display text-4xl md:text-5xl font-black">Social Verification</h1>
         <p className="text-[#2D2D2D] mt-2">Verify social accounts before participating in campaigns.</p>
       </div>
+
+      {igBanner && (
+        <div
+          className={`mb-6 p-4 rounded-xl border-2 flex items-center justify-between gap-3 ${
+            igBanner.type === "success"
+              ? "bg-[#2CFF05]/20 border-black text-black"
+              : "bg-red-50 border-red-500 text-red-700"
+          }`}
+          data-testid="instagram-oauth-banner"
+        >
+          <div className="flex items-center gap-2 text-sm font-bold">
+            {igBanner.type === "success" ? <CheckCircle size={18} /> : <AlertCircle size={18} />}
+            <span>{igBanner.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIgBanner(null)}
+            className="p-1 hover:opacity-70"
+            aria-label="Dismiss notification"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       <div className="space-y-6">
         {/* ─── YouTube Card ─── */}
@@ -236,13 +332,157 @@ export default function SocialVerification() {
           </div>
         </div>
 
+        {/* ─── Instagram Card ─── */}
+        <div className="oc-card" data-testid="platform-card-instagram">
+          <div className="flex items-center justify-between mb-5 flex-wrap gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center border-2 border-black bg-[#E1306C]">
+                <Instagram size={20} color="#fff" strokeWidth={2.2} />
+              </div>
+              <div>
+                <h3 className="font-display text-lg font-black">Instagram</h3>
+                <p className="text-xs text-[#2D2D2D]">
+                  Connect an Instagram Creator or Business account via official Instagram Login.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setShowIgModal(true)}
+              className="oc-btn oc-btn-primary text-sm"
+              data-testid="connect-instagram-btn"
+            >
+              <Plus size={15} /> Connect Instagram
+            </button>
+          </div>
+
+          <div className="border-t-2 border-black pt-4">
+            {loading ? (
+              <div className="space-y-3 animate-fade-in" data-testid="ig-skeleton">
+                <div className="flex items-center gap-4 p-3 rounded-xl border-2 border-dashed border-gray-200 bg-[#F9F9F9]">
+                  <div className="w-10 h-10 rounded-full bg-gray-200 oc-pulse" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-4 bg-gray-200 rounded w-1/3 oc-pulse" />
+                    <div className="h-3 bg-gray-200 rounded w-1/4 oc-pulse" />
+                  </div>
+                </div>
+              </div>
+            ) : igError ? (
+              <div className="py-4 text-center border-2 border-black rounded-xl p-4 text-[#FF0000]" data-testid="ig-error">
+                <p className="font-display text-sm font-black">{igError}</p>
+                <button onClick={() => load(true)} className="oc-btn oc-btn-primary text-xs mt-2">Retry</button>
+              </div>
+            ) : igAccounts.length === 0 ? (
+              <div className="py-4 flex items-center gap-2 text-[#2D2D2D]" data-testid="no-ig-accounts">
+                <AlertCircle size={16} />
+                <span className="font-mono text-xs tracking-[0.15em]">NO CONNECTED INSTAGRAM ACCOUNTS</span>
+              </div>
+            ) : (
+              <ul className="space-y-3" data-testid="ig-accounts-list">
+                {igAccounts.map((acc) => {
+                  const cleanHandle = (acc.handle || "").replace(/^@+/, "");
+                  const profileUrl = acc.url || (cleanHandle ? `https://www.instagram.com/${cleanHandle}/` : null);
+                  const followers = acc.followers ?? acc.account_metadata?.followers_count;
+                  const needsReauth = Boolean(acc.reauth_required) || acc.token_status !== "active";
+                  const showAvatar = acc.thumbnail && !igAvatarErrors[acc.id];
+                  const connectedDate = acc.connected_at || acc.verified_at;
+
+                  return (
+                    <li
+                      key={acc.id}
+                      className="flex items-center gap-4 p-3 rounded-xl border-2 border-black flex-wrap sm:flex-nowrap"
+                      data-testid={`ig-account-${acc.id}`}
+                    >
+                      {showAvatar ? (
+                        <img
+                          src={acc.thumbnail}
+                          alt=""
+                          onError={() => setIgAvatarErrors((prev) => ({ ...prev, [acc.id]: true }))}
+                          className="w-10 h-10 rounded-full border-2 border-black object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full border-2 border-black bg-[#E1306C] flex items-center justify-center shrink-0">
+                          <Instagram size={16} color="#fff" />
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-bold truncate">
+                            {acc.title || (cleanHandle ? `@${cleanHandle}` : "Instagram Account")}
+                          </p>
+                          {acc.account_type && (
+                            <span
+                              className="oc-chip"
+                              style={{ background: "#000", color: "#fff", fontSize: "0.6rem" }}
+                            >
+                              {String(acc.account_type).toUpperCase()}
+                            </span>
+                          )}
+                          {needsReauth ? (
+                            <span
+                              className="oc-chip"
+                              style={{ background: "#FFF3CD", color: "#92400E", border: "1px solid #D97706", fontSize: "0.6rem" }}
+                            >
+                              <AlertCircle size={10} /> RECONNECT REQUIRED
+                            </span>
+                          ) : (
+                            <span
+                              className="oc-chip"
+                              style={{ background: "#2CFF05", color: "#000", fontSize: "0.6rem" }}
+                            >
+                              <CheckCircle size={10} /> VERIFIED
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-mono text-[10px] text-[#2D2D2D] mt-0.5">
+                          {cleanHandle ? `@${cleanHandle}` : acc.account_id || ""}
+                          {followers !== undefined && followers !== null && (
+                            <span className="ml-2">· {Number(followers).toLocaleString()} followers</span>
+                          )}
+                          {connectedDate && <span className="ml-2">· Connected {fmt_date(connectedDate)}</span>}
+                        </p>
+                      </div>
+                      {needsReauth && (
+                        <button
+                          onClick={() => setShowIgModal(true)}
+                          className="oc-btn oc-btn-primary text-xs py-1.5 px-3 flex items-center gap-1"
+                          data-testid={`reconnect-ig-${acc.id}`}
+                        >
+                          <RefreshCw size={12} /> Reconnect
+                        </button>
+                      )}
+                      {profileUrl && (
+                        <a
+                          href={profileUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-mono text-[10px] text-[#BF00FF] hover:underline hidden sm:block"
+                        >
+                          Visit ↗
+                        </a>
+                      )}
+                      <button
+                        onClick={() => handleRemoveIg(acc.id)}
+                        disabled={removingIgId === acc.id}
+                        className="p-2 rounded-lg border-2 border-black hover:bg-red-50 hover:border-red-400 transition-colors"
+                        title="Disconnect Instagram account"
+                        data-testid={`remove-ig-${acc.id}`}
+                      >
+                        {removingIgId === acc.id ? (
+                          <span className="font-mono text-[10px]">…</span>
+                        ) : (
+                          <Trash2 size={14} />
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+
         {/* ─── Placeholder cards ─── */}
-        <div className="grid md:grid-cols-3 gap-4">
-          <ComingSoonCard
-            name="Instagram"
-            icon={Instagram}
-            color="#E1306C"
-          />
+        <div className="grid md:grid-cols-2 gap-4">
           <div className="oc-card opacity-60" data-testid="platform-card-tiktok">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-3">
@@ -294,6 +534,11 @@ export default function SocialVerification() {
         <AddYouTubeModal
           onClose={() => setShowAddModal(false)}
           onAdded={handleAdded}
+        />
+      )}
+      {showIgModal && (
+        <ConnectInstagramModal
+          onClose={() => setShowIgModal(false)}
         />
       )}
     </div>

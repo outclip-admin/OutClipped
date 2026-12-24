@@ -78,6 +78,11 @@ async def run_scheduled_metric_sync() -> Dict[str, Any]:
         if not _acquire_lease():
             logger.info("Metric sync already running on another worker; skipping this run.")
             return {"status": "skipped", "synced_clips_count": 0, "message": "lease held elsewhere"}
+        try:
+            from services.instagram_oauth import proactively_refresh_expiring_instagram_tokens
+            await proactively_refresh_expiring_instagram_tokens()
+        except Exception as ig_exc:
+            logger.warning(f"Instagram proactive token refresh skipped ({type(ig_exc).__name__}).")
         result = await sync_all_active_participations()
         logger.info(
             f"Scheduled metric sync: status={result.get('status')} synced={result.get('synced_clips_count', 0)} "

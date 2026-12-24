@@ -10,10 +10,11 @@ import {
   listClips,
   lbCampaign,
   getVerifiedChannels,
+  getConnectedSocialAccounts,
   openGoogleLoginPopup
 } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { ArrowLeft, Upload, Youtube, Check, AlertCircle } from "lucide-react";
+import { ArrowLeft, Upload, Youtube, Instagram, Check, AlertCircle } from "lucide-react";
 import CelebrationAnimation from "@/components/CelebrationAnimation";
 import AuthModal from "@/components/AuthModal";
 import { SubmitClipModal } from "@/components/campaigns/SubmitClipModal";
@@ -23,6 +24,49 @@ import { CampaignHeroCard } from "@/components/campaigns/CampaignHeroCard";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtOcv = (n) => (n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00");
+const getAllowedPlatforms = (campaign) =>
+  Array.isArray(campaign?.allowed_platforms) && campaign.allowed_platforms.length > 0
+    ? campaign.allowed_platforms
+    : ["YOUTUBE_SHORTS"];
+
+const buildEligibleJoinAccounts = (ytList, igList, allowed) => {
+  const items = [];
+  if (allowed.includes("YOUTUBE_SHORTS")) {
+    for (const ch of ytList || []) {
+      const value = ch.channel_id || ch.handle;
+      if (!value) continue;
+      items.push({
+        key: `yt:${value}`,
+        platform: "YOUTUBE_SHORTS",
+        value,
+        channel_id: ch.channel_id,
+        handle: ch.handle,
+        title: ch.title,
+        thumbnail: ch.thumbnail,
+      });
+    }
+  }
+  if (allowed.includes("INSTAGRAM_REELS")) {
+    for (const acc of igList || []) {
+      if (!acc || acc.verified === false || acc.reauth_required || acc.token_status !== "active") {
+        continue;
+      }
+      const value = acc.account_id || acc.handle;
+      if (!value) continue;
+      const cleanHandle = (acc.handle || "").replace(/^@+/, "");
+      items.push({
+        key: `ig:${value}`,
+        platform: "INSTAGRAM_REELS",
+        value,
+        account_id: acc.account_id,
+        handle: acc.handle,
+        title: acc.title || (cleanHandle ? `@${cleanHandle}` : acc.account_id),
+        thumbnail: acc.thumbnail,
+      });
+    }
+  }
+  return items;
+};
 
 export default function CampaignDetail() {
   const { id } = useParams();
@@ -47,6 +91,7 @@ export default function CampaignDetail() {
   const [actionError, setActionError] = useState("");
   const [joinError, setJoinError] = useState("");
   const [verifiedChannels, setVerifiedChannels] = useState([]);
+  const [igAccounts, setIgAccounts] = useState([]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showTimeout, setShowTimeout] = useState(false);
@@ -101,17 +146,30 @@ export default function CampaignDetail() {
     let active = true;
     if (!user?.user_id || user?.role !== "EDITOR") {
       setVerifiedChannels([]);
+      setIgAccounts([]);
       return () => { active = false; };
     }
-    getVerifiedChannels()
-      .then((res) => {
-        if (active) {
-          setVerifiedChannels(Array.isArray(res?.youtube) ? res.youtube : []);
-        }
-      })
-      .catch(() => {
-        if (active) setVerifiedChannels([]);
-      });
+    Promise.allSettled([
+      getVerifiedChannels(),
+      getConnectedSocialAccounts("instagram"),
+    ]).then(([ytRes, igRes]) => {
+      if (!active) return;
+      if (ytRes.status === "fulfilled") {
+        setVerifiedChannels(Array.isArray(ytRes.value?.youtube) ? ytRes.value.youtube : []);
+      } else {
+        setVerifiedChannels([]);
+      }
+      if (igRes.status === "fulfilled") {
+        const list = Array.isArray(igRes.value?.accounts)
+          ? igRes.value.accounts
+          : Array.isArray(igRes.value?.instagram)
+            ? igRes.value.instagram
+            : [];
+        setIgAccounts(list);
+      } else {
+        setIgAccounts([]);
+      }
+    });
     return () => { active = false; };
   }, [user?.user_id, user?.role]);
 
@@ -199,13 +257,25 @@ export default function CampaignDetail() {
   const targetOcv = Number(c.target_ocv ?? 0);
   const progressPct = Number(c.progress_percentage ?? 0);
 
-  const handleJoin = async (channel) => {
-    if (!channel) return;
+  const allowedPlatforms = getAllowedPlatforms(c);
+  const eligibleJoinAccounts = buildEligibleJoinAccounts(verifiedChannels, igAccounts, allowedPlatforms);
+  const activeIgCount = igAccounts.filter(
+    (a) => a && a.verified !== false && !a.reauth_required && a.token_status === "active"
+  ).length;
+
+  const handleJoin = async (valueOrItem, maybeItem = null) => {
+    const item = maybeItem || (valueOrItem && typeof valueOrItem === "object" ? valueOrItem : null);
+    const val = typeof valueOrItem === "string" ? valueOrItem : item?.value;
+    if (!val) return;
     setBusy(true);
     setJoinError("");
     setActionError("");
     try {
-      await joinCampaign(id, channel);
+      if (item?.platform === "INSTAGRAM_REELS") {
+        await joinCampaign(id, null, { instagram_account: val, platform: "INSTAGRAM_REELS" });
+      } else {
+        await joinCampaign(id, val);
+      }
       setShowJoin(false);
       setToast("Joined campaign!");
       setTimeout(() => setToast(null), 3500);
@@ -238,24 +308,47 @@ export default function CampaignDetail() {
 
     setBusy(true);
     try {
-      const res = await getVerifiedChannels({ forceRefresh: true });
-      const liveChannels = Array.isArray(res?.youtube) ? res.youtube : [];
-      setVerifiedChannels(liveChannels);
+      const needYt = allowedPlatforms.includes("YOUTUBE_SHORTS");
+      const needIg = allowedPlatforms.includes("INSTAGRAM_REELS");
+      const [ytRes, igRes] = await Promise.allSettled([
+        needYt ? getVerifiedChannels({ forceRefresh: true }) : Promise.resolve({ youtube: [] }),
+        needIg ? getConnectedSocialAccounts("instagram", { forceRefresh: true }) : Promise.resolve({ accounts: [] }),
+      ]);
 
-      if (liveChannels.length === 0) {
+      const liveYt = ytRes.status === "fulfilled" && Array.isArray(ytRes.value?.youtube) ? ytRes.value.youtube : [];
+      const liveIg = igRes.status === "fulfilled"
+        ? (Array.isArray(igRes.value?.accounts)
+            ? igRes.value.accounts
+            : Array.isArray(igRes.value?.instagram)
+              ? igRes.value.instagram
+              : [])
+        : [];
+
+      if (needYt && ytRes.status === "rejected" && (!needIg || igRes.status === "rejected")) {
+        throw ytRes.reason;
+      }
+      if (needIg && igRes.status === "rejected" && !needYt) {
+        throw igRes.reason;
+      }
+
+      if (needYt) setVerifiedChannels(liveYt);
+      if (needIg) setIgAccounts(liveIg);
+
+      const eligible = buildEligibleJoinAccounts(liveYt, liveIg, allowedPlatforms);
+      if (eligible.length === 0) {
         setShowVerifyPrompt(true);
         return;
       }
-      if (liveChannels.length === 1) {
-        const only = liveChannels[0];
-        await handleJoin(only.channel_id || only.handle);
+      if (eligible.length === 1) {
+        const only = eligible[0];
+        await handleJoin(only.value, only);
         return;
       }
       setJoinError("");
       setShowJoin(true);
     } catch (e) {
       const detail = e.response?.data?.detail;
-      setActionError(typeof detail === "string" ? detail : "Could not verify your connected YouTube channels. Please try again.");
+      setActionError(typeof detail === "string" ? detail : "Could not verify your connected social accounts. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -355,6 +448,13 @@ export default function CampaignDetail() {
             <div className="flex items-center gap-2 mt-2" data-testid="verified-yt-indicator">
               <span className="font-mono text-xs tracking-[0.2em] text-[#2CFF05]">
                 ✔ {verifiedChannels.length} Verified YouTube Channel{verifiedChannels.length > 1 ? "s" : ""} Connected
+              </span>
+            </div>
+          )}
+          {user?.role === "EDITOR" && activeIgCount > 0 && allowedPlatforms.includes("INSTAGRAM_REELS") && (
+            <div className="flex items-center gap-2 mt-1" data-testid="verified-ig-indicator">
+              <span className="font-mono text-xs tracking-[0.2em] text-[#E1306C]">
+                ✔ {activeIgCount} Instagram Account{activeIgCount > 1 ? "s" : ""} Connected
               </span>
             </div>
           )}
@@ -458,7 +558,8 @@ export default function CampaignDetail() {
       )}
       {showJoin && (
         <JoinModal
-          channels={verifiedChannels}
+          channels={eligibleJoinAccounts}
+          allowedPlatforms={allowedPlatforms}
           busy={busy}
           error={joinError}
           onClose={() => { setShowJoin(false); setJoinError(""); }}
@@ -466,7 +567,13 @@ export default function CampaignDetail() {
           onManageChannels={() => { setShowJoin(false); navigate("/app/social-verification"); }}
         />
       )}
-      {showVerifyPrompt && <VerifyPromptModal onClose={() => setShowVerifyPrompt(false)} onGoVerify={() => navigate("/app/social-verification")} />}
+      {showVerifyPrompt && (
+        <VerifyPromptModal
+          allowedPlatforms={allowedPlatforms}
+          onClose={() => setShowVerifyPrompt(false)}
+          onGoVerify={() => navigate("/app/social-verification")}
+        />
+      )}
       <CelebrationAnimation
         isOpen={showCelebration}
         onClose={() => setShowCelebration(false)}
@@ -504,6 +611,7 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor, campa
             const bg = r.rank === 1 ? "#2CFF05" : r.rank === 2 ? "#BF00FF" : r.rank === 3 ? "#2D2D2D" : (isMe ? "#000" : "#fff");
             const fg = (hasRank && r.rank <= 3) ? (r.rank === 1 ? "#000" : "#fff") : (isMe ? "#2CFF05" : "#000");
             const ch = r.yt_channel || {};
+            const isIgChannel = ch.platform === "instagram" || ch.platform === "INSTAGRAM_REELS";
             const cleanHandle = (ch.handle || "").replace(/^@+/, "");
             const chLabel = ch.title || (cleanHandle ? `@${cleanHandle}` : null);
             const chipBg = (hasRank && r.rank <= 3) ? "rgba(0,0,0,0.55)" : (isMe ? "#2D2D2D" : "#000");
@@ -532,13 +640,13 @@ const CampaignBoard = ({ rows, meId, isAdmin, campaignStatus, onPayEditor, campa
                     <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                       <p className="font-mono text-[10px] opacity-80">{r.clips_submitted} clips</p>
                       {chLabel && (
-                        <a href={ch.url || (cleanHandle ? `https://youtube.com/@${cleanHandle}` : "#")}
+                        <a href={ch.url || (cleanHandle ? (isIgChannel ? `https://www.instagram.com/${cleanHandle}/` : `https://youtube.com/@${cleanHandle}`) : "#")}
                           target="_blank" rel="noreferrer"
                           onClick={(e) => e.stopPropagation()}
                           className="oc-chip inline-flex items-center gap-1 shrink-0"
-                          style={{ background: chipBg, color: "#2CFF05", fontSize: "0.6rem" }}
+                          style={{ background: chipBg, color: isIgChannel ? "#FF8DB8" : "#2CFF05", fontSize: "0.6rem" }}
                           data-testid={`lb-channel-${hasRank ? r.rank : idx}`}>
-                          <Youtube size={10} /> {chLabel}
+                          {isIgChannel ? <Instagram size={10} /> : <Youtube size={10} />} {chLabel}
                           {ch.verified && <span title="API-verified">✓</span>}
                         </a>
                       )}

@@ -9,7 +9,9 @@ from typing import Optional, List
 import httpx
 from deps import db_exec
 import deps
-from fastapi import APIRouter, Request, HTTPException, Cookie, Header
+from fastapi import APIRouter, Request, HTTPException, Cookie, Header, Form
+from fastapi.responses import RedirectResponse
+from urllib.parse import urlencode, urlparse
 
 from deps import (
     supabase, logger, get_current_user, require_role, clean_doc, new_id, now_iso,
@@ -23,8 +25,35 @@ from services.social_accounts import (
     disconnect_social_account,
     list_connected_social_accounts,
 )
+from services.instagram_oauth import (
+    complete_instagram_oauth_callback,
+    fetch_connected_instagram_reels,
+    fetch_instagram_reel_insights,
+    handle_instagram_data_deletion_webhook,
+    handle_instagram_deauthorize_webhook,
+    start_instagram_oauth_flow,
+)
 
 router = APIRouter(prefix="/api", tags=["social"])
+social_oauth_callback_router = APIRouter(prefix="/api", tags=["social-oauth"])
+
+
+def _resolve_safe_frontend_origin(candidate: Optional[str] = None) -> str:
+    """Resolve redirect frontend origin strictly from allowed CORS origins (prevents open redirect)."""
+    import server as server_mod
+
+    allowed = server_mod.get_allowed_cors_origins()
+    default_origin = server_mod.PRODUCTION_FRONTEND_ORIGIN
+    env_frontend = (os.environ.get("FRONTEND_APP_URL") or "").strip().rstrip("/")
+    for raw in (candidate, env_frontend):
+        if not raw or not isinstance(raw, str):
+            continue
+        parsed = urlparse(raw.strip())
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            norm = f"{parsed.scheme}://{parsed.netloc}"
+            if norm in allowed:
+                return norm
+    return default_origin
 
 _INITIAL_SOCIAL_YT_KEY = YOUTUBE_API_KEY
 _VALID_YT_CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{2,}$")
@@ -640,6 +669,103 @@ async def remove_connected_social_account(
         platform=platform,
         sb=supabase,
     )
+
+
+@router.post("/social/instagram/oauth/start")
+async def instagram_oauth_start(
+    request: Request,
+    payload: Optional[dict] = None,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    safe_origin = _resolve_safe_frontend_origin(request.headers.get("origin"))
+    return_path = "/app/social-verification"
+    if isinstance(payload, dict) and isinstance(payload.get("return_path"), str) and payload["return_path"].startswith("/"):
+        return_path = payload["return_path"]
+    return await asyncio.to_thread(
+        start_instagram_oauth_flow,
+        user_id=user["user_id"],
+        frontend_origin=safe_origin,
+        return_path=return_path,
+        sb=supabase,
+    )
+
+
+@social_oauth_callback_router.get("/social/instagram/oauth/callback")
+async def instagram_oauth_callback(
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+    error_reason: Optional[str] = None,
+):
+    fallback_origin = _resolve_safe_frontend_origin(None)
+    fallback_path = "/app/social-verification"
+
+    def _err(msg: str) -> RedirectResponse:
+        return RedirectResponse(
+            url=f"{fallback_origin}{fallback_path}?{urlencode({'instagram': 'error', 'message': msg})}",
+            status_code=302,
+        )
+
+    if error:
+        return _err("Instagram authorization was cancelled." if error == "access_denied" else "Instagram authorization could not be completed.")
+    if not code or not state:
+        return _err("Missing authorization code or state from Instagram.")
+
+    try:
+        result = await complete_instagram_oauth_callback(code=code, state=state, sb=supabase)
+    except HTTPException as exc:
+        return _err(exc.detail if isinstance(exc.detail, str) else "Could not connect Instagram account.")
+    except Exception as exc:
+        logger.error(f"Unhandled Instagram OAuth callback failure: {type(exc).__name__}")
+        return _err("Unexpected error while connecting Instagram. Please try again.")
+
+    ctx = result.get("redirect_context") or {}
+    target_origin = _resolve_safe_frontend_origin(ctx.get("frontend_origin"))
+    target_path = ctx.get("return_path") if isinstance(ctx.get("return_path"), str) and ctx["return_path"].startswith("/") else fallback_path
+    acct = result.get("account") or {}
+    qs = urlencode({"instagram": "connected", "account": str(acct.get("account_handle") or acct.get("account_name") or "")})
+    return RedirectResponse(url=f"{target_origin}{target_path}?{qs}", status_code=302)
+
+
+@social_oauth_callback_router.post("/social/instagram/webhooks/deauthorize")
+async def instagram_webhook_deauthorize(signed_request: Optional[str] = Form(None)):
+    return await asyncio.to_thread(handle_instagram_deauthorize_webhook, signed_request, sb=supabase)
+
+
+@social_oauth_callback_router.post("/social/instagram/webhooks/data-deletion")
+async def instagram_webhook_data_deletion(signed_request: Optional[str] = Form(None)):
+    return await asyncio.to_thread(
+        handle_instagram_data_deletion_webhook,
+        signed_request,
+        frontend_origin=_resolve_safe_frontend_origin(None),
+        sb=supabase,
+    )
+
+
+@router.get("/social/instagram/reels")
+async def instagram_list_reels(
+    request: Request,
+    account_id: Optional[str] = None,
+    limit: int = 25,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    return await fetch_connected_instagram_reels(user_id=user["user_id"], account_id=account_id, limit=limit, sb=supabase)
+
+
+@router.get("/social/instagram/insights/{media_id}")
+async def instagram_reel_insights(
+    media_id: str,
+    request: Request,
+    account_id: Optional[str] = None,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    return await fetch_instagram_reel_insights(user_id=user["user_id"], media_id=media_id, account_id=account_id, sb=supabase)
 
 
 @router.get("/social/verification-status")

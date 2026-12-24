@@ -2,9 +2,9 @@
 
 **Branch Hierarchy:**
 - Baseline: `integration/phases-1-to-4` (`2e6746f`)
-- Parent Infrastructure Branch: `feature/social-oauth` (**Phase 1 — Completed locally, awaiting review**)
-  - Child Branch 1: `feature/youtube-oauth` (Phase 2 — Google OAuth 2.0 & YouTube Analytics API)
-  - Child Branch 2: `feature/instagram-oauth` (Phase 3 — Instagram Login OAuth, Reels Picker & Insights)
+- Parent Infrastructure Branch: `feature/social-oauth` (`cd672ed` — **Phase 1 completed & pushed**)
+  - Child Branch 1: `feature/youtube-oauth` (`9e529ba` — **Phase 2 completed & pushed**, isolated from Instagram branch)
+  - Child Branch 2: `feature/instagram-oauth` (based on `cd672ed` — **Phase 3 implemented & verified locally**)
 
 ---
 
@@ -132,8 +132,26 @@ Implemented in `backend/services/social_token_crypto.py` using `cryptography.fer
 3. Authorized YouTube channel & Shorts listing + YouTube Analytics API integration.
 4. Frontend "Connect YouTube" OAuth modal UX and clean deprecation/migration path from legacy bio-code verification.
 
-### Phase 3 — `feature/instagram-oauth` (Branched from `feature/social-oauth`)
-1. Instagram API with Instagram Login authorization start (`POST /api/social/instagram/oauth/start`) and callback (`GET /api/social/instagram/oauth/callback`: short-lived code exchange -> 60-day `ig_exchange_token` -> `/me` Creator/Business check -> `connect_social_account`).
-2. Instagram proactive 60-day token refresh callback (`GET https://graph.instagram.com/refresh_access_token`) plugged into `refresh_social_account_with_handler`, plus Meta `signed_request` deauthorize & data-deletion webhooks.
-3. Recent Reels picker (`GET /api/social/instagram/reels`), multi-platform campaign join & Reel submission ownership/insights verification (`/{ig-media-id}/insights?metric=views,likes,comments,shares,saved,reach`), and background metric sync extension.
-4. Clipster-style frontend `ConnectInstagramModal` and recent Reels submission picker.
+### Phase 3 — `feature/instagram-oauth` (Implemented & Verified Locally)
+
+1. **Official Instagram API with Instagram Login (`backend/services/instagram_oauth.py`):**
+   - `POST /api/social/instagram/oauth/start` (authenticated): generates single-use CSRF `state` via Phase 1 `create_oauth_state_record`, validates `return_path` / frontend origin against allowed CORS origins, and returns `https://www.instagram.com/oauth/authorize` URL with `instagram_business_basic` and `instagram_business_manage_insights`.
+   - `GET /api/social/instagram/oauth/callback` (public callback router): strips trailing `#_`, verifies & consumes single-use `state`, exchanges code at `api.instagram.com/oauth/access_token`, upgrades to 60-day long-lived token at `graph.instagram.com/access_token`, verifies `CREATOR`/`BUSINESS` account type via `/me`, persists Fernet-encrypted token via Phase 1 `connect_social_account` (rejecting personal accounts & cross-user conflicts), and redirects cleanly to `/app/social-verification?instagram=connected|error`.
+   - Proactive 60-day refresh (`graph.instagram.com/refresh_access_token`) hooked into `run_scheduled_metric_sync` via `proactively_refresh_expiring_instagram_tokens()`.
+   - Meta HMAC-SHA256 `signed_request` webhooks (`POST /api/social/instagram/webhooks/deauthorize` and `POST /api/social/instagram/webhooks/data-deletion` on `social_oauth_callback_router`): verify signature with `INSTAGRAM_APP_SECRET`, disconnect matching accounts, and wipe encrypted tokens.
+2. **Reels Picker, Optional Insights & Multi-Platform Submission (`backend/services/instagram_submission.py`, `backend/routers/social.py`, `backend/routers/campaigns_crud.py`, `backend/routers/clips.py`):**
+   - `GET /api/social/instagram/reels` and `GET /api/social/instagram/insights/{media_id}` (authenticated). Insights are strictly optional/non-blocking (empty `{"data": []}` returns `views=0`).
+   - Campaign `allowed_platforms` preserved for backward compatibility: legacy campaigns without `allowed_platforms` remain `["YOUTUBE_SHORTS"]`; new/updated campaigns can explicitly enable `INSTAGRAM_REELS` alone or alongside `YOUTUBE_SHORTS`.
+   - `POST /api/campaigns/{campaign_id}/join` accepts `instagram_account` when `INSTAGRAM_REELS` is allowed; `POST /api/clips` validates ownership via the editor's Graph API token, enforces `media_product_type == "REELS"`, rejects client-supplied metrics, computes canonical OCV with `shares = 0` (storing Instagram `shares`, `saved`, `reach` in `clips.yt_meta`), and persists atomically via `submit_clip_atomic`.
+3. **Multi-Platform Metric Sync (`backend/services/campaign_metrics.py`, `backend/jobs/sync_metrics.py`):**
+   - Partitions `ig_stale` vs `yt_stale` clips so Instagram sync works independently of `YOUTUBE_API_KEY`.
+   - Preserves existing non-zero `views` when `/insights` returns empty, never deletes/zeroes clips on token expiry (`code=190`) or rate limits (`429`), and soft-deletes only when a healthy token confirms media deletion (`code=100`).
+4. **Frontend UI (`ConnectInstagramModal.jsx`, `SocialVerification.jsx`, `CreateCampaign.jsx`, `CampaignHeroCard.jsx`, `CampaignJoinModals.jsx`, `CampaignDetail.jsx`, `SubmitClipModal.jsx`, `SubmissionClipCards.jsx`, `CampaignSubmissions.jsx`, `api.js`):**
+   - Clipster-style permission modal with Creator/Business account switching instructions, active Instagram connection card with expiring-avatar fallback and reconnect/disconnect controls, campaign `allowed_platforms` toggle, multi-platform join modal and leaderboard icon chips, and Instagram Reels picker in `SubmitClipModal`.
+5. **No New Database Migrations Needed:** Reuses Phase 1 `p5_social_oauth_foundation.sql` columns on `public.social_accounts` and `public.social_verifications`, existing `campaigns.allowed_platforms`, `participations.yt_channel`, and `submit_clip_atomic`.
+6. **Required Backend Environment Variables (Never exposed to frontend):** `SOCIAL_TOKEN_ENCRYPTION_KEY`, `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_REDIRECT_URI`.
+7. **Verification Results (`feature/instagram-oauth`):**
+   - `tests/test_instagram_oauth.py`: **12 passed, 0 failed** (fixed local `FRONTEND_APP_URL` test isolation and seeded `st["by_id"]["m_big"]` for `media_id` hint test).
+   - Full 13-file isolated backend regression suite (run standalone): **283 passed, 0 failed** (`68.57s`).
+   - Frontend production build (`npm run build` / `craco build`, run standalone): **succeeded** (`350.03 kB` gzipped JS, `17.66 kB` gzipped CSS; zero new ESLint warnings).
+   - Secret scan clean; `backend/.env` confirmed gitignored.

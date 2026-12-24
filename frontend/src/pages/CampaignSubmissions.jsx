@@ -193,12 +193,27 @@ export default function CampaignSubmissions() {
       )}
 
       {/* Submit New Clip Hero Box (only shown when editor has joined the active campaign) */}
-      {c.status === "ACTIVE" && user?.role === "EDITOR" && (
-        isParticipant ? (
+      {c.status === "ACTIVE" && user?.role === "EDITOR" && (() => {
+        const allowed = Array.isArray(c.allowed_platforms) && c.allowed_platforms.length > 0
+          ? c.allowed_platforms
+          : ["YOUTUBE_SHORTS"];
+        const allowsYt = allowed.includes("YOUTUBE_SHORTS");
+        const allowsIg = allowed.includes("INSTAGRAM_REELS");
+        const platformLabel = allowsYt && allowsIg
+          ? "YouTube Shorts or Instagram Reels"
+          : allowsIg
+            ? "Instagram Reels"
+            : "YouTube Shorts";
+        const accountLabel = allowsYt && allowsIg
+          ? "verified YouTube channel or Instagram account"
+          : allowsIg
+            ? "connected Instagram account"
+            : "verified YouTube channel";
+        return isParticipant ? (
           <div className="oc-card bg-[#2CFF05] text-black border-2 border-black flex flex-col md:flex-row items-center justify-between p-6 gap-4 w-full min-w-0" data-testid="submit-hero">
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-2xl font-black">[ Submit New Clip ]</h2>
-              <p className="text-sm mt-1">Submit your verified YouTube Shorts link to fetch metrics automatically and earn rewards from the pool.</p>
+              <p className="text-sm mt-1">Submit your verified {platformLabel} link to fetch metrics automatically and earn rewards from the pool.</p>
             </div>
             <button
               onClick={() => setShowSubmit(true)}
@@ -212,7 +227,7 @@ export default function CampaignSubmissions() {
           <div className="oc-card bg-[#FAF0FF] text-black border-2 border-black flex flex-col md:flex-row items-center justify-between p-6 gap-4 w-full min-w-0" data-testid="join-before-submit-banner">
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-2xl font-black">Join this campaign to submit clips</h2>
-              <p className="text-sm mt-1 text-[#2D2D2D]">Connect a verified YouTube channel on the campaign page before submitting Shorts.</p>
+              <p className="text-sm mt-1 text-[#2D2D2D]">Connect a {accountLabel} on the campaign page before submitting {platformLabel}.</p>
             </div>
             <Link
               to={`/app/campaigns/${id}`}
@@ -222,8 +237,8 @@ export default function CampaignSubmissions() {
               Go to Campaign
             </Link>
           </div>
-        )
-      )}
+        );
+      })()}
 
       <SubmissionClipCards
         user={user}
