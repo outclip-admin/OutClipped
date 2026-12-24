@@ -1,41 +1,76 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
 
-.creator-portal {            /* light */
-  --bg: #F6F2EA;
-  --card: #FFFDF8;
-  --border: #E4DCCD;
-  --text: #1A1712;
-  --muted: #6B655B;
-  --accent: #2F4FD0;          /* buttons, progress, checks */
-  --on-accent: #FFFFFF;
-  --accent-soft: #E4E8FA;     /* active nav item */
-  --accent-mid: #A9B6EC;      /* artwork, thumbnails */
-  --success: #2F6B45;         /* approved, paid ONLY */
-  --checkbox-border: #C4BBA8;
-  --stage-bg: #ECE5D8;
-  --strip-outer: #C9D2F0;
+/* ── OutClipped Creator Portal — client.clipster.com Design System + Cobalt ── */
+.creator-portal {
+  /* Light Theme (exact client.clipster.com measured light spec + Cobalt primary) */
+  --bg: #ffffff;
+  --card: #f7f7f7;
+  --card-hover: #efefef;
+  --elevated: #ffffff;
+  --stage-bg: #141414;
+  --border: #dcdcdc;
+  --border-strong: #bdbdbd;
+  --border-hover: #868686;
+  --text: #1e1e1e;            /* never pure black */
+  --muted: #5c5c5c;
+  --link: #1e1e1e;
+  --accent: #4c6ef5;          /* Cobalt primary (replaces #e2174a) */
+  --accent-hover: #3b5bdb;
+  --accent-deep: #2f4fd0;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(76, 110, 245, 0.12);
+  --accent-mid: rgba(76, 110, 245, 0.34);
+  --nav-active: rgba(30, 30, 30, 0.06);
+  --nav-hover: rgba(30, 30, 30, 0.04);
+  --brand-cyan: #4cc2ff;
+  --indigo: #b69cff;
+  --coral: #ff949d;
+  --whatsapp: #25d366;
+  --success: #1f9d68;
+  --checkbox-border: #868686;
+  --shadow-low: 0 1px 1px 0 rgba(20, 20, 20, 0.08);
+  --shadow-card: 0 2px 2px 0 rgba(20, 20, 20, 0.08);
 
   background-color: var(--bg);
   color: var(--text);
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'IBM Plex Sans', sans-serif;
-  letter-spacing: -0.01em;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   min-height: 100vh;
+  overflow: visible;
 }
 
 .creator-portal.dark {
-  --bg: #12100E;              /* page and sidebar */
-  --card: #1C1916;
-  --border: #302B26;
-  --text: #F4EFE4;
-  --muted: #A8A196;
-  --accent: #7C9CFF;
-  --on-accent: #0E1430;
-  --accent-soft: #262B40;
-  --accent-mid: #3C4A7A;
-  --success: #6FBF8B;         /* approved, paid ONLY */
-  --checkbox-border: #5C554C; /* empty checkbox outlines */
-  --stage-bg: #0B0A09;
-  --strip-outer: #222942;
+  /* Dark Theme (exact client.clipster.com live dark dashboard + Cobalt primary) */
+  --bg: #141414;
+  --card: #252525;
+  --card-hover: #2a2a2a;
+  --elevated: #1e1e1e;
+  --stage-bg: #141414;
+  --border: #424242;
+  --border-strong: #6e6e6e;
+  --border-hover: #868686;
+  --text: #f5f5f5;
+  --muted: #bebebe;
+  --link: #f5f5f5;
+  --accent: #4c6ef5;
+  --accent-hover: #3b5bdb;
+  --accent-deep: #2f4fd0;
+  --on-accent: #ffffff;
+  --accent-soft: rgba(76, 110, 245, 0.16);
+  --accent-mid: rgba(124, 156, 255, 0.42);
+  --nav-active: rgba(255, 255, 255, 0.06);
+  --nav-hover: rgba(255, 255, 255, 0.04);
+  --brand-cyan: #4cc2ff;
+  --indigo: #b69cff;
+  --coral: #ff949d;
+  --whatsapp: #25d366;
+  --success: #25d366;
+  --checkbox-border: #6e6e6e;
+  --shadow-low: 0 1px 1px 0 rgba(20, 20, 20, 0.15);
+  --shadow-card: 0 2px 2px 0 rgba(20, 20, 20, 0.15);
 }
 
 /* Override index.css global hsl(var(--border)) rule inside creator portal */
@@ -47,20 +82,146 @@
 }
 
 .creator-portal ::selection {
-  background: var(--accent-soft);
-  color: var(--text);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
-.creator-portal .font-display {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+/* Headings in Geist weight 700, body in Inter, code in ui-monospace */
+.creator-portal h1,
+.creator-portal h2,
+.creator-portal h3,
+.creator-portal .font-display,
+.creator-portal .cp-heading {
+  font-family: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-weight: 700;
   letter-spacing: -0.02em;
 }
 
-/* Semantic Creator Portal primitives */
+.creator-portal .font-mono,
+.creator-portal code {
+  font-family: ui-monospace, 'JetBrains Mono', SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+}
+
+/* Tabular figures ('tnum') for prices, metrics, counts, and tables */
+.creator-portal .tabular-nums,
+.creator-portal table,
+.creator-portal td,
+.creator-portal th {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* ── Sidebar & Topbar Shell ────────────────────────────────────────────────── */
+.creator-portal .cp-sidebar {
+  height: 100vh;
+  height: 100dvh;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  transition: width 0.18s cubic-bezier(0.4, 0, 0.2, 1), transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.creator-portal .cp-topbar {
+  height: 64px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+}
+
+/* Brand switcher pill (secondary button spec: #252525, 12px corners, 50px tall) */
+.creator-portal .cp-brand-switcher {
+  width: 100%;
+  height: 50px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  box-shadow: var(--shadow-low);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.creator-portal .cp-brand-switcher:hover {
+  border-color: var(--border-hover);
+  background: var(--card-hover);
+}
+
+/* Nav items (14px Inter, 12px corners) */
+.creator-portal .cp-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 40px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--muted);
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.creator-portal .cp-nav-link:hover {
+  background: var(--nav-hover);
+  color: var(--text);
+}
+
+.creator-portal .cp-nav-link.active {
+  background: var(--nav-active);
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* Cobalt Dark Mode Switch (36×20 pill) */
+.creator-portal .cp-switch {
+  width: 36px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--border);
+  padding: 2px;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.creator-portal .cp-switch.on {
+  background: var(--accent);
+}
+
+.creator-portal .cp-switch.on:hover {
+  background: var(--accent-hover);
+}
+
+.creator-portal .cp-switch-knob {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #ffffff;
+  transition: transform 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.creator-portal .cp-switch.on .cp-switch-knob {
+  transform: translateX(16px);
+}
+
+/* ── Core Design System Components ─────────────────────────────────────────── */
+/* Card: #252525 bg, 1px #424242 border, 24px corners, 20px padding, high shadow */
 .creator-portal .cp-card {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 24px;
+  box-shadow: var(--shadow-card);
 }
 
 .creator-portal .cp-subcard {
@@ -69,24 +230,34 @@
   border-radius: 12px;
 }
 
+/* Primary Button: Cobalt fill, #ffffff text, Geist 16px/500, 12px corners, 40px tall, 8px 24px */
 .creator-portal .cp-btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
+  gap: 8px;
   background: var(--accent);
   color: var(--on-accent);
-  font-weight: 600;
-  font-size: 13.5px;
-  padding: 10px 18px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  transition: opacity 0.15s ease, transform 0.1s ease;
+  font-family: 'Geist', 'Inter', sans-serif;
+  font-weight: 500;
+  font-size: 16px;
+  line-height: 1.5;
+  height: 40px;
+  padding: 8px 24px;
+  border-radius: 12px;
+  border: none;
+  box-shadow: var(--shadow-low);
+  transition: background-color 0.15s ease, opacity 0.15s ease;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .creator-portal .cp-btn-primary:hover {
-  opacity: 0.92;
+  background: var(--accent-hover);
+}
+
+.creator-portal .cp-btn-primary:active {
+  background: var(--accent-deep);
 }
 
 .creator-portal .cp-btn-primary:disabled {
@@ -94,26 +265,34 @@
   cursor: not-allowed;
 }
 
+/* Secondary Button: #252525 / elevated fill, 1px #424242 border, 12px corners, 44–50px tall */
+.creator-portal .cp-btn-secondary,
 .creator-portal .cp-btn-outline {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  background: transparent;
-  color: var(--accent);
-  border: 1px solid var(--accent-mid);
-  font-weight: 600;
-  font-size: 13px;
+  gap: 8px;
+  background: var(--elevated);
+  color: var(--text);
+  border: 1px solid var(--border);
+  font-family: 'Geist', 'Inter', sans-serif;
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.4;
+  min-height: 44px;
   padding: 8px 16px;
-  border-radius: 10px;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  border-radius: 12px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
   cursor: pointer;
 }
 
+.creator-portal .cp-btn-secondary:hover,
 .creator-portal .cp-btn-outline:hover {
-  background: var(--accent-soft);
+  border-color: var(--border-hover);
+  background: var(--card-hover);
 }
 
+.creator-portal .cp-btn-secondary:disabled,
 .creator-portal .cp-btn-outline:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -123,20 +302,23 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
+  gap: 8px;
   background: transparent;
   color: var(--text);
   border: 1px solid var(--border);
+  font-family: 'Geist', 'Inter', sans-serif;
   font-weight: 500;
-  font-size: 13px;
+  font-size: 14px;
+  height: 40px;
   padding: 8px 16px;
-  border-radius: 10px;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  border-radius: 12px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
   cursor: pointer;
 }
 
 .creator-portal .cp-btn-ghost:hover {
-  background: var(--accent-soft);
+  background: var(--nav-active);
+  border-color: var(--border-hover);
 }
 
 .creator-portal .cp-btn-ghost:disabled {
@@ -144,20 +326,26 @@
   cursor: not-allowed;
 }
 
+/* Inputs & Selects (12px corners, #424242 border) */
 .creator-portal .cp-input,
 .creator-portal .oc-input {
   width: 100%;
   padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  font-family: inherit;
+  border-radius: 12px;
+  font-family: 'Inter', sans-serif;
   font-size: 14px;
-  background-color: var(--bg) !important;
+  background-color: var(--elevated) !important;
   color: var(--text) !important;
   -webkit-text-fill-color: var(--text) !important;
   caret-color: var(--accent) !important;
   box-sizing: border-box;
   transition: border-color 0.15s ease;
+}
+
+.creator-portal .cp-input:hover,
+.creator-portal .oc-input:hover {
+  border-color: var(--border-hover);
 }
 
 .creator-portal .cp-input:focus,
@@ -171,7 +359,7 @@
 .creator-portal .oc-input::placeholder {
   color: var(--muted) !important;
   -webkit-text-fill-color: var(--muted) !important;
-  opacity: 0.75;
+  opacity: 0.72;
 }
 
 .creator-portal .cp-input:disabled,
@@ -185,28 +373,29 @@
   background: var(--card);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 16px;
-  box-shadow: none;
+  border-radius: 24px;
+  padding: 20px;
+  box-shadow: var(--shadow-card);
 }
 
 .creator-portal .oc-card-offset {
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 
 .creator-portal .oc-btn {
-  border-radius: 10px;
-  font-family: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
-  padding: 9px 16px;
+  border-radius: 12px;
+  font-family: 'Geist', 'Inter', sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  height: 40px;
+  padding: 8px 20px;
   border: 1px solid transparent;
-  transition: opacity 0.15s ease, background 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
 
 .creator-portal .oc-btn:hover {
   filter: none;
   transform: none;
-  opacity: 0.92;
 }
 
 .creator-portal .oc-btn-primary {
@@ -215,10 +404,18 @@
   border-color: transparent;
 }
 
+.creator-portal .oc-btn-primary:hover {
+  background: var(--accent-hover);
+}
+
 .creator-portal .oc-btn-secondary {
-  background: var(--accent-soft);
+  background: var(--elevated);
   color: var(--text);
-  border-color: var(--accent-mid);
+  border-color: var(--border);
+}
+
+.creator-portal .oc-btn-secondary:hover {
+  border-color: var(--border-hover);
 }
 
 .creator-portal .oc-btn-ghost {
@@ -228,7 +425,8 @@
 }
 
 .creator-portal .oc-btn-ghost:hover {
-  background: var(--accent-soft);
+  background: var(--nav-active);
+  border-color: var(--border-hover);
   color: var(--text);
 }
 
@@ -236,42 +434,42 @@
   background: transparent;
   color: var(--muted);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
+  font-family: 'Geist', 'Inter', sans-serif;
   font-weight: 500;
-  font-size: 13px;
-  padding: 7px 14px;
+  font-size: 14px;
+  padding: 8px 16px;
 }
 
 .creator-portal .oc-tab:hover {
   color: var(--text);
-  border-color: var(--accent-mid);
+  border-color: var(--border-hover);
 }
 
 .creator-portal .oc-tab.active {
-  background: var(--accent-soft);
+  background: var(--nav-active);
   color: var(--text);
-  border-color: var(--accent-mid);
-  font-weight: 600;
+  border-color: var(--border-hover);
 }
 
 .creator-portal .oc-chip {
   border-radius: 9999px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
   text-transform: none;
-  padding: 3px 10px;
+  padding: 2px 10px;
 }
 
 /* Subtle scrollbar scoped to creator portal */
 .creator-portal ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 .creator-portal ::-webkit-scrollbar-thumb {
   background: var(--border);
-  border-radius: 4px;
+  border-radius: 9999px;
 }
 
 .creator-portal ::-webkit-scrollbar-track {

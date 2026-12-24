@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { listCampaigns } from "@/lib/api";
 import { Plus, Megaphone, ArrowUpRight, RefreshCw, Receipt, CheckCircle2 } from "lucide-react";
+import { ClapperBrandMark } from "@/components/CreatorLayout";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtDate = (iso) => {
@@ -93,10 +94,10 @@ export default function CreatorWallet() {
     <div data-testid="creator-wallet-page">
       <header className="flex items-center justify-between flex-wrap gap-4 mb-5">
         <div>
-          <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)]">
-            Wallet
+          <h1 className="text-[24px] font-bold leading-[1.33] text-[var(--text)]">
+            Balance
           </h1>
-          <p className="text-[13.5px] text-[var(--muted)] mt-0.5">
+          <p className="text-[14px] text-[var(--muted)] mt-1">
             Per-campaign budgets and Direct UPI / Razorpay funding history.
           </p>
         </div>
@@ -106,7 +107,7 @@ export default function CreatorWallet() {
           className="cp-btn-primary"
           data-testid="new-campaign-budget-btn"
         >
-          <Plus size={15} /> Launch a campaign
+          <Plus size={16} /> Launch your campaign
         </button>
       </header>
 
@@ -138,9 +139,9 @@ export default function CreatorWallet() {
         />
       </div>
 
-      <div className="cp-card p-6" data-testid="tx-history">
+      <div className="cp-card p-5" data-testid="tx-history">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-          <h2 className="text-[17px] font-bold text-[var(--text)]">
+          <h2 className="text-[20px] font-bold leading-[1.4] text-[var(--text)]">
             Per-campaign funding history
           </h2>
           <div className="flex flex-wrap gap-1.5">
@@ -153,8 +154,8 @@ export default function CreatorWallet() {
                   onClick={() => setFilter(f)}
                   className={
                     isActive
-                      ? "px-3 py-1.5 rounded-[8px] text-[12px] font-semibold bg-[var(--accent-soft)] text-[var(--text)] border border-[var(--accent-mid)]"
-                      : "px-3 py-1.5 rounded-[8px] text-[12px] font-medium text-[var(--muted)] hover:text-[var(--text)] border border-[var(--border)] transition-colors"
+                      ? "px-3 py-1.5 rounded-[12px] text-[12px] font-medium bg-[var(--nav-active)] text-[var(--text)] border border-[var(--border-hover)]"
+                      : "px-3 py-1.5 rounded-[12px] text-[12px] font-medium text-[var(--muted)] hover:text-[var(--text)] border border-[var(--border)] transition-colors"
                   }
                   data-testid={`tx-filter-${f}`}
                 >
@@ -168,7 +169,7 @@ export default function CreatorWallet() {
         {filtered.length === 0 ? (
           <div className="text-center py-12">
             <Receipt size={28} className="mx-auto text-[var(--muted)]" />
-            <p className="text-[13px] text-[var(--muted)] mt-3">
+            <p className="text-[14px] text-[var(--muted)] mt-3">
               No campaigns match this filter.
             </p>
           </div>
@@ -180,22 +181,24 @@ export default function CreatorWallet() {
               return (
                 <li
                   key={c.campaign_id}
-                  className="rounded-[12px] border border-[var(--border)] p-3.5 flex flex-wrap items-center justify-between gap-3 hover:border-[var(--accent-mid)] transition-colors"
+                  className="rounded-[16px] border border-[var(--border)] p-3.5 flex flex-wrap items-center justify-between gap-3 hover:border-[var(--border-hover)] transition-colors"
                   data-testid={`tx-${c.campaign_id}`}
                 >
                   <div className="flex items-center gap-3.5 min-w-0 flex-1">
                     <div
-                      className="w-[40px] h-[40px] rounded-[10px] shrink-0"
-                      style={{ background: "var(--accent-mid)" }}
-                    />
+                      className="w-11 h-11 rounded-[12px] shrink-0 flex items-center justify-center border border-[var(--border)]"
+                      style={{ background: "var(--elevated)", color: "var(--text)" }}
+                    >
+                      <ClapperBrandMark size={19} />
+                    </div>
                     <div className="min-w-0 flex-1">
                       <Link
                         to={`/app/campaigns/${c.campaign_id}`}
-                        className="text-[14px] font-semibold text-[var(--text)] hover:underline block truncate"
+                        className="text-[16px] font-bold text-[var(--link)] hover:underline block truncate cp-heading"
                       >
                         {c.title}
                       </Link>
-                      <p className="text-[12px] text-[var(--muted)] mt-0.5 truncate">
+                      <p className="text-[12px] text-[var(--muted)] mt-0.5 truncate tabular-nums">
                         <span style={{ color: approved ? "var(--success)" : "var(--muted)" }}>
                           {STATUS_LABELS[c.status] || c.status.replace("_", " ")}
                         </span>
@@ -206,14 +209,14 @@ export default function CreatorWallet() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    <p className="text-[15px] font-bold text-[var(--text)]">
+                  <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                    <p className="text-[16px] font-bold text-[var(--text)] cp-heading">
                       ₹{fmt(c.bounty_pool)}
                     </p>
                     {c.status === "DRAFT" && (
                       <Link
                         to={`/app/campaigns/${c.campaign_id}/funding`}
-                        className="cp-btn-primary text-[12px] py-1.5 px-3"
+                        className="cp-btn-primary !h-9 !px-3.5 !text-[14px]"
                       >
                         Fund campaign
                       </Link>
@@ -232,16 +235,16 @@ export default function CreatorWallet() {
 const SummaryStat = ({ label, value, icon: Icon, tid, highlightSuccess = false }) => (
   <div className="cp-card p-5 min-w-0 overflow-hidden" data-testid={tid}>
     <div
-      className="w-8 h-8 rounded-[8px] flex items-center justify-center mb-3"
+      className="w-9 h-9 rounded-[12px] flex items-center justify-center mb-3"
       style={{
         background: "var(--accent-soft)",
         color: highlightSuccess ? "var(--success)" : "var(--accent)",
       }}
     >
-      <Icon size={16} strokeWidth={2.2} />
+      <Icon size={17} strokeWidth={2} />
     </div>
     <p className="text-[12px] text-[var(--muted)] truncate">{label}</p>
-    <p className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] mt-0.5 truncate">
+    <p className="text-[24px] font-bold leading-[1.33] text-[var(--text)] mt-1 truncate tabular-nums cp-heading">
       {value}
     </p>
   </div>
