@@ -1,10 +1,11 @@
 import React, { useEffect, useState, useRef } from "react";
-import { Youtube, Instagram, CheckCircle, Plus, Trash2, Clock, AlertCircle } from "lucide-react";
-import { getVerifiedChannels, removeVerifiedChannel } from "@/lib/api";
+import { Youtube, Instagram, CheckCircle, Plus, Trash2, Clock, AlertCircle, RefreshCw, ShieldCheck } from "lucide-react";
+import { getConnectedSocialAccounts, getVerifiedChannels, removeVerifiedChannel } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { AddYouTubeModal } from "@/components/social/AddYouTubeModal";
+import { ConnectYouTubeModal } from "@/components/social/ConnectYouTubeModal";
 
-export { AddYouTubeModal };
+export { AddYouTubeModal, ConnectYouTubeModal };
 
 const fmt_date = (iso) => {
   if (!iso) return "";
@@ -60,12 +61,15 @@ export default function SocialVerification() {
   const [loading, setLoading] = useState(true);
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
+  const [oauthBanner, setOauthBanner] = useState(null);
+  const [showOAuthModal, setShowOAuthModal] = useState(false);
+  const [isUpgradeModal, setIsUpgradeModal] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [removingId, setRemovingId] = useState(null);
 
   const timer5000 = useRef(null);
 
-  const load = async () => {
+  const load = async (forceRefresh = false) => {
     if (timer5000.current) clearTimeout(timer5000.current);
 
     setLoading(true);
@@ -77,11 +81,17 @@ export default function SocialVerification() {
     }, 5000);
 
     try {
-      const res = await getVerifiedChannels();
-      setChannels(res.youtube || []);
-    } catch (e) {
-      console.error(e);
-      setError("Failed to load verified channels. Please try again.");
+      const unified = await getConnectedSocialAccounts("youtube", { forceRefresh });
+      const ytList = unified?.by_platform?.youtube || unified?.accounts || [];
+      setChannels(ytList);
+    } catch (_unifiedErr) {
+      try {
+        const res = await getVerifiedChannels({ forceRefresh });
+        setChannels(res.youtube || []);
+      } catch (e) {
+        console.error(e);
+        setError("Failed to load verified channels. Please try again.");
+      }
     } finally {
       if (timer5000.current) clearTimeout(timer5000.current);
       setLoading(false);
@@ -89,10 +99,34 @@ export default function SocialVerification() {
   };
 
   useEffect(() => {
-    load();
+    const params = new URLSearchParams(window.location.search);
+    const ytStatus = params.get("youtube");
+    const ytChannel = params.get("channel");
+    const ytMessage = params.get("message");
+    if (ytStatus === "connected") {
+      setOauthBanner({
+        type: "success",
+        message: ytChannel
+          ? `Connected YouTube channel "${ytChannel}" via Google OAuth.`
+          : "YouTube channel connected via Google OAuth.",
+      });
+      window.history.replaceState({}, "", window.location.pathname);
+      load(true);
+      if (auth?.refresh) auth.refresh();
+    } else if (ytStatus === "error") {
+      setOauthBanner({
+        type: "error",
+        message: ytMessage || "Could not complete YouTube OAuth connection.",
+      });
+      window.history.replaceState({}, "", window.location.pathname);
+      load(false);
+    } else {
+      load(false);
+    }
     return () => {
       if (timer5000.current) clearTimeout(timer5000.current);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleAdded = async (ch) => {
@@ -125,6 +159,29 @@ export default function SocialVerification() {
         <p className="text-[#2D2D2D] mt-2">Verify social accounts before participating in campaigns.</p>
       </div>
 
+      {oauthBanner && (
+        <div
+          className={`mb-6 p-4 rounded-xl border-2 flex items-center justify-between gap-3 ${
+            oauthBanner.type === "success"
+              ? "bg-[#2CFF05]/15 border-black text-black"
+              : "bg-red-50 border-red-500 text-red-800"
+          }`}
+          data-testid="yt-oauth-banner"
+        >
+          <div className="flex items-center gap-2.5 text-sm font-medium">
+            {oauthBanner.type === "success" ? <CheckCircle size={18} /> : <AlertCircle size={18} />}
+            <span>{oauthBanner.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOauthBanner(null)}
+            className="font-mono text-xs underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <div className="space-y-6">
         {/* ─── YouTube Card ─── */}
         <div className="oc-card" data-testid="platform-card-youtube">
@@ -135,15 +192,15 @@ export default function SocialVerification() {
               </div>
               <div>
                 <h3 className="font-display text-lg font-black">YouTube</h3>
-                <p className="text-xs text-[#2D2D2D]">Verify ownership of your YouTube channel.</p>
+                <p className="text-xs text-[#2D2D2D]">Connect your YouTube channel with Google OAuth (or manual bio fallback).</p>
               </div>
             </div>
             <button
-              onClick={() => setShowAddModal(true)}
+              onClick={() => { setIsUpgradeModal(false); setShowOAuthModal(true); }}
               className="oc-btn oc-btn-primary text-sm"
               data-testid="add-youtube-btn"
             >
-              <Plus size={15} /> Add YouTube Account
+              <Plus size={15} /> Connect YouTube
             </button>
           </div>
 
@@ -194,19 +251,46 @@ export default function SocialVerification() {
                     )}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-bold truncate">{ch.title || ch.handle || "YouTube Channel"}</p>
-                        <span className="oc-chip" style={{ background: "#2CFF05", color: "#000", fontSize: "0.6rem" }}>
-                          <CheckCircle size={10} /> VERIFIED
-                        </span>
+                        <p className="font-bold truncate">{ch.title || ch.account_name || ch.handle || ch.account_handle || "YouTube Channel"}</p>
+                        {ch.auth_method === "oauth" ? (
+                          ch.reauth_required ? (
+                            <span className="oc-chip" style={{ background: "#F59E0B", color: "#000", fontSize: "0.6rem" }}>
+                              <AlertCircle size={10} /> RECONNECT REQUIRED
+                            </span>
+                          ) : (
+                            <span className="oc-chip" style={{ background: "#2CFF05", color: "#000", fontSize: "0.6rem" }}>
+                              <ShieldCheck size={10} /> OAUTH CONNECTED
+                            </span>
+                          )
+                        ) : (
+                          <span className="oc-chip" style={{ background: "#2CFF05", color: "#000", fontSize: "0.6rem" }}>
+                            <CheckCircle size={10} /> VERIFIED
+                          </span>
+                        )}
                       </div>
                       <p className="font-mono text-[10px] text-[#2D2D2D] mt-0.5">
-                        {ch.handle ? `@${ch.handle}` : ch.channel_id || ""}
-                        {ch.subscribers !== undefined && ch.subscribers !== null && (
-                          <span className="ml-2">· {ch.subscribers.toLocaleString()} subscribers</span>
+                        {(ch.handle || ch.account_handle)
+                          ? `@${String(ch.handle || ch.account_handle).replace(/^@+/, "")}`
+                          : ch.channel_id || ch.account_id || ""}
+                        {(ch.subscribers ?? ch.account_metadata?.subscriber_count) !== undefined &&
+                          (ch.subscribers ?? ch.account_metadata?.subscriber_count) !== null && (
+                          <span className="ml-2">
+                            · {Number(ch.subscribers ?? ch.account_metadata?.subscriber_count).toLocaleString()} subscribers
+                          </span>
                         )}
                         {ch.verified_at && <span className="ml-2">· Verified {fmt_date(ch.verified_at)}</span>}
                       </p>
                     </div>
+                    {(ch.auth_method !== "oauth" || ch.reauth_required) && (
+                      <button
+                        type="button"
+                        onClick={() => { setIsUpgradeModal(ch.auth_method !== "oauth"); setShowOAuthModal(true); }}
+                        className="px-2.5 py-1.5 rounded-lg border-2 border-black bg-[#F8F8F8] hover:bg-[#2CFF05]/20 font-mono text-[10px] font-bold flex items-center gap-1 shrink-0"
+                        data-testid={`upgrade-oauth-${ch.id}`}
+                      >
+                        <RefreshCw size={11} /> {ch.reauth_required ? "Reconnect" : "Upgrade to OAuth"}
+                      </button>
+                    )}
                     {ch.url && (
                       <a
                         href={ch.url}
@@ -289,6 +373,17 @@ export default function SocialVerification() {
           </div>
         </div>
       </div>
+
+      {showOAuthModal && (
+        <ConnectYouTubeModal
+          isUpgrade={isUpgradeModal}
+          onClose={() => setShowOAuthModal(false)}
+          onUseManualFallback={() => {
+            setShowOAuthModal(false);
+            setShowAddModal(true);
+          }}
+        />
+      )}
 
       {showAddModal && (
         <AddYouTubeModal

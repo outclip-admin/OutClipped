@@ -291,12 +291,17 @@ export const cloneCampaign = (id) => api.post(`/campaigns/${id}/clone`).then(r =
 // Talent
 export const listTalent = (params = {}, options = {}) => cachedGet("/talent", { params, forceRefresh: Boolean(options.forceRefresh) }, 20000);
 
-// Social Verification
+// Social Verification & Unified Social OAuth
 export const getVerifiedChannels = (options = {}) => cachedGet("/social/verified-channels", { forceRefresh: Boolean(options.forceRefresh) }, 15000);
 export const startYoutubeVerification = (youtube_channel) => api.post("/social/start-youtube-verification", { youtube_channel }).then(r => r.data);
 export const verifyYoutube = (youtube_channel) => api.post("/social/verify-youtube", { youtube_channel }).then(r => r.data);
 export const removeVerifiedChannel = (channelId) => api.delete(`/social/verified-channels/${channelId}`).then(r => r.data);
 export const getVerificationStatus = (options = {}) => cachedGet("/social/verification-status", { forceRefresh: Boolean(options.forceRefresh) }, 15000);
+export const getConnectedSocialAccounts = (platform = null, options = {}) => cachedGet("/social/accounts", { params: platform ? { platform } : {}, forceRefresh: Boolean(options.forceRefresh) }, 15000);
+export const disconnectSocialAccount = (accountRef, platform = null) => api.delete(`/social/accounts/${accountRef}`, { params: platform ? { platform } : {} }).then(r => r.data);
+export const startYouTubeOAuth = (returnPath = "/app/social-verification") => api.post("/social/youtube/oauth/start", { return_path: returnPath }).then(r => r.data);
+export const getConnectedYouTubeVideos = (channelId = null, limit = 25, options = {}) => cachedGet("/social/youtube/videos", { params: { ...(channelId ? { channel_id: channelId } : {}), limit }, forceRefresh: Boolean(options.forceRefresh) }, 30000);
+export const getYouTubeVideoAnalytics = (videoId, channelId = null, days = 90) => api.get(`/social/youtube/analytics/${videoId}`, { params: { ...(channelId ? { channel_id: channelId } : {}), days } }).then(r => r.data);
 
 // Wallet and Admin
 export const getWithdrawals = () => cachedGet("/wallet/withdrawals", {}, 10000);

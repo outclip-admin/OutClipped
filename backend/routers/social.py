@@ -10,6 +10,8 @@ import httpx
 from deps import db_exec
 import deps
 from fastapi import APIRouter, Request, HTTPException, Cookie, Header
+from fastapi.responses import RedirectResponse
+from urllib.parse import urlencode, urlparse
 
 from deps import (
     supabase, logger, get_current_user, require_role, clean_doc, new_id, now_iso,
@@ -23,8 +25,53 @@ from services.social_accounts import (
     disconnect_social_account,
     list_connected_social_accounts,
 )
+from services.social_token_crypto import decrypt_social_token_redacted
+from services.youtube_oauth import (
+    complete_youtube_oauth_callback,
+    fetch_connected_youtube_videos,
+    fetch_youtube_video_analytics,
+    revoke_google_token_best_effort,
+    start_youtube_oauth_flow,
+)
 
 router = APIRouter(prefix="/api", tags=["social"])
+social_oauth_callback_router = APIRouter(prefix="/api", tags=["social-oauth"])
+
+
+def _resolve_safe_frontend_origin(candidate: Optional[str] = None) -> str:
+    """Resolve redirect frontend origin strictly from allowed CORS origins (prevents open redirect)."""
+    import server as server_mod
+
+    allowed = server_mod.get_allowed_cors_origins()
+    default_origin = server_mod.PRODUCTION_FRONTEND_ORIGIN
+
+    env_frontend = (os.environ.get("FRONTEND_APP_URL") or "").strip().rstrip("/")
+    for raw in (candidate, env_frontend):
+        if not raw or not isinstance(raw, str):
+            continue
+        parsed = urlparse(raw.strip())
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            norm = f"{parsed.scheme}://{parsed.netloc}"
+            if norm in allowed:
+                return norm
+    return default_origin
+
+
+async def _best_effort_revoke_oauth_row(sa_row: dict) -> None:
+    """Attempt best-effort provider token revocation before wiping local encrypted tokens."""
+    if not isinstance(sa_row, dict):
+        return
+    plat = str(sa_row.get("platform") or "").strip().lower()
+    if plat not in ("youtube", "yt"):
+        return
+    raw_enc = sa_row.get("encrypted_refresh_token") or sa_row.get("encrypted_access_token")
+    if not raw_enc:
+        return
+    try:
+        secret = decrypt_social_token_redacted(raw_enc)
+    except Exception:
+        return
+    await revoke_google_token_best_effort(secret)
 
 _INITIAL_SOCIAL_YT_KEY = YOUTUBE_API_KEY
 _VALID_YT_CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{2,}$")
@@ -577,6 +624,7 @@ async def remove_verified_channel(
                 or sa.get("encrypted_refresh_token") is not None
                 or str(sa.get("auth_method") or "").strip().lower() == "oauth"
             ):
+                await _best_effort_revoke_oauth_row(sa)
                 ts_now = now_iso()
                 rev_upd.update({
                     "encrypted_access_token": None,
@@ -633,11 +681,119 @@ async def remove_connected_social_account(
     authorization: Optional[str] = Header(None),
 ):
     user = await get_current_user(request, session_token, authorization)
+    try:
+        rows_resp = await db_exec(supabase.table("social_accounts").select("*").eq("user_id", user["user_id"]))
+        for r in (rows_resp.data if hasattr(rows_resp, "data") else (rows_resp.get("data") or [])) or []:
+            if not isinstance(r, dict):
+                continue
+            if str(r.get("id") or "").strip() == account_ref.strip() or str(r.get("account_id") or "").strip() == account_ref.strip():
+                await _best_effort_revoke_oauth_row(r)
+    except Exception:
+        pass
     return await asyncio.to_thread(
         disconnect_social_account,
         user["user_id"],
         account_ref,
         platform=platform,
+        sb=supabase,
+    )
+
+
+@router.post("/social/youtube/oauth/start")
+async def youtube_oauth_start(
+    request: Request,
+    payload: Optional[dict] = None,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    req_origin = request.headers.get("origin") or request.headers.get("Origin")
+    safe_origin = _resolve_safe_frontend_origin(req_origin)
+    return_path = "/app/social-verification"
+    if isinstance(payload, dict) and isinstance(payload.get("return_path"), str) and payload["return_path"].startswith("/"):
+        return_path = payload["return_path"]
+
+    return await asyncio.to_thread(
+        start_youtube_oauth_flow,
+        user_id=user["user_id"],
+        frontend_origin=safe_origin,
+        return_path=return_path,
+        sb=supabase,
+    )
+
+
+@social_oauth_callback_router.get("/social/youtube/oauth/callback")
+async def youtube_oauth_callback(
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+):
+    fallback_origin = _resolve_safe_frontend_origin(None)
+    fallback_path = "/app/social-verification"
+
+    if error:
+        msg = "YouTube authorization was cancelled." if error == "access_denied" else "Google authorization could not be completed."
+        qs = urlencode({"youtube": "error", "message": msg})
+        return RedirectResponse(url=f"{fallback_origin}{fallback_path}?{qs}", status_code=302)
+
+    if not code or not state:
+        qs = urlencode({"youtube": "error", "message": "Missing authorization code or state from Google."})
+        return RedirectResponse(url=f"{fallback_origin}{fallback_path}?{qs}", status_code=302)
+
+    try:
+        result = await complete_youtube_oauth_callback(code=code, state=state, sb=supabase)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else "Could not connect YouTube channel."
+        qs = urlencode({"youtube": "error", "message": detail})
+        return RedirectResponse(url=f"{fallback_origin}{fallback_path}?{qs}", status_code=302)
+    except Exception as exc:
+        logger.error(f"Unhandled YouTube OAuth callback failure: {type(exc).__name__}")
+        qs = urlencode({"youtube": "error", "message": "Unexpected error while connecting YouTube. Please try again."})
+        return RedirectResponse(url=f"{fallback_origin}{fallback_path}?{qs}", status_code=302)
+
+    red_ctx = result.get("redirect_context") or {}
+    target_origin = _resolve_safe_frontend_origin(red_ctx.get("frontend_origin"))
+    target_path = red_ctx.get("return_path") if isinstance(red_ctx.get("return_path"), str) and red_ctx["return_path"].startswith("/") else fallback_path
+    ch = result.get("channel") or {}
+    qs = urlencode({
+        "youtube": "connected",
+        "channel": str(ch.get("account_name") or ch.get("account_handle") or ""),
+    })
+    return RedirectResponse(url=f"{target_origin}{target_path}?{qs}", status_code=302)
+
+
+@router.get("/social/youtube/videos")
+async def youtube_oauth_list_videos(
+    request: Request,
+    channel_id: Optional[str] = None,
+    limit: int = 25,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    return await fetch_connected_youtube_videos(
+        user_id=user["user_id"],
+        channel_id=channel_id,
+        limit=limit,
+        sb=supabase,
+    )
+
+
+@router.get("/social/youtube/analytics/{video_id}")
+async def youtube_oauth_video_analytics(
+    video_id: str,
+    request: Request,
+    channel_id: Optional[str] = None,
+    days: int = 90,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    return await fetch_youtube_video_analytics(
+        user_id=user["user_id"],
+        video_id=video_id,
+        channel_id=channel_id,
+        days=days,
         sb=supabase,
     )
 

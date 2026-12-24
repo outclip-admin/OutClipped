@@ -2,8 +2,8 @@
 
 **Branch Hierarchy:**
 - Baseline: `integration/phases-1-to-4` (`2e6746f`)
-- Parent Infrastructure Branch: `feature/social-oauth` (**Phase 1 — Completed locally, awaiting review**)
-  - Child Branch 1: `feature/youtube-oauth` (Phase 2 — Google OAuth 2.0 & YouTube Analytics API)
+- Parent Infrastructure Branch: `feature/social-oauth` (**Phase 1 — Committed & pushed at `cd672ed`**)
+  - Child Branch 1: `feature/youtube-oauth` (**Phase 2 — Implemented locally, awaiting review**)
   - Child Branch 2: `feature/instagram-oauth` (Phase 3 — Instagram Login OAuth, Reels Picker & Insights)
 
 ---
@@ -126,11 +126,21 @@ Implemented in `backend/services/social_token_crypto.py` using `cryptography.fer
 
 ## 7. Remaining Work for Subsequent Branches
 
-### Phase 2 — `feature/youtube-oauth` (Branched from `feature/social-oauth`)
-1. Google OAuth 2.0 authorization start (`POST /api/social/youtube/oauth/start` using `create_oauth_state_record` + PKCE) and callback (`GET /api/social/youtube/oauth/callback` using `consume_oauth_state_record` + `connect_social_account`).
-2. Google refresh callback (`POST https://oauth2.googleapis.com/token` with `grant_type=refresh_token`) plugged into `refresh_social_account_with_handler`.
-3. Authorized YouTube channel & Shorts listing + YouTube Analytics API integration.
-4. Frontend "Connect YouTube" OAuth modal UX and clean deprecation/migration path from legacy bio-code verification.
+### Phase 2 — `feature/youtube-oauth` (**Completed**)
+1. **Backend Service (`backend/services/youtube_oauth.py`):**
+   - Google OAuth 2.0 + PKCE (`S256`) initiation (`start_youtube_oauth_flow`), backend code exchange (`exchange_google_oauth_code`), owned channel discovery (`channels?mine=true`), and callback completion (`complete_youtube_oauth_callback`) with single-use CSRF `state`, private-beta allowlist re-check, 1-to-1 cross-user ownership conflict enforcement, and seamless in-place upgrade of legacy bio-verified channels.
+   - Google token refresh adapter (`google_token_refresh_callback` + `get_valid_youtube_access_token`) integrated with Phase 1's `refresh_social_account_with_handler`, automatic `invalid_grant` token wipe, and best-effort Google revocation (`revoke_google_token_best_effort`) on disconnect.
+   - Channel video picker (`fetch_connected_youtube_videos`): retrieves recent public, non-live uploads from the channel's uploads playlist and annotates `duration_seconds`, `duration_label`, and informational `is_short_candidate` (never silently hiding videos > 180s).
+   - Optional YouTube Analytics enrichment (`fetch_youtube_video_analytics`): fetches `views`, `estimatedMinutesWatched`, `averageViewDuration`, `averageViewPercentage`, `likes`, `comments`, `shares` when granted, degrading gracefully (`available: false`) without affecting clip submission, OCV, or public YouTube Data API metric sync.
+2. **Backend Routes (`backend/routers/social.py` & `backend/server.py`):**
+   - Authenticated: `POST /api/social/youtube/oauth/start`, `GET /api/social/youtube/videos`, `GET /api/social/youtube/analytics/{video_id}`.
+   - Public callback router (`social_oauth_callback_router`): `GET /api/social/youtube/oauth/callback` (strict CSRF `state` + allowlist validation, open-redirect-safe redirect to `FRONTEND_APP_URL` / `PRODUCTION_FRONTEND_ORIGIN`).
+   - Legacy bio-code verification endpoints remain fully operational as fallback.
+3. **Frontend Experience:**
+   - `frontend/src/components/social/ConnectYouTubeModal.jsx`: Clipster-style Google OAuth permission explanation modal with manual bio-code fallback link.
+   - `frontend/src/pages/SocialVerification.jsx`: Google OAuth as primary connect CTA, `OAUTH CONNECTED` / `RECONNECT REQUIRED` / `Upgrade to OAuth` controls, and OAuth callback banner handling.
+   - `frontend/src/components/campaigns/SubmitClipModal.jsx`: Optional recent uploads picker for OAuth-connected channels alongside the existing URL input.
+4. **Tests:** `tests/test_youtube_oauth.py` (5 end-to-end mocked tests) + full 13-file backend regression suite + frontend production build (`craco build`).
 
 ### Phase 3 — `feature/instagram-oauth` (Branched from `feature/social-oauth`)
 1. Instagram API with Instagram Login authorization start (`POST /api/social/instagram/oauth/start`) and callback (`GET /api/social/instagram/oauth/callback`: short-lived code exchange -> 60-day `ig_exchange_token` -> `/me` Creator/Business check -> `connect_social_account`).
