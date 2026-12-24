@@ -78,7 +78,8 @@ async def create_razorpay_order(
     fee_amt = float(
         campaign.get("platform_fee_amount")
         if campaign.get("platform_fee_amount") is not None
-        else round(bounty * 0.15, 2)
+        # done by freebuff: bounty_pool is the editor pool (85% of total); derive the 15% fee from it
+        else round(bounty * 0.15 / 0.85, 2)
     )
     total_payable = round(bounty + fee_amt, 2)
     amount_paise = int(round(total_payable * 100))

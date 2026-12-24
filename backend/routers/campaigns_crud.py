@@ -286,9 +286,11 @@ async def create_campaign(
             raise HTTPException(400, "Content Category is required")
         if payload.bounty_pool < 1000:
             raise HTTPException(400, "Campaign budget must be at least ₹1000")
-        bounty = float(payload.bounty_pool)
+        # done by freebuff: creator pays the total budget; 15% is the platform fee and the rest is the editor pool
+        budget_total = float(payload.bounty_pool)
         fee_pct = 15.0
-        fee_amt = round(bounty * (fee_pct / 100.0), 2)
+        fee_amt = round(budget_total * (fee_pct / 100.0), 2)
+        bounty = round(budget_total - fee_amt, 2)
         net_pool = bounty
         campaign = {
             "campaign_id": new_id("camp"),
@@ -316,6 +318,8 @@ async def create_campaign(
             "created_at": now_iso(),
             "escrow_funded": False
         }
+        if payload.thumbnail_url:
+            campaign["thumbnail_url"] = payload.thumbnail_url
 
         (await db_exec(sb.table("campaigns").insert(campaign)))
         enrich_campaign_ocv_metrics(campaign)
@@ -362,9 +366,11 @@ async def update_campaign(
         if payload.bounty_pool < 1000:
             raise HTTPException(400, "Campaign budget must be at least ₹1000")
 
-        bounty = float(payload.bounty_pool)
+        # done by freebuff: creator pays the total budget; 15% is the platform fee and the rest is the editor pool
+        budget_total = float(payload.bounty_pool)
         fee_pct = 15.0
-        fee_amt = round(bounty * (fee_pct / 100.0), 2)
+        fee_amt = round(budget_total * (fee_pct / 100.0), 2)
+        bounty = round(budget_total - fee_amt, 2)
         net_pool = bounty
 
         upd = {
@@ -388,6 +394,8 @@ async def update_campaign(
             "clip_guidelines": payload.clip_guidelines,
             "source_video_urls": payload.source_video_urls,
         }
+        if payload.thumbnail_url is not None:
+            upd["thumbnail_url"] = payload.thumbnail_url or None
 
         result = (await db_exec(sb.table("campaigns").update(upd).eq("campaign_id", campaign_id)))
         updated_camp = result.data[0] if hasattr(result, "data") else result.get("data")[0]
@@ -425,7 +433,9 @@ async def clone_campaign(
 
     bounty = float(orig.get("bounty_pool") or 1000.0)
     fee_pct = float(orig.get("platform_fee_percent") or 15.0)
-    fee_amt = round(bounty * (fee_pct / 100.0), 2)
+    # done by freebuff: keep the editor pool; the fee is the 15% share inside the creator's total budget
+    gross_budget = bounty / (1.0 - fee_pct / 100.0) if fee_pct < 100.0 else bounty
+    fee_amt = round(gross_budget - bounty, 2)
     cloned = {
         "campaign_id": new_id("camp"),
         "creator_id": user["user_id"],
@@ -452,6 +462,8 @@ async def clone_campaign(
         "created_at": now_iso(),
         "escrow_funded": False,
     }
+    if orig.get("thumbnail_url"):
+        cloned["thumbnail_url"] = orig.get("thumbnail_url")
     try:
         (await db_exec(sb.table("campaigns").insert(cloned)))
     except Exception as e:

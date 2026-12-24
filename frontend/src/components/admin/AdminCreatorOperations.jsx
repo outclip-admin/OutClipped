@@ -54,7 +54,8 @@ export const AdminCreatorOperations = ({
                 <tbody>
                   {fundingQueue.map((c) => {
                     const bounty = Number(c.bounty_pool || 0);
-                    const fee = Number(c.platform_fee_amount ?? bounty * 0.15);
+                    // done by freebuff: bounty is the editor pool; 15% fee is derived from the total budget
+                    const fee = Number(c.platform_fee_amount != null ? c.platform_fee_amount : (bounty * 0.15) / 0.85);
                     const totalPayable = bounty + fee;
                     const utr = c.payment_utr || c.funding_reference || "—";
                     const submittedAt = c.funding_submitted_at || c.created_at;

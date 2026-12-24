@@ -157,35 +157,59 @@ from services.settlement import (
 )
 
 # ---------------- Storage (Async via httpx) ----------------
-_storage_key: Optional[str] = None
+# done by freebuff: use Supabase Storage (same project, service key) for file uploads.
+# Reason: the old Emergent object store needs EMERGENT_LLM_KEY, which this project does not have,
+# so every upload failed with "EMERGENT_LLM_KEY missing" (HTTP 500).
+STORAGE_BUCKET = os.environ.get("SUPABASE_STORAGE_BUCKET", APP_NAME)
+_storage_bucket_ready = False
+
+
+def _storage_headers() -> dict:
+    return {"apikey": SUPABASE_SERVICE_KEY, "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}"}
+
 
 async def init_storage() -> str:
-    global _storage_key
-    if _storage_key:
-        return _storage_key
-    if not EMERGENT_KEY:
-        raise RuntimeError("EMERGENT_LLM_KEY missing")
+    # done by freebuff: make sure the private bucket exists (created once, then cached).
+    global _storage_bucket_ready
+    if _storage_bucket_ready:
+        return STORAGE_BUCKET
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_KEY})
-        resp.raise_for_status()
-        _storage_key = resp.json()["storage_key"]
-        return _storage_key
+        head = await client.get(
+            f"{SUPABASE_URL}/storage/v1/bucket/{STORAGE_BUCKET}",
+            headers=_storage_headers(),
+        )
+        if head.status_code != 200:
+            resp = await client.post(
+                f"{SUPABASE_URL}/storage/v1/bucket",
+                headers={**_storage_headers(), "Content-Type": "application/json"},
+                json={"id": STORAGE_BUCKET, "name": STORAGE_BUCKET, "public": False},
+            )
+            # 400/409 means another worker created it first.
+            if resp.status_code not in (200, 201, 400, 409):
+                resp.raise_for_status()
+    _storage_bucket_ready = True
+    return STORAGE_BUCKET
 
 async def put_object(path: str, data: bytes, content_type: str) -> dict:
-    key = await init_storage()
+    # done by freebuff: upload to Supabase Storage instead of the Emergent object store.
+    bucket = await init_storage()
     async with httpx.AsyncClient(timeout=120.0) as client:
-        resp = await client.put(
-            f"{STORAGE_URL}/objects/{path}",
-            headers={"X-Storage-Key": key, "Content-Type": content_type},
-            content=data
+        resp = await client.post(
+            f"{SUPABASE_URL}/storage/v1/object/{bucket}/{path}",
+            headers={**_storage_headers(), "Content-Type": content_type, "x-upsert": "true"},
+            content=data,
         )
         resp.raise_for_status()
-        return resp.json()
+        return {"path": path, "size": len(data)}
 
 async def get_object(path: str):
-    key = await init_storage()
+    # done by freebuff: read from Supabase Storage instead of the Emergent object store.
+    bucket = await init_storage()
     async with httpx.AsyncClient(timeout=60.0) as client:
-        resp = await client.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key})
+        resp = await client.get(
+            f"{SUPABASE_URL}/storage/v1/object/{bucket}/{path}",
+            headers=_storage_headers(),
+        )
         resp.raise_for_status()
         return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
 
@@ -985,6 +1009,7 @@ class CreateCampaignIn(BaseModel):
     allowed_platforms: List[str] = ["YOUTUBE_SHORTS", "TIKTOK", "INSTAGRAM_REELS"]
     brief: Optional[dict] = None
     assets: Optional[dict] = None
+    thumbnail_url: Optional[str] = Field(None, max_length=1000)
     editor_pool_pct: float = Field(60.0, ge=0.0, le=100.0)
     performance_pool_pct: float = Field(30.0, ge=0.0, le=100.0)
     bonus_pool_pct: float = Field(10.0, ge=0.0, le=100.0)

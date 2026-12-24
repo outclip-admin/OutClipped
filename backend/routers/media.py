@@ -66,18 +66,23 @@ async def upload_file(
         raise HTTPException(400, "File too large (max 8MB)")
     path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.{ext}"
     result = await _put_object(path, data, safe_type)
-    (await db_exec(_db().table("files").insert(
-        {
-            "file_id": new_id("file"),
-            "owner_id": user["user_id"],
-            "storage_path": result["path"],
-            "original_filename": file.filename,
-            "content_type": safe_type,
-            "size": result["size"],
-            "is_deleted": False,
-            "created_at": now_iso(),
-        }
-    )))
+    # done by freebuff: the file is already stored, so a missing `files` table must not fail the upload.
+    # Apply backend/migrations/fix_media_upload.sql to restore the metadata row.
+    try:
+        (await db_exec(_db().table("files").insert(
+            {
+                "file_id": new_id("file"),
+                "owner_id": user["user_id"],
+                "storage_path": result["path"],
+                "original_filename": file.filename,
+                "content_type": safe_type,
+                "size": result["size"],
+                "is_deleted": False,
+                "created_at": now_iso(),
+            }
+        )))
+    except Exception as row_err:
+        logger.warning(f"Upload metadata row not saved (files table): {type(row_err).__name__}: {str(row_err)[:200]}")
     return {"path": result["path"], "size": result["size"]}
 
 

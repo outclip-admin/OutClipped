@@ -354,7 +354,8 @@ async def admin_funding_queue(
     await require_role(user, "ADMIN")
     resp = (
         supabase.table("campaigns")
-        .select("campaign_id,title,creator_id,bounty_pool,escrow_order_id,created_at,status")
+        # done by freebuff: include fee and UTR fields so the admin queue shows the correct payable total
+        .select("campaign_id,title,creator_id,bounty_pool,platform_fee_amount,payment_utr,funding_submitted_at,escrow_order_id,created_at,status")
         .eq("status", "AWAITING_FUNDING")
         .execute()
     )
@@ -375,7 +376,11 @@ async def admin_funding_queue(
             "creator_id": c.get("creator_id"),
             "creator_name": creator_name,
             "bounty_pool": c.get("bounty_pool"),
-            "funding_reference": c.get("escrow_order_id"),
+            "platform_fee_amount": c.get("platform_fee_amount"),
+            "payment_utr": c.get("payment_utr"),
+            "funding_submitted_at": c.get("funding_submitted_at"),
+            # done by freebuff: keep the finance reference when no UPI UTR exists yet
+            "funding_reference": c.get("payment_utr") or c.get("escrow_order_id"),
             "created_at": c.get("created_at"),
             "funding_status": c.get("status"),
         })
@@ -409,7 +414,12 @@ async def admin_funding_decision(
             raise HTTPException(400, "Campaign is already funded and active")
 
         bounty = float(campaign.get("bounty_pool") or 0.0)
-        fee_amt = float(campaign.get("platform_fee_amount") or (bounty * 0.15))
+        # done by freebuff: bounty_pool is the editor pool; the 15% fee is the rest of the creator's budget
+        fee_amt = float(
+            campaign.get("platform_fee_amount")
+            if campaign.get("platform_fee_amount") is not None
+            else round(bounty * 0.15 / 0.85, 2)
+        )
         total_payable = bounty + fee_amt
         utr = (campaign.get("payment_utr") or campaign.get("funding_reference") or "").strip()
 
@@ -727,8 +737,13 @@ async def admin_approve_deposit(
         raise HTTPException(400, "Campaign is not pending payment")
         
     bounty = float(campaign.get("bounty_pool") or 0.0)
-    fee_pct = 15.0
-    fee_amt = round(bounty * (fee_pct / 100.0), 2)
+    fee_pct = float(campaign.get("platform_fee_percent") or 15.0)
+    # done by freebuff: bounty_pool is the editor pool; use the stored fee or the 15/85 split
+    fee_amt = float(
+        campaign.get("platform_fee_amount")
+        if campaign.get("platform_fee_amount") is not None
+        else round(bounty * fee_pct / (100.0 - fee_pct), 2)
+    )
     
     now = datetime.now(timezone.utc)
     from datetime import timedelta
@@ -758,7 +773,8 @@ async def admin_approve_deposit(
         "campaign_id": payload.campaign_id,
         "creator_id": campaign["creator_id"],
         "payment_status": "Paid",
-        "campaign_amount": bounty,
+        # done by freebuff: campaign_amount is the creator's total budget (editor pool + platform fee)
+        "campaign_amount": round(bounty + fee_amt, 2),
         "platform_fee": fee_amt,
         "total_paid": round(bounty + fee_amt, 2),
         "currency": "INR",
