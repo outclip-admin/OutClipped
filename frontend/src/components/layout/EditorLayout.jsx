@@ -204,6 +204,8 @@ export const EditorLayout = ({ children }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
+  // done by freebuff: promo card starts as a small bar, opens on click
+  const [promoExpanded, setPromoExpanded] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const [showOcvCalc, setShowOcvCalc] = useState(false);
   const [balanceInr, setBalanceInr] = useState(0);
@@ -365,13 +367,15 @@ export const EditorLayout = ({ children }) => {
           {/* Footer Controls */}
           <div className="ed-sidebar-footer">
             {!collapsed && (
-              <button
-                type="button"
-                className="ed-promo-card"
-                onClick={() => setShowHowItWorks(true)}
-                data-testid="how-it-works-card"
-              >
-                <div className="ed-promo-banner">
+              <div className={`ed-promo ${promoExpanded ? "expanded" : ""}`}>
+                {promoExpanded && (
+                  <button
+                    type="button"
+                    className="ed-promo-card"
+                    onClick={() => setShowHowItWorks(true)}
+                    data-testid="how-it-works-card"
+                  >
+                    <div className="ed-promo-banner">
                   <div className="relative z-10 flex items-center gap-2 font-extrabold text-[13px] tracking-wide">
                     <ClapperMark width={18} height={19.5} />
                     <span>OUTCLIPPED</span>
@@ -380,11 +384,24 @@ export const EditorLayout = ({ children }) => {
                     The Performance-Based Clipper Network
                   </span>
                 </div>
-                <span className="flex flex-col gap-1 min-w-0">
-                  <span className="ed-promo-title">See how OutClipped works</span>
-                  <span className="ed-promo-sub">From campaign to payout in 3 steps</span>
-                </span>
-              </button>
+                    <span className="flex flex-col gap-1 min-w-0">
+                      <span className="ed-promo-title">See how OutClipped works</span>
+                      <span className="ed-promo-sub">From campaign to payout in 3 steps</span>
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ed-promo-toggle"
+                  onClick={() => setPromoExpanded((v) => !v)}
+                  aria-expanded={promoExpanded}
+                  aria-label={promoExpanded ? "Hide how OutClipped works" : "Show how OutClipped works"}
+                  data-testid="how-it-works-toggle"
+                >
+                  <span>See how OutClipped works</span>
+                  <ChevronZipIcon rotated={!promoExpanded} />
+                </button>
+              </div>
             )}
 
             <div className="ed-footer-list">

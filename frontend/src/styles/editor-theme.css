@@ -340,6 +340,44 @@
   color: var(--ed-muted);
 }
 
+/* Collapsible promo: small bar by default, opens on click (done by freebuff) */
+.editor-portal .ed-promo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.editor-portal .ed-promo-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--ed-surface);
+  border: 1px solid var(--ed-border);
+  color: var(--ed-text);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.15s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.editor-portal .ed-promo-toggle:hover {
+  background: var(--ed-surface-hover);
+  border-color: var(--ed-border-hover);
+}
+
+.editor-portal .ed-promo-toggle span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Footer List (Invite & Dark Mode) */
 .editor-portal .ed-footer-list {
   display: flex;
@@ -1626,6 +1664,10 @@
     width: 100%;
   }
 
+  .editor-portal .ed-celebrate-card {
+    padding: 22px 18px 18px;
+  }
+
   .editor-portal .ed-featured-card {
     flex-direction: column;
   }
@@ -1633,5 +1675,129 @@
   .editor-portal .ed-featured-cover {
     width: 100%;
     height: 200px;
+  }
+}
+
+/* ── Setup Complete Celebration (done by freebuff) ─────────────────────────── */
+.editor-portal .ed-celebrate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(4px);
+  animation: ed-celebrate-fade 0.2s ease-out;
+}
+
+.editor-portal .ed-celebrate-card {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 24px 22px;
+  border-radius: 18px;
+  background: var(--ed-surface);
+  border: 1px solid var(--ed-border);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  text-align: center;
+  animation: ed-celebrate-pop 0.42s cubic-bezier(0.22, 1.2, 0.4, 1);
+}
+
+.editor-portal .ed-celebrate-badge {
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ed-success-soft);
+  color: var(--ed-success);
+  box-shadow: 0 0 0 8px rgba(61, 220, 151, 0.08);
+  animation: ed-celebrate-badge 0.5s cubic-bezier(0.22, 1.4, 0.4, 1) 0.12s both;
+}
+
+.editor-portal .ed-celebrate-badge svg {
+  width: 26px;
+  height: 26px;
+}
+
+.editor-portal .ed-celebrate-confetti {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.editor-portal .ed-confetti-piece {
+  position: absolute;
+  top: -14px;
+  width: 6px;
+  height: 11px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: ed-confetti-fall 1.7s ease-in forwards;
+}
+
+@keyframes ed-celebrate-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ed-celebrate-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.86) translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes ed-celebrate-badge {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  70% {
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes ed-confetti-fall {
+  0% {
+    opacity: 1;
+    transform: translateY(0) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(240px) rotate(220deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .editor-portal .ed-celebrate-overlay,
+  .editor-portal .ed-celebrate-card,
+  .editor-portal .ed-celebrate-badge {
+    animation: none;
+  }
+
+  .editor-portal .ed-confetti-piece {
+    display: none;
   }
 }

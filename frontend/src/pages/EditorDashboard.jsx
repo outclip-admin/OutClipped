@@ -11,6 +11,20 @@ import {
 } from "@/lib/api";
 
 const BOOKMARKS_KEY = "outclipped_editor_bookmarks";
+// done by freebuff: setup-complete celebration shows once per browser
+const CELEBRATED_KEY = "outclipped_editor_setup_celebrated";
+const CONFETTI = [
+  { left: 8, delay: 0, color: "#4c6ef5", rot: 15 },
+  { left: 16, delay: 0.15, color: "#3ddc97", rot: -20 },
+  { left: 25, delay: 0.05, color: "#7c9cff", rot: 30 },
+  { left: 34, delay: 0.3, color: "#ffc94d", rot: -12 },
+  { left: 43, delay: 0.1, color: "#4c6ef5", rot: 22 },
+  { left: 52, delay: 0.25, color: "#ff949d", rot: -28 },
+  { left: 61, delay: 0.02, color: "#3ddc97", rot: 18 },
+  { left: 70, delay: 0.2, color: "#7c9cff", rot: -16 },
+  { left: 79, delay: 0.08, color: "#4c6ef5", rot: 26 },
+  { left: 88, delay: 0.28, color: "#ffc94d", rot: -22 },
+];
 const CATEGORY_TABS = ["All", "Music", "Clipping", "Logo", "UGC"];
 const NICHE_OPTIONS = [
   "Talking-Head",
@@ -227,6 +241,8 @@ export default function EditorDashboard() {
   const [sortBy, setSortBy] = useState("popular");
   const [featuredPage, setFeaturedPage] = useState(0);
 
+  const [showCelebration, setShowCelebration] = useState(false);
+
   const [showNichesModal, setShowNichesModal] = useState(false);
   const [selectedNiches, setSelectedNiches] = useState([]);
   const [savingNiches, setSavingNiches] = useState(false);
@@ -360,6 +376,26 @@ export default function EditorDashboard() {
 
   const doneCount = steps.filter((s) => s.done).length;
   const firstIncompleteIdx = steps.findIndex((s) => !s.done);
+
+  // done by freebuff: show a short celebration when all setup steps are done
+  useEffect(() => {
+    if (loading || error || doneCount !== 4) return;
+    let seen = null;
+    try {
+      seen = localStorage.getItem(CELEBRATED_KEY);
+    } catch {}
+    if (seen === "1") return;
+    setShowCelebration(true);
+    try {
+      localStorage.setItem(CELEBRATED_KEY, "1");
+    } catch {}
+  }, [loading, error, doneCount]);
+
+  useEffect(() => {
+    if (!showCelebration) return undefined;
+    const timer = setTimeout(() => setShowCelebration(false), 6000);
+    return () => clearTimeout(timer);
+  }, [showCelebration]);
 
   const saveNiches = async () => {
     setSavingNiches(true);
@@ -844,6 +880,55 @@ export default function EditorDashboard() {
           </div>
         )}
       </section>
+
+      {/* Setup complete celebration (done by freebuff) */}
+      {showCelebration && (
+        <div
+          className="ed-celebrate-overlay"
+          onClick={() => setShowCelebration(false)}
+          data-testid="setup-complete-popup"
+        >
+          <div
+            className="ed-celebrate-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Setup complete"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ed-celebrate-confetti" aria-hidden="true">
+              {CONFETTI.map((piece, i) => (
+                <span
+                  key={i}
+                  className="ed-confetti-piece"
+                  style={{
+                    left: `${piece.left}%`,
+                    background: piece.color,
+                    animationDelay: `${piece.delay}s`,
+                    transform: `rotate(${piece.rot}deg)`,
+                  }}
+                />
+              ))}
+            </div>
+            <span className="ed-celebrate-badge">
+              <CheckZipIcon />
+            </span>
+            <h2 className="text-[18px] leading-[26px] font-bold" style={{ color: "var(--ed-text)" }}>
+              You&apos;re all set!
+            </h2>
+            <p className="text-[13px] leading-[19px]" style={{ color: "var(--ed-muted)" }}>
+              All 4 setup steps are complete. Pick a campaign and start earning from your clips.
+            </p>
+            <button
+              type="button"
+              className="ed-btn-cobalt w-full"
+              onClick={() => setShowCelebration(false)}
+              data-testid="setup-complete-close"
+            >
+              Start earning
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Pick Niches Modal */}
       {showNichesModal && (
