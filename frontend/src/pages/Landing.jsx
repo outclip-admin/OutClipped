@@ -310,9 +310,7 @@ export default function Landing() {
             <button type="button" className="oc-btn oc-btn-line" onClick={handleContactOrCall}>
               Book a call
             </button>
-            <button type="button" className="oc-btn oc-btn-lime" onClick={handleCreateCampaign}>
-              Launch a campaign
-            </button>
+            {/* top-right "Launch a campaign" button removed done by freebuff */}
           </div>
         </nav>
 
