@@ -19,6 +19,7 @@ import CampaignSettlementDashboard from "@/pages/CampaignSettlementDashboard";
 import AdminWithdrawals from "@/pages/AdminWithdrawals";
 import Talent from "@/pages/Talent";
 import Earnings from "@/pages/Earnings";
+import EditorMyCampaigns from "@/pages/EditorMyCampaigns";
 import CreatorApply from "@/pages/CreatorApply";
 import Onboarding from "@/pages/Onboarding";
 import SocialVerification from "@/pages/SocialVerification";
@@ -69,6 +70,7 @@ function Router() {
       <Route path="/app/resources"     element={<Protected><AppLayout><Resources /></AppLayout></Protected>} />
       <Route path="/app/talent"        element={<Protected role="CREATOR"><AppLayout><Talent /></AppLayout></Protected>} />
       <Route path="/app/earnings"      element={<Protected role="EDITOR"><AppLayout><Earnings /></AppLayout></Protected>} />
+      <Route path="/app/my-campaigns"  element={<Protected role="EDITOR"><AppLayout><EditorMyCampaigns /></AppLayout></Protected>} />
       <Route path="/app/profile"       element={<Protected><AppLayout><Profile /></AppLayout></Protected>} />
       <Route path="/app/contact"       element={<Protected><AppLayout><ContactUs /></AppLayout></Protected>} />
       <Route path="/app/social-verification" element={<Protected><AppLayout><SocialVerification /></AppLayout></Protected>} />

@@ -1,7 +1,7 @@
 import React from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import EditorDashboard from "@/pages/Dashboard";
+import EditorDashboard from "@/pages/EditorDashboard";
 import CreatorDashboard from "@/pages/CreatorDashboard";
 
 export default function DashboardRouter() {

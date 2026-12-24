@@ -13,7 +13,7 @@ import {
   openGoogleLoginPopup
 } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { ArrowLeft, Upload, Youtube, Check, AlertCircle } from "lucide-react";
+import { ArrowLeft, Upload, Youtube, Check, AlertCircle, Play, ChevronRight } from "lucide-react";
 import CelebrationAnimation from "@/components/CelebrationAnimation";
 import AuthModal from "@/components/AuthModal";
 import { SubmitClipModal } from "@/components/campaigns/SubmitClipModal";
@@ -314,6 +314,380 @@ export default function CampaignDetail() {
       setBusy(false);
     }
   };
+
+  const leftInr = Math.max(0, Math.round(Number(c.bounty_pool || 0) * (1 - Math.min(100, Math.max(0, progressPct)) / 100)));
+  const coverMatch = (c.source_video_urls || []).map((u) => String(u || "").match(/(?:shorts\/|v=|\/vi\/|youtu\.be\/|embed\/)([a-zA-Z0-9_-]{11})/)).find(Boolean);
+  const coverThumb = c.thumbnail_url || (coverMatch ? `https://i.ytimg.com/vi/${coverMatch[1]}/hqdefault.jpg` : null);
+
+  if (isEditor) {
+    return (
+      <div className="space-y-6" data-testid="campaign-detail">
+        {/* Top Breadcrumb & Primary Action */}
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <button
+            type="button"
+            onClick={() => navigate("/app/dashboard")}
+            className="inline-flex items-center gap-1.5 text-[13px] font-medium"
+            style={{ color: "var(--ed-muted)", background: "none", border: "none", cursor: "pointer" }}
+            data-testid="back-btn"
+          >
+            <ArrowLeft size={15} />
+            <span>Back to Discover</span>
+          </button>
+
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {verifiedChannels.length > 0 && (
+              <span className="ed-chip ed-chip-success" data-testid="verified-yt-indicator">
+                <Check size={11} strokeWidth={3} />
+                {verifiedChannels.length} Verified YouTube Channel{verifiedChannels.length > 1 ? "s" : ""}
+              </span>
+            )}
+            {acceptingClips && !joined && (
+              <button
+                type="button"
+                onClick={handleJoinClick}
+                disabled={busy}
+                className="ed-btn-cobalt"
+                data-testid="header-join-btn"
+              >
+                {busy ? "Joining…" : "Join campaign"}
+              </button>
+            )}
+            {joined && acceptingClips && (
+              <button
+                type="button"
+                onClick={() => setShowSubmit(true)}
+                className="ed-btn-cobalt"
+                data-testid="submit-clip-btn"
+              >
+                <Upload size={14} />
+                <span>Submit Clip</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {actionError && (
+          <div
+            className="p-3.5 rounded-xl text-xs flex items-center justify-between gap-3"
+            style={{ background: "var(--ed-danger-soft)", color: "var(--ed-danger)", border: "1px solid var(--ed-danger)" }}
+            data-testid="campaign-action-error"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle size={15} className="shrink-0" />
+              <span>{actionError}</span>
+            </div>
+            <button type="button" onClick={() => setActionError("")} className="underline font-medium shrink-0">
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Hero + Editor Status Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div
+            className="lg:col-span-2 ed-card relative isolate overflow-hidden flex flex-col sm:flex-row gap-5"
+            style={coverThumb ? { color: "#ffffff" } : undefined}
+          >
+            {coverThumb && (
+              <div className="ed-featured-ambient" aria-hidden="true">
+                <img src={coverThumb} alt="" className="ed-featured-ambient-img" />
+                <div className="ed-featured-ambient-overlay" />
+              </div>
+            )}
+            <div
+              className="w-full sm:w-48 h-48 rounded-[16px] overflow-hidden relative shrink-0 flex items-center justify-center"
+              style={{
+                background: coverThumb
+                  ? "var(--ed-cover-bg)"
+                  : "linear-gradient(145deg, var(--ed-cobalt-deep) 0%, var(--ed-cobalt) 55%, var(--ed-cobalt-light) 100%)",
+                border: coverThumb ? "1px solid rgba(255,255,255,0.12)" : "1px solid var(--ed-border)",
+                boxShadow: "0 6px 6px 0 #14141426",
+              }}
+            >
+              {coverThumb ? (
+                <>
+                  <img src={coverThumb} alt={c.title} className="w-full h-full object-cover" />
+                  <div className="ed-play-overlay">
+                    <span className="ed-play-btn w-12 h-12">
+                      <Play size={17} fill="currentColor" style={{ marginLeft: 2 }} />
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <Youtube size={42} color="#fff" style={{ opacity: 0.9 }} />
+              )}
+            </div>
+
+            <div className="flex-1 min-w-0 flex flex-col justify-between gap-4 relative z-10">
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className={`ed-chip ${c.status === "ACTIVE" ? "ed-chip-cobalt" : c.status === "COMPLETED" ? "ed-chip-success" : "ed-chip-muted"}`}>
+                    {c.status.replace("_", " ")}
+                  </span>
+                  <span
+                    className="ed-chip ed-chip-muted"
+                    style={coverThumb ? { background: "rgba(255,255,255,0.12)", color: "#ffffff", borderColor: "rgba(255,255,255,0.18)" } : undefined}
+                  >
+                    {c.content_type}
+                  </span>
+                </div>
+                <h1 className="text-[24px] font-bold leading-tight break-words">{c.title}</h1>
+                {c.creator?.name && (
+                  <p className="text-[12.5px]" style={{ color: coverThumb ? "var(--ed-on-media-subtle)" : "var(--ed-muted)" }}>
+                    by {c.creator.name}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <p className="text-[10.5px]" style={{ color: coverThumb ? "var(--ed-on-media-subtle)" : "var(--ed-muted)" }}>Bounty Pool</p>
+                    <p className="text-[16px] font-bold">₹{fmt(c.bounty_pool)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10.5px]" style={{ color: coverThumb ? "var(--ed-on-media-subtle)" : "var(--ed-muted)" }}>Target Rate</p>
+                    <p className="text-[16px] font-bold">₹{Number(c.ocv_value || 0.1).toFixed(2)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10.5px]" style={{ color: coverThumb ? "var(--ed-on-media-subtle)" : "var(--ed-muted)" }}>Editors</p>
+                    <p className="text-[16px] font-bold">{c.participant_count ?? 0}</p>
+                  </div>
+                  <div data-testid="campaign-ocv">
+                    <p className="text-[10.5px]" style={{ color: coverThumb ? "var(--ed-on-media-subtle)" : "var(--ed-muted)" }}>Campaign OCV</p>
+                    <p className="text-[16px] font-bold">{fmtOcv(campaignOcv)}</p>
+                  </div>
+                </div>
+
+                <div className={coverThumb ? "ed-progress-track on-media" : "ed-progress-track"}>
+                  <div className="ed-progress-fill" style={{ width: `${Math.max(progressPct, 3)}%` }} />
+                </div>
+
+                <div className="flex items-center justify-between text-[12px]" style={{ color: coverThumb ? "var(--ed-on-media-subtle)" : "var(--ed-muted)" }}>
+                  <span>₹{fmt(leftInr)} left</span>
+                  <span>{fmt(campaignOcv)} / {fmt(targetOcv)} OCV ({progressPct.toFixed(0)}%)</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Status Card */}
+          <div className="ed-card flex flex-col justify-between gap-4" data-testid={joined && myPart ? "my-status" : undefined}>
+            {joined && myPart ? (
+              <>
+                <div className="space-y-1">
+                  <span className="ed-chip ed-chip-success">Joined</span>
+                  <div className="flex items-baseline justify-between pt-2">
+                    <p className="text-[12.5px]" style={{ color: "var(--ed-muted)" }}>Your Rank</p>
+                    <p className="text-[28px] font-bold">{myPart.rank ? `#${myPart.rank}` : "—"}</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-xl" style={{ background: "var(--ed-elevated)" }}>
+                    <p className="text-[10.5px]" style={{ color: "var(--ed-muted)" }}>Your OCV</p>
+                    <p className="text-[15px] font-bold mt-0.5">{fmtOcv(myPart.total_ocv)}</p>
+                  </div>
+                  <div className="p-3 rounded-xl" style={{ background: "var(--ed-elevated)" }}>
+                    <p className="text-[10.5px]" style={{ color: "var(--ed-muted)" }}>Projected</p>
+                    <p className="text-[15px] font-bold mt-0.5" style={{ color: "var(--ed-cobalt-light)" }}>
+                      ₹{fmt(myPart.projected_payout_inr ?? myPart.projected_payout ?? 0)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  {acceptingClips && (
+                    <button type="button" onClick={() => setShowSubmit(true)} className="ed-btn-cobalt w-full">
+                      <Upload size={14} /> Submit YouTube Short
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/app/campaigns/${id}/submissions`)}
+                    className="ed-btn-ghost w-full"
+                  >
+                    View Submissions <ChevronRight size={14} />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <h3 className="text-[15px] font-bold">Ready to clip this drop?</h3>
+                  <p className="text-[12.5px] leading-relaxed" style={{ color: "var(--ed-muted)" }}>
+                    Connect your verified YouTube channel, upload punchy vertical Shorts, and earn your share of the ₹{fmt(c.bounty_pool)} bounty pool based on verified OCV.
+                  </p>
+                </div>
+                {acceptingClips && (
+                  <button
+                    type="button"
+                    onClick={handleJoinClick}
+                    disabled={busy}
+                    className="ed-btn-cobalt w-full"
+                  >
+                    {busy ? "Joining…" : "Join campaign"}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Underline Tabs */}
+        <div className="ed-cat-tabs border-b" style={{ borderColor: "var(--ed-border)" }}>
+          {["OVERVIEW", "BRIEF", "ASSETS", "LEADERBOARD", "SUBMISSIONS"].map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => (t === "SUBMISSIONS" ? navigate(`/app/campaigns/${id}/submissions`) : setTab(t))}
+              className={`ed-cat-tab ${tab === t ? "active" : ""}`}
+              style={{ paddingBottom: 12 }}
+              data-testid={`tab-${t}`}
+            >
+              {t.charAt(0) + t.slice(1).toLowerCase()}
+            </button>
+          ))}
+        </div>
+
+        {tab === "LEADERBOARD" && (
+          <div className="ed-card" data-testid="campaign-leaderboard">
+            {lb.length === 0 ? (
+              <p className="text-xs text-center py-8" style={{ color: "var(--ed-muted)" }}>
+                No submissions yet — be the first to climb.
+              </p>
+            ) : (
+              <ol className="space-y-2.5">
+                {lb.map((r, idx) => {
+                  const isMe = r.editor?.user_id === user?.user_id;
+                  const hasRank = Number.isInteger(r.rank) && r.rank > 0;
+                  const ch = r.yt_channel || {};
+                  const cleanHandle = (ch.handle || "").replace(/^@+/, "");
+                  const payoutVal = r.payout_amount ?? r.projected_payout_inr ?? r.projected_payout ?? 0;
+                  return (
+                    <li
+                      key={r.editor?.user_id || r.participation_id || idx}
+                      className="p-3.5 rounded-xl flex items-center gap-3.5 flex-wrap sm:flex-nowrap"
+                      style={{
+                        background: isMe ? "rgba(76, 110, 245, 0.12)" : "var(--ed-elevated)",
+                        border: `1px solid ${isMe ? "var(--ed-cobalt)" : "var(--ed-border)"}`,
+                      }}
+                      data-testid={`lb-row-${hasRank ? r.rank : `unranked-${idx}`}`}
+                    >
+                      <span className="text-[15px] font-bold w-8 shrink-0">{hasRank ? `#${r.rank}` : "—"}</span>
+                      <img
+                        src={r.editor?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${r.editor?.name}`}
+                        alt=""
+                        className="w-9 h-9 rounded-full shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13.5px] font-semibold truncate">
+                          {r.editor?.name} {isMe && <span style={{ color: "var(--ed-cobalt-light)" }}>(You)</span>}
+                        </p>
+                        <p className="text-[11.5px]" style={{ color: "var(--ed-muted)" }}>
+                          {r.clips_submitted} clips {cleanHandle ? `· @${cleanHandle}` : ""}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="text-[14.5px] font-bold">₹{fmt(payoutVal)}</p>
+                        <p className="text-[11px]" style={{ color: "var(--ed-muted)" }}>
+                          {fmtOcv(r.total_ocv)} OCV · {Number(r.reward_share_pct ?? 0).toFixed(1)}%
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+        )}
+
+        {tab === "OVERVIEW" && (
+          <div className="ed-card space-y-5">
+            <div>
+              <h3 className="text-[14px] font-semibold">Description</h3>
+              <p className="text-[13.5px] whitespace-pre-wrap leading-relaxed mt-2" style={{ color: "var(--ed-muted)" }}>
+                {c.description || "—"}
+              </p>
+            </div>
+            {c.clip_guidelines && (
+              <div className="pt-4 border-t" style={{ borderColor: "var(--ed-border)" }}>
+                <h3 className="text-[14px] font-semibold">Clip guidelines</h3>
+                <p className="text-[13.5px] whitespace-pre-wrap leading-relaxed mt-2" style={{ color: "var(--ed-muted)" }}>
+                  {c.clip_guidelines}
+                </p>
+              </div>
+            )}
+            <div className="grid sm:grid-cols-3 gap-3 pt-4 border-t" style={{ borderColor: "var(--ed-border)" }}>
+              <div>
+                <p className="text-[11px]" style={{ color: "var(--ed-muted)" }}>Start Date</p>
+                <p className="text-[13.5px] font-semibold mt-0.5">{(c.start_date || "").slice(0, 10) || "Live"}</p>
+              </div>
+              <div>
+                <p className="text-[11px]" style={{ color: "var(--ed-muted)" }}>Daily Limit</p>
+                <p className="text-[13.5px] font-semibold mt-0.5">10 Clips / Day</p>
+              </div>
+              <div>
+                <p className="text-[11px]" style={{ color: "var(--ed-muted)" }}>Lock Window</p>
+                <p className="text-[13.5px] font-semibold mt-0.5">{c.min_duration_days || 7} days</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === "BRIEF" && <BriefView brief={c.brief || {}} clipGuidelines={c.clip_guidelines} />}
+        {tab === "ASSETS" && <AssetsView assets={c.assets || {}} sourceUrls={c.source_video_urls || []} />}
+
+        {showSubmit && (
+          <SubmitClipModal
+            campaign={c}
+            onClose={() => setShowSubmit(false)}
+            onDone={async () => {
+              setShowSubmit(false);
+              setCelebrationMsg({
+                title: "Clip Submitted Successfully! 🎉",
+                subtitle: "Your clip is live in the campaign. Track your views and climb the leaderboard!",
+              });
+              setShowCelebration(true);
+              await refresh(true, false);
+            }}
+          />
+        )}
+        {showJoin && (
+          <JoinModal
+            channels={verifiedChannels}
+            busy={busy}
+            error={joinError}
+            onClose={() => { setShowJoin(false); setJoinError(""); }}
+            onJoin={handleJoin}
+            onManageChannels={() => { setShowJoin(false); navigate("/app/social-verification"); }}
+          />
+        )}
+        {showVerifyPrompt && (
+          <VerifyPromptModal
+            onClose={() => setShowVerifyPrompt(false)}
+            onGoVerify={() => navigate("/app/social-verification")}
+          />
+        )}
+        <CelebrationAnimation
+          isOpen={showCelebration}
+          onClose={() => setShowCelebration(false)}
+          title={celebrationMsg.title}
+          subtitle={celebrationMsg.subtitle}
+        />
+        {toast && (
+          <div
+            className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl text-xs font-semibold"
+            style={{ background: "var(--ed-cobalt)", color: "#fff" }}
+            data-testid="toast"
+          >
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div data-testid="campaign-detail" className="w-full max-w-full overflow-hidden">

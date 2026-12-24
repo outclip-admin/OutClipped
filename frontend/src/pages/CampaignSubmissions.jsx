@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
 import { getCampaign, listClips, lbCampaign, syncCampaignMetrics, deleteClip } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { ArrowLeft, RefreshCw, AlertCircle } from "lucide-react";
+import { ArrowLeft, RefreshCw, AlertCircle, ExternalLink, Trash2, Youtube } from "lucide-react";
 import CelebrationAnimation from "@/components/CelebrationAnimation";
 import { SubmitClipModal } from "@/components/campaigns/SubmitClipModal";
 import { SubmissionClipCards } from "@/components/campaigns/SubmissionClipCards";
@@ -151,6 +151,198 @@ export default function CampaignSubmissions() {
     const idx = topClips.findIndex((cl) => cl.clip_id === clipId);
     return idx !== -1 ? idx + 1 : "—";
   };
+
+  if (user?.role === "EDITOR") {
+    const getThumb = (clip) => {
+      if (clip?.video_id) return `https://i.ytimg.com/vi/${clip.video_id}/mqdefault.jpg`;
+      const m = String(clip?.clip_url || "").match(/(?:shorts\/|v=|\/vi\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+      return m && m[1] ? `https://i.ytimg.com/vi/${m[1]}/mqdefault.jpg` : null;
+    };
+
+    return (
+      <div data-testid="campaign-submissions-page" className="space-y-6">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div className="min-w-0">
+            <Link
+              to={`/app/campaigns/${id}`}
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium mb-2"
+              style={{ color: "var(--ed-muted)", textDecoration: "none" }}
+              data-testid="back-btn"
+            >
+              <ArrowLeft size={14} />
+              <span>Back to campaign</span>
+            </Link>
+            <p className="text-[12px] truncate" style={{ color: "var(--ed-muted)" }}>{c.title}</p>
+            <h1 className="text-[24px] font-bold mt-0.5">Submissions</h1>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {syncMsg && (
+              <span className="ed-chip ed-chip-success">{syncMsg}</span>
+            )}
+            <button
+              type="button"
+              onClick={handleSyncMetrics}
+              disabled={syncing}
+              className="ed-btn-ghost"
+              data-testid="sync-metrics-btn"
+            >
+              <RefreshCw size={13} className={syncing ? "animate-spin" : ""} />
+              <span>{syncing ? "Syncing…" : "Sync Metrics"}</span>
+            </button>
+          </div>
+        </div>
+
+        {actionError && (
+          <div
+            className="p-3.5 rounded-xl text-xs flex items-center justify-between gap-3"
+            style={{ background: "var(--ed-danger-soft)", color: "var(--ed-danger)", border: "1px solid var(--ed-danger)" }}
+            data-testid="submissions-action-error"
+          >
+            <span>{actionError}</span>
+            <button type="button" onClick={() => setActionError("")} className="underline">Dismiss</button>
+          </div>
+        )}
+
+        {c.status === "ACTIVE" && (
+          isParticipant ? (
+            <div className="ed-card flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4" data-testid="submit-hero">
+              <div>
+                <h2 className="text-[16px] font-bold">Submit a new YouTube Short</h2>
+                <p className="text-[12.5px] mt-1" style={{ color: "var(--ed-muted)" }}>
+                  Post your public Short URL from your verified channel to automatically track views and OCV.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSubmit(true)}
+                className="ed-btn-cobalt shrink-0"
+                data-testid="submit-hero-btn"
+              >
+                Submit Clip
+              </button>
+            </div>
+          ) : (
+            <div className="ed-card flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4" data-testid="join-before-submit-banner">
+              <div>
+                <h2 className="text-[16px] font-bold">Join this campaign to submit clips</h2>
+                <p className="text-[12.5px] mt-1" style={{ color: "var(--ed-muted)" }}>
+                  Verify and select your YouTube channel on the campaign page first.
+                </p>
+              </div>
+              <Link to={`/app/campaigns/${id}`} className="ed-btn-cobalt shrink-0" data-testid="go-join-campaign-btn">
+                Go to Campaign
+              </Link>
+            </div>
+          )
+        )}
+
+        <div className="grid lg:grid-cols-2 gap-5">
+          {/* My Clips */}
+          <div className="space-y-3">
+            <h3 className="text-[15px] font-semibold">My Clips ({myClips.length})</h3>
+            {myClips.length === 0 ? (
+              <div className="ed-empty-card" style={{ padding: "40px 20px" }} data-testid="my-clips-empty">
+                <p className="text-[13px] font-semibold">No clips submitted yet</p>
+              </div>
+            ) : (
+              myClips.map((cl) => {
+                const thumb = getThumb(cl);
+                return (
+                  <div key={cl.clip_id} className="ed-card flex gap-3.5 items-start" style={{ padding: 14 }} data-testid={`my-clip-${cl.clip_id}`}>
+                    <div
+                      className="w-24 h-16 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
+                      style={{ background: "var(--ed-elevated)" }}
+                    >
+                      {thumb ? <img src={thumb} alt="" className="w-full h-full object-cover" /> : <Youtube size={20} style={{ color: "var(--ed-muted)" }} />}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <a href={cl.clip_url} target="_blank" rel="noreferrer" className="text-[13.5px] font-semibold truncate hover:underline inline-flex items-center gap-1" style={{ color: "var(--ed-text)" }}>
+                          <span className="truncate">{cl.title || cl.clip_url}</span>
+                          <ExternalLink size={11} style={{ color: "var(--ed-muted)" }} />
+                        </a>
+                        {!cl.is_deleted && c.status === "ACTIVE" && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteClip(cl.clip_id)}
+                            disabled={deletingId === cl.clip_id}
+                            style={{ color: "var(--ed-danger)", background: "none", border: "none", cursor: "pointer" }}
+                            data-testid={`delete-clip-${cl.clip_id}`}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 text-[11.5px] flex-wrap" style={{ color: "var(--ed-muted)" }}>
+                        <span>{Number(cl.views || 0).toLocaleString("en-IN")} views</span>
+                        <span>{Number(cl.likes || 0).toLocaleString("en-IN")} likes</span>
+                        <span className="font-semibold" style={{ color: "var(--ed-cobalt-light)" }}>{Number(cl.ocv || 0).toFixed(2)} OCV</span>
+                        <span>#{getClipRank(cl.clip_id)}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Top Clips */}
+          <div className="space-y-3">
+            <h3 className="text-[15px] font-semibold">Top Clips ({topClips.length})</h3>
+            {topClips.length === 0 ? (
+              <div className="ed-empty-card" style={{ padding: "40px 20px" }} data-testid="top-clips-empty">
+                <p className="text-[13px] font-semibold">No submissions yet</p>
+              </div>
+            ) : (
+              topClips.map((cl, idx) => {
+                const thumb = getThumb(cl);
+                return (
+                  <div key={cl.clip_id} className="ed-card flex gap-3.5 items-center" style={{ padding: 14 }} data-testid={`top-clip-${cl.clip_id}`}>
+                    <span className="text-[14px] font-bold w-7 shrink-0">#{idx + 1}</span>
+                    <div
+                      className="w-20 h-14 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
+                      style={{ background: "var(--ed-elevated)" }}
+                    >
+                      {thumb ? <img src={thumb} alt="" className="w-full h-full object-cover" /> : <Youtube size={18} style={{ color: "var(--ed-muted)" }} />}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13px] font-semibold truncate">{cl.editor?.name || "Editor"}</p>
+                      <a href={cl.clip_url} target="_blank" rel="noreferrer" className="text-[11.5px] truncate block hover:underline" style={{ color: "var(--ed-cobalt-light)" }}>
+                        {cl.title || cl.clip_url}
+                      </a>
+                      <p className="text-[11px] mt-0.5" style={{ color: "var(--ed-muted)" }}>
+                        {Number(cl.views || 0).toLocaleString("en-IN")} views · {Number(cl.ocv || 0).toFixed(2)} OCV
+                      </p>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {showSubmit && isParticipant && (
+          <SubmitClipModal
+            campaign={c}
+            onClose={() => setShowSubmit(false)}
+            onDone={async () => {
+              setShowSubmit(false);
+              setShowCelebration(true);
+              await refresh(true, false);
+            }}
+          />
+        )}
+
+        <CelebrationAnimation
+          isOpen={showCelebration}
+          onClose={() => setShowCelebration(false)}
+          title="Clip Submitted Successfully! 🎉"
+          subtitle="Your clip is live in the campaign! Real-time metrics and leaderboard sync will begin shortly."
+        />
+      </div>
+    );
+  }
 
   return (
     <div data-testid="campaign-submissions-page" className="space-y-8 w-full max-w-full overflow-hidden">
