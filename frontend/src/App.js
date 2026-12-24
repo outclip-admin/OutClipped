@@ -2,6 +2,7 @@ import React from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { EditorLayout } from "@/components/layout/EditorLayout";
 import CreatorLayout, { RoleAwareLayout } from "@/components/CreatorLayout";
 import Landing from "@/pages/Landing";
 import AuthCallback from "@/pages/AuthCallback";
@@ -22,6 +23,7 @@ import CampaignSettlementDashboard from "@/pages/CampaignSettlementDashboard";
 import AdminWithdrawals from "@/pages/AdminWithdrawals";
 import Talent from "@/pages/Talent";
 import Earnings from "@/pages/Earnings";
+import EditorMyCampaigns from "@/pages/EditorMyCampaigns";
 import CreatorApply from "@/pages/CreatorApply";
 import Onboarding from "@/pages/Onboarding";
 import SocialVerification from "@/pages/SocialVerification";
@@ -74,6 +76,7 @@ function Router() {
       <Route path="/app/resources"     element={<Protected><RoleAwareLayout><Resources /></RoleAwareLayout></Protected>} />
       <Route path="/app/talent"        element={<Protected role="CREATOR"><RoleAwareLayout><Talent /></RoleAwareLayout></Protected>} />
       <Route path="/app/earnings"      element={<Protected role="EDITOR"><AppLayout><Earnings /></AppLayout></Protected>} />
+      <Route path="/app/my-campaigns"  element={<Protected role="EDITOR"><EditorLayout><EditorMyCampaigns /></EditorLayout></Protected>} />
       <Route path="/app/profile"       element={<Protected><RoleAwareLayout><Profile /></RoleAwareLayout></Protected>} />
       <Route path="/app/contact"       element={<Protected><RoleAwareLayout><ContactUs /></RoleAwareLayout></Protected>} />
       <Route path="/app/social-verification" element={<Protected><AppLayout><SocialVerification /></AppLayout></Protected>} />
