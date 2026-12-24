@@ -29,7 +29,8 @@ export const CLIP_PLATFORMS = [
 ];
 
 export const EDITING_TOOLS_PRESETS = ["Premiere Pro", "CapCut", "DaVinci Resolve", "After Effects", "Final Cut Pro"];
-export const NICHE_PRESETS = ["Talking-Head", "Gaming", "Faceless", "Documentary", "Social Ads", "High-Paced Retention Edits", "Shorts & Reels"];
+// done by freebuff: editor niches use the same shared list as campaigns
+export { NICHES as NICHE_PRESETS } from "@/lib/niches";
 export const AVAILABILITY_PRESETS = ["🟢 Available for Gigs", "🟡 Limited Availability", "🔴 Busy"];
 export const RATE_TYPES = ["Per Clip", "Per Short", "Per Hour", "Monthly Retainer", "Fixed Project"];
 

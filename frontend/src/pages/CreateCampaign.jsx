@@ -3,8 +3,8 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { createCampaign, updateCampaign, getCampaign, uploadFile, API_BASE } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { Check, Info, FileText, FolderOpen, IndianRupee, ImagePlus, X } from "lucide-react";
-
-const TYPES = ["GAMING", "PODCAST", "COMMENTARY", "IRL", "SPORTS", "EDUCATION", "OTHER"];
+// done by freebuff: creator categories come from the shared niche list
+import { CAMPAIGN_CATEGORIES } from "@/lib/niches";
 const STEPS = [
   { id: 1, label: "Campaign Info", icon: Info },
   { id: 2, label: "Campaign Brief", icon: FileText },
@@ -252,7 +252,11 @@ export default function CreateCampaign() {
                 data-testid="f-type"
               >
                 <option value="">Select a category...</option>
-                {TYPES.map((t) => (
+                {/* done by freebuff: keep old values (e.g. IRL) visible in edit mode */}
+                {form.content_type && !CAMPAIGN_CATEGORIES.includes(form.content_type) && (
+                  <option value={form.content_type}>{form.content_type}</option>
+                )}
+                {CAMPAIGN_CATEGORIES.map((t) => (
                   <option key={t} value={t}>
                     {t}
                   </option>

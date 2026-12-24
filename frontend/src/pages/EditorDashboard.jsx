@@ -9,6 +9,8 @@ import {
   listCampaigns,
   updateProfile,
 } from "@/lib/api";
+// done by freebuff: editor niches use the same shared list as campaigns
+import { NICHES, normalizeNiche } from "@/lib/niches";
 
 const BOOKMARKS_KEY = "outclipped_editor_bookmarks";
 // done by freebuff: setup-complete celebration shows once per browser
@@ -24,19 +26,6 @@ const CONFETTI = [
   { left: 70, delay: 0.2, color: "#7c9cff", rot: -16 },
   { left: 79, delay: 0.08, color: "#4c6ef5", rot: 26 },
   { left: 88, delay: 0.28, color: "#ffc94d", rot: -22 },
-];
-const CATEGORY_TABS = ["All", "Music", "Clipping", "Logo", "UGC"];
-const NICHE_OPTIONS = [
-  "Talking-Head",
-  "Gaming",
-  "Faceless",
-  "Documentary",
-  "Social Ads",
-  "High-Paced Retention Edits",
-  "Shorts & Reels",
-  "Music",
-  "Podcast",
-  "UGC",
 ];
 
 /* Exact SVG icons from miromiro-clipster.com-page-tailwind.zip */
@@ -234,7 +223,6 @@ export default function EditorDashboard() {
   const [showTimeout, setShowTimeout] = useState(false);
   const [error, setError] = useState(null);
 
-  const [category, setCategory] = useState("All");
   const [platform, setPlatform] = useState("ALL");
   const [nicheFilter, setNicheFilter] = useState("ALL");
   const [search, setSearch] = useState("");
@@ -300,7 +288,12 @@ export default function EditorDashboard() {
         }
         if (profRes.status === "fulfilled") {
           setProfile(profRes.value);
-          setSelectedNiches(Array.isArray(profRes.value?.socials?.niches) ? profRes.value.socials.niches : []);
+          // done by freebuff: stored niches may be old names or lower case
+          setSelectedNiches(
+            Array.isArray(profRes.value?.socials?.niches)
+              ? profRes.value.socials.niches.map(normalizeNiche)
+              : []
+          );
         }
       })
       .finally(() => {
@@ -317,7 +310,10 @@ export default function EditorDashboard() {
   }, []);
 
   const userNiches = useMemo(
-    () => (Array.isArray(profile?.socials?.niches) ? profile.socials.niches : []),
+    () =>
+      Array.isArray(profile?.socials?.niches)
+        ? profile.socials.niches.map(normalizeNiche)
+        : [],
     [profile]
   );
 
@@ -422,13 +418,6 @@ export default function EditorDashboard() {
     const q = search.trim().toLowerCase();
     let list = [...campaigns];
 
-    if (category !== "All") {
-      const cat = category.toLowerCase();
-      list = list.filter((c) =>
-        `${c.content_type || ""} ${c.title || ""} ${c.description || ""}`.toLowerCase().includes(cat)
-      );
-    }
-
     if (platform !== "ALL" && platform !== "YT") {
       list = list.filter((c) =>
         `${c.content_type || ""} ${c.description || ""} ${JSON.stringify(c.brief || {})}`
@@ -437,11 +426,10 @@ export default function EditorDashboard() {
       );
     }
 
+    // done by freebuff: niche filter matches the stored campaign category only
     if (nicheFilter !== "ALL") {
-      const nq = nicheFilter.toLowerCase();
-      list = list.filter((c) =>
-        `${c.content_type || ""} ${c.title || ""} ${c.description || ""}`.toLowerCase().includes(nq)
-      );
+      const wanted = normalizeNiche(nicheFilter);
+      list = list.filter((c) => normalizeNiche(c.content_type) === wanted);
     }
 
     if (q) {
@@ -461,7 +449,7 @@ export default function EditorDashboard() {
     }
 
     return list;
-  }, [campaigns, category, platform, nicheFilter, search, sortBy]);
+  }, [campaigns, platform, nicheFilter, search, sortBy]);
 
   const featuredList = useMemo(() => {
     const source = filteredCampaigns.length > 0 ? filteredCampaigns : campaigns;
@@ -475,12 +463,10 @@ export default function EditorDashboard() {
   const visibleFeatured = featuredList.slice(safeFeaturedPage * 2, safeFeaturedPage * 2 + 2);
 
   const forYouList = useMemo(() => {
-    const nicheLower = userNiches.map((n) => n.toLowerCase());
-    if (nicheLower.length === 0) return campaigns.slice(0, 6);
-    const matched = campaigns.filter((c) => {
-      const hay = `${c.title || ""} ${c.description || ""} ${c.content_type || ""}`.toLowerCase();
-      return nicheLower.some((n) => hay.includes(n));
-    });
+    if (userNiches.length === 0) return campaigns.slice(0, 6);
+    const wanted = new Set(userNiches);
+    // done by freebuff: match the stored campaign category, not free text
+    const matched = campaigns.filter((c) => wanted.has(normalizeNiche(c.content_type)));
     return (matched.length > 0 ? matched : campaigns).slice(0, 6);
   }, [campaigns, userNiches]);
 
@@ -592,23 +578,38 @@ export default function EditorDashboard() {
 
       {/* 2. Filter & Search Bar */}
       <section className="ed-filter-row" ref={campaignsAnchorRef}>
-        <div className="ed-cat-tabs" role="tablist" aria-label="Campaign categories">
-          {CATEGORY_TABS.map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={category === tab}
-              onClick={() => {
-                setCategory(tab);
-                setFeaturedPage(0);
-              }}
-              className={`ed-cat-tab ${category === tab ? "active" : ""}`}
-              data-testid={`discover-cat-${tab.toLowerCase()}`}
-            >
-              {tab}
-            </button>
-          ))}
+        {/* done by freebuff: All plus one niche dropdown, built from the shared list */}
+        <div className="ed-cat-tabs" role="group" aria-label="Filter by niche">
+          <button
+            type="button"
+            onClick={() => {
+              setNicheFilter("ALL");
+              setFeaturedPage(0);
+            }}
+            aria-pressed={nicheFilter === "ALL"}
+            className={`ed-cat-tab ${nicheFilter === "ALL" ? "active" : ""}`}
+            data-testid="discover-cat-all"
+          >
+            All
+          </button>
+          <select
+            value={nicheFilter === "ALL" ? "ALL" : nicheFilter}
+            onChange={(e) => {
+              setNicheFilter(e.target.value);
+              setFeaturedPage(0);
+            }}
+            className="ed-select"
+            style={{ minWidth: 160 }}
+            aria-label="Filter by niche"
+            data-testid="discover-niche-select"
+          >
+            <option value="ALL">Niches</option>
+            {NICHES.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="flex items-center gap-4 flex-wrap min-w-0">
@@ -632,21 +633,6 @@ export default function EditorDashboard() {
               </button>
             ))}
           </div>
-
-          <select
-            value={nicheFilter}
-            onChange={(e) => setNicheFilter(e.target.value)}
-            className="ed-select"
-            style={{ minWidth: 144 }}
-            aria-label="Filter by niche"
-          >
-            <option value="ALL">Niches</option>
-            {NICHE_OPTIONS.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
 
           <div className="ed-search-wrap">
             <SearchZipIcon />
@@ -851,12 +837,11 @@ export default function EditorDashboard() {
             <p className="text-[13px] mt-1" style={{ color: "var(--ed-muted)" }}>
               Try clearing your filters or check back soon for new creator drops.
             </p>
-            {(category !== "All" || platform !== "ALL" || nicheFilter !== "ALL" || search) && (
+            {(platform !== "ALL" || nicheFilter !== "ALL" || search) && (
               <button
                 type="button"
                 className="ed-btn-ghost mt-4"
                 onClick={() => {
-                  setCategory("All");
                   setPlatform("ALL");
                   setNicheFilter("ALL");
                   setSearch("");
@@ -955,7 +940,7 @@ export default function EditorDashboard() {
             </div>
 
             <div className="flex flex-wrap gap-2">
-              {NICHE_OPTIONS.map((niche) => {
+              {NICHES.map((niche) => {
                 const active = selectedNiches.includes(niche);
                 return (
                   <button
@@ -973,6 +958,25 @@ export default function EditorDashboard() {
                   </button>
                 );
               })}
+              {/* done by freebuff: keep older saved niches visible and removable */}
+              {selectedNiches
+                .filter((n) => !NICHES.includes(n))
+                .map((niche) => (
+                  <button
+                    key={niche}
+                    type="button"
+                    onClick={() => toggleNicheChoice(niche)}
+                    className="px-3 py-1.5 rounded-full text-xs font-medium transition-colors"
+                    style={{
+                      background: "var(--ed-elevated)",
+                      color: "var(--ed-muted)",
+                      border: "1px dashed var(--ed-border)",
+                    }}
+                    title="Saved niche. Click to remove."
+                  >
+                    {niche} ×
+                  </button>
+                ))}
             </div>
 
             {nicheError && (
