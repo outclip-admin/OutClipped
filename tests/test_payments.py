@@ -122,7 +122,9 @@ def test_creator_payment_flow():
         assert camp_db["status"] == "DRAFT"
         assert camp_db["platform_fee_percent"] == 15.0
         assert camp_db["platform_fee_amount"] == 1500.0
-        assert camp_db["net_pool"] == 10000.0
+        # done by freebuff: 10000 budget = 1500 platform fee + 8500 editor pool
+        assert camp_db["bounty_pool"] == 8500.0
+        assert camp_db["net_pool"] == 8500.0
         
         # 2. Try to verify payment before order creation (or direct verification payload)
         verify_payload = make_verify_payload(campaign_id)
@@ -181,7 +183,7 @@ def test_new_campaign_payment_flow():
         assert resp_order.status_code == 200
         order_data = resp_order.json()
         assert "razorpay_order_id" in order_data
-        assert order_data["amount"] == 1150000 # (10000 bounty + 1500 fee) * 100 paise
+        assert order_data["amount"] == 1000000 # 10000 total budget * 100 paise
         assert order_data["currency"] == "INR"
         
         # 3. Try verifying with wrong signature (not mock order) -> should fail if signature doesn't match
@@ -234,7 +236,7 @@ def test_new_campaign_payment_flow():
             if pay_resp.data:
                 pay_rec = pay_resp.data[0]
                 assert pay_rec["razorpay_order_id"] == order_data["razorpay_order_id"]
-                assert pay_rec["total_paid"] == 11500.0
+                assert pay_rec["total_paid"] == 10000.0
                 assert pay_rec["payment_status"] == "Paid"
         except Exception:
             pass

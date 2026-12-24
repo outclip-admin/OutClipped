@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { listCampaigns, cloneCampaign } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
 import { Plus, Copy, Eye, Megaphone, IndianRupee, Users, AlertCircle } from "lucide-react";
+import { ClapperBrandMark } from "@/components/CreatorLayout";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtOcv = (n) => (n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00");
@@ -145,10 +146,10 @@ export default function CreatorCampaigns() {
     <div data-testid="creator-campaigns-page">
       <header className="flex items-center justify-between flex-wrap gap-4 mb-5">
         <div>
-          <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)]">
+          <h1 className="text-[24px] font-bold leading-[1.33] text-[var(--text)]">
             Campaigns
           </h1>
-          <p className="text-[13.5px] text-[var(--muted)] mt-0.5">
+          <p className="text-[14px] text-[var(--muted)] mt-1">
             Manage your active drops, drafts, and clip budgets.
           </p>
         </div>
@@ -158,7 +159,7 @@ export default function CreatorCampaigns() {
           className="cp-btn-primary"
           data-testid="create-campaign-btn"
         >
-          <Plus size={15} /> Launch a campaign
+          <Plus size={16} /> Launch your campaign
         </button>
       </header>
 
@@ -226,17 +227,29 @@ export default function CreatorCampaigns() {
 }
 
 const Metric = ({ icon: Icon, label, value }) => (
-  <div className="cp-card p-4">
+  <div className="cp-card p-5">
     <div
-      className="w-8 h-8 rounded-[8px] flex items-center justify-center mb-3"
+      className="w-9 h-9 rounded-[12px] flex items-center justify-center mb-3"
       style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
     >
-      <Icon size={16} strokeWidth={2.2} />
+      <Icon size={17} strokeWidth={2} />
     </div>
     <p className="text-[12px] text-[var(--muted)]">{label}</p>
-    <p className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] mt-0.5">{value}</p>
+    <p className="text-[24px] font-bold leading-[1.33] text-[var(--text)] mt-1 tabular-nums cp-heading">
+      {value}
+    </p>
   </div>
 );
+
+const getThumb = (c) => {
+  if (c?.thumbnail_url) return c.thumbnail_url;
+  const urls = Array.isArray(c?.source_video_urls) ? c.source_video_urls : [];
+  for (const u of urls) {
+    const m = String(u || "").match(/(?:shorts\/|v=|\/vi\/|youtu\.be\/|embed\/)([a-zA-Z0-9_-]{11})/);
+    if (m && m[1]) return `https://i.ytimg.com/vi/${m[1]}/hqdefault.jpg`;
+  }
+  return null;
+};
 
 const CreatorCampaignCard = ({ c, onClone, cloning, navigate }) => {
   const status = c.status || "DRAFT";
@@ -246,35 +259,52 @@ const CreatorCampaignCard = ({ c, onClone, cloning, navigate }) => {
   const target = Number(c.target_ocv ?? 0);
   const progress = Math.min(100, Math.max(0, Number(c.progress_percentage ?? 0)));
   const ocvVal = Number(c.ocv_value ?? 0);
+  const thumb = getThumb(c);
 
   return (
     <div
-      className="cp-card p-5 w-full max-w-full overflow-hidden flex flex-col justify-between"
+      className="cp-card p-5 w-full max-w-full overflow-hidden flex flex-col justify-between hover:border-[var(--border-hover)] transition-colors"
       data-testid={`creator-camp-${c.campaign_id}`}
     >
       <div>
         <div className="flex items-start gap-3.5 mb-4">
           <div
-            className="w-[44px] h-[44px] rounded-[10px] shrink-0"
-            style={{ background: "var(--accent-mid)" }}
-          />
+            className="w-12 h-12 rounded-[12px] shrink-0 overflow-hidden flex items-center justify-center border border-[var(--border)]"
+            style={{ background: "var(--elevated)", color: "var(--text)" }}
+          >
+            {thumb ? (
+              <img src={thumb} alt="" className="w-full h-full object-cover" />
+            ) : (
+              <ClapperBrandMark size={20} />
+            )}
+          </div>
           <div className="min-w-0 flex-1">
             <h3
-              className="text-[15.5px] font-bold text-[var(--text)] leading-snug break-words [overflow-wrap:anywhere] line-clamp-2"
+              className="text-[16px] font-bold text-[var(--text)] leading-snug break-words [overflow-wrap:anywhere] line-clamp-2"
               title={c.title}
             >
               {c.title}
             </h3>
             <div className="flex items-center gap-2 mt-1 flex-wrap">
               <span
-                className="text-[12px] font-medium"
+                className="inline-flex items-center gap-1.5 text-[12px] font-medium"
                 style={{ color: approved ? "var(--success)" : "var(--muted)" }}
               >
+                <span
+                  className="w-2 h-2 rounded-full inline-block"
+                  style={{
+                    background: approved
+                      ? "var(--success)"
+                      : ["PENDING_APPROVAL", "AWAITING_FUNDING", "PENDING_REVIEW"].includes(status)
+                      ? "var(--accent)"
+                      : "var(--border-hover)",
+                  }}
+                />
                 {statusLabel}
               </span>
               {c.content_type && (
                 <>
-                  <span className="text-[var(--muted)] text-[11px]">·</span>
+                  <span className="text-[var(--muted)] text-[12px]">·</span>
                   <span className="text-[12px] text-[var(--muted)]">{c.content_type}</span>
                 </>
               )}
@@ -282,25 +312,25 @@ const CreatorCampaignCard = ({ c, onClone, cloning, navigate }) => {
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-3 gap-2.5 tabular-nums">
           <Stat label="Budget" value={`₹${fmt(c.bounty_pool)}`} />
           <Stat label="OCV" value={fmtOcv(currentOcv)} />
           <Stat label="Editors" value={c.participant_count || 0} />
         </div>
       </div>
 
-      <div className="mt-4">
+      <div className="mt-4 tabular-nums">
         <div className="flex items-center justify-between mb-1.5">
           <span className="text-[12px] text-[var(--muted)]">Campaign progress</span>
           <span className="text-[12px] font-semibold text-[var(--text)]">{progress.toFixed(0)}%</span>
         </div>
-        <div className="h-[5px] bg-[var(--border)] rounded-full overflow-hidden">
+        <div className="h-[6px] bg-[var(--border)] rounded-full overflow-hidden">
           <div
             className="h-full rounded-full bg-[var(--accent)] transition-all"
             style={{ width: `${progress}%` }}
           />
         </div>
-        <div className="flex items-center justify-between mt-1.5 text-[11.5px] text-[var(--muted)]">
+        <div className="flex items-center justify-between mt-1.5 text-[12px] text-[var(--muted)]">
           <span>
             {fmt(currentOcv)} / {fmt(target)} OCV
           </span>
@@ -317,15 +347,15 @@ const CreatorCampaignCard = ({ c, onClone, cloning, navigate }) => {
             type="button"
             onClick={() => onClone(c.campaign_id)}
             disabled={cloning}
-            className="cp-btn-ghost py-1.5 px-3 text-[12.5px]"
+            className="cp-btn-ghost !h-9 !px-3.5 !text-[14px]"
             data-testid={`clone-${c.campaign_id}`}
           >
-            <Copy size={13} /> {cloning ? "Cloning…" : "Clone"}
+            <Copy size={14} /> {cloning ? "Cloning…" : "Clone"}
           </button>
           <button
             type="button"
             onClick={() => navigate(`/app/campaigns/${c.campaign_id}`)}
-            className="cp-btn-primary py-1.5 px-3.5 text-[12.5px]"
+            className="cp-btn-primary !h-9 !px-4 !text-[14px]"
             data-testid={`view-${c.campaign_id}`}
           >
             View
@@ -337,8 +367,8 @@ const CreatorCampaignCard = ({ c, onClone, cloning, navigate }) => {
 };
 
 const Stat = ({ label, value }) => (
-  <div className="p-2.5 rounded-[10px] border border-[var(--border)]">
-    <p className="text-[11px] text-[var(--muted)]">{label}</p>
-    <p className="text-[14px] font-bold text-[var(--text)] mt-0.5">{value}</p>
+  <div className="p-3 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+    <p className="text-[12px] text-[var(--muted)]">{label}</p>
+    <p className="text-[16px] font-bold text-[var(--text)] mt-0.5 tabular-nums cp-heading">{value}</p>
   </div>
 );

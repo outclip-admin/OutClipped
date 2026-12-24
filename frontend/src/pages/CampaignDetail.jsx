@@ -123,6 +123,24 @@ export default function CampaignDetail() {
   }, [c, location.state]);
 
   if (loading) {
+    if (user?.role === "CREATOR") {
+      if (showTimeout) {
+        return (
+          <div className="cp-card p-12 text-center flex flex-col items-center justify-center gap-3" data-testid="campaign-detail-timeout">
+            <AlertCircle size={28} style={{ color: "var(--accent)" }} />
+            <p className="text-[16px] font-bold text-[var(--text)]">Still loading... This is taking longer than expected.</p>
+            <button type="button" onClick={() => refresh(true, true)} className="cp-btn-primary mt-2">Retry</button>
+          </div>
+        );
+      }
+      return (
+        <div className="space-y-5 animate-pulse" data-testid="campaign-detail-skeleton">
+          <div className="h-8 w-56 rounded-[12px]" style={{ background: "var(--card)" }} />
+          <div className="cp-card h-52" />
+          <div className="cp-card h-64" />
+        </div>
+      );
+    }
     if (showTimeout) {
       return (
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="campaign-detail-timeout">
@@ -180,6 +198,15 @@ export default function CampaignDetail() {
   }
 
   if (error) {
+    if (user?.role === "CREATOR") {
+      return (
+        <div className="cp-card p-12 text-center flex flex-col items-center justify-center gap-3" data-testid="campaign-detail-error">
+          <AlertCircle size={28} style={{ color: "var(--accent)" }} />
+          <p className="text-[16px] font-bold text-[var(--text)]">{error}</p>
+          <button type="button" onClick={() => refresh(true, true)} className="cp-btn-primary mt-2">Retry</button>
+        </div>
+      );
+    }
     return (
       <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="campaign-detail-error">
         <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
@@ -740,11 +767,19 @@ const CreatorCampaignDetailView = ({
             <ArrowLeft size={14} /> Back
           </button>
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] break-words">
+            {c.thumbnail_url && (
+              <img
+                src={c.thumbnail_url}
+                alt=""
+                className="w-12 h-12 rounded-[12px] object-cover border border-[var(--border)] shrink-0"
+                data-testid="campaign-thumbnail"
+              />
+            )}
+            <h1 className="text-[24px] font-bold leading-[1.33] text-[var(--text)] break-words">
               {c.title}
             </h1>
             <span
-              className="px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold border"
+              className="px-2.5 py-0.5 rounded-full text-[12px] font-medium border"
               style={
                 isApproved
                   ? { color: "var(--success)", borderColor: "var(--success)", background: "transparent" }
@@ -754,7 +789,7 @@ const CreatorCampaignDetailView = ({
               {statusLabel}
             </span>
             {c.content_type && (
-              <span className="px-2.5 py-0.5 rounded-full text-[11.5px] font-medium text-[var(--muted)] border border-[var(--border)]">
+              <span className="px-2.5 py-0.5 rounded-full text-[12px] font-medium text-[var(--muted)] border border-[var(--border)]">
                 {c.content_type}
               </span>
             )}
@@ -868,32 +903,32 @@ const CreatorCampaignDetailView = ({
       )}
 
       {/* KPIs + Progress */}
-      <div className="cp-card p-6 space-y-5">
+      <div className="cp-card p-5 space-y-5 tabular-nums">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]">
-            <p className="text-[11.5px] text-[var(--muted)]">Campaign budget</p>
-            <p className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] mt-0.5">
+          <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+            <p className="text-[12px] text-[var(--muted)]">Campaign budget</p>
+            <p className="text-[24px] font-bold leading-[1.33] text-[var(--text)] mt-1 cp-heading">
               ₹{fmt(c.bounty_pool)}
             </p>
           </div>
-          <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]">
-            <p className="text-[11.5px] text-[var(--muted)]">Editors</p>
-            <p className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] mt-0.5">
+          <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+            <p className="text-[12px] text-[var(--muted)]">Editors</p>
+            <p className="text-[24px] font-bold leading-[1.33] text-[var(--text)] mt-1 cp-heading">
               {c.participant_count ?? 0}
             </p>
           </div>
-          <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]">
-            <p className="text-[11.5px] text-[var(--muted)]">Clips</p>
-            <p className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] mt-0.5">
+          <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+            <p className="text-[12px] text-[var(--muted)]">Clips</p>
+            <p className="text-[24px] font-bold leading-[1.33] text-[var(--text)] mt-1 cp-heading">
               {c.clip_count ?? 0}
             </p>
           </div>
           <div
-            className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]"
+            className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]"
             data-testid="campaign-ocv"
           >
-            <p className="text-[11.5px] text-[var(--muted)]">Campaign OCV</p>
-            <p className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)] mt-0.5">
+            <p className="text-[12px] text-[var(--muted)]">Campaign OCV</p>
+            <p className="text-[24px] font-bold leading-[1.33] text-[var(--text)] mt-1 cp-heading">
               {fmtOcv(campaignOcv)}
             </p>
           </div>
@@ -936,8 +971,8 @@ const CreatorCampaignDetailView = ({
               }
               className={
                 active
-                  ? "px-4 py-2 rounded-[10px] text-[13px] font-semibold bg-[var(--accent-soft)] text-[var(--text)] border border-[var(--accent-mid)]"
-                  : "px-4 py-2 rounded-[10px] text-[13px] font-medium text-[var(--muted)] hover:text-[var(--text)] border border-[var(--border)] transition-colors"
+                  ? "px-4 h-10 rounded-[12px] text-[14px] font-medium bg-[var(--nav-active)] text-[var(--text)] border border-[var(--border-hover)]"
+                  : "px-4 h-10 rounded-[12px] text-[14px] font-medium text-[var(--muted)] hover:text-[var(--text)] border border-[var(--border)] transition-colors"
               }
               data-testid={`tab-${t}`}
             >

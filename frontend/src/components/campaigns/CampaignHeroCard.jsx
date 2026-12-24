@@ -33,6 +33,14 @@ export const CampaignHeroCard = ({
         <span className="oc-chip shrink-0" style={{ background: sc.bg, color: sc.fg }}>{c.status.replace("_", " ")}</span>
         <span className="oc-chip shrink-0" style={{ background: "#fff", color: "#000", border: "1.5px solid #000" }}>{c.content_type}</span>
       </div>
+      {c.thumbnail_url && (
+        <img
+          src={c.thumbnail_url}
+          alt=""
+          className="w-20 h-20 rounded-xl object-cover border-2 border-black mb-3"
+          data-testid="campaign-thumbnail"
+        />
+      )}
       <h1 className="font-display text-3xl md:text-5xl font-black break-words break-all [overflow-wrap:anywhere]">{c.title}</h1>
       {c.status === "AWAITING_FUNDING" && (
         <div className="mt-4 p-4 border-2 border-black rounded-lg bg-[#FAF0FF]" data-testid="payment-pending-notice">

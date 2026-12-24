@@ -127,8 +127,9 @@ export default function CampaignFunding() {
   }
 
   const campaignId = campaign.campaign_id || id;
+  // done by freebuff: bounty_pool is the editor pool; the 15% platform fee is the rest of the creator's budget
   const bounty = Number(campaign.bounty_pool || 0);
-  const fee = Number(campaign.platform_fee_amount ?? bounty * 0.15);
+  const fee = Number(campaign.platform_fee_amount != null ? campaign.platform_fee_amount : (bounty * 0.15) / 0.85);
   const totalPayable = Number((bounty + fee).toFixed(2));
   const upiId = process.env.REACT_APP_PLATFORM_UPI_ID || "outclipped@upi";
   const upiUri = `upi://pay?pa=${upiId}&pn=OutClipped&am=${totalPayable}&cu=INR&tn=${encodeURIComponent(
@@ -390,31 +391,31 @@ export default function CampaignFunding() {
       )}
 
       <div>
-        <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)]">
+        <h1 className="text-[24px] font-bold leading-[1.33] text-[var(--text)]">
           Fund campaign budget
         </h1>
-        <p className="text-[13.5px] text-[var(--muted)] mt-1">
+        <p className="text-[14px] text-[var(--muted)] mt-1">
           {provider === "razorpay"
             ? "Complete payment via Razorpay to queue your campaign for activation."
-            : "Pay the exact campaign budget + service fee directly via UPI, then submit your 12-digit UTR."}
+            : "Pay the exact campaign budget (editor pool + service fee) directly via UPI, then submit your 12-digit UTR."}
         </p>
       </div>
 
-      <div className="cp-card p-6 space-y-5">
+      <div className="cp-card p-5 sm:p-6 space-y-5">
         <div>
-          <h2 className="text-[17px] font-bold text-[var(--text)]">{campaign.title}</h2>
-          <p className="text-[12.5px] text-[var(--muted)] mt-0.5">
+          <h2 className="text-[20px] font-bold leading-[1.4] text-[var(--text)]">{campaign.title}</h2>
+          <p className="text-[12px] text-[var(--muted)] mt-0.5">
             {provider === "razorpay" ? "Razorpay secure checkout" : "Direct UPI campaign checkout"}
           </p>
         </div>
 
         {/* Cost breakdown */}
         <div
-          className="border border-[var(--border)] rounded-[12px] p-4 bg-[var(--bg)] space-y-2.5"
+          className="border border-[var(--border)] rounded-[12px] p-4 bg-[var(--elevated)] space-y-2.5 tabular-nums"
           data-testid="checkout-split"
         >
           <div className="flex justify-between text-[13.5px]">
-            <span className="text-[var(--muted)]">Campaign budget (clipper pool)</span>
+            <span className="text-[var(--muted)]">Editor campaign pool</span>
             <span className="font-semibold text-[var(--text)]">₹{fmt(bounty)}</span>
           </div>
           <div className="flex justify-between text-[13.5px]">

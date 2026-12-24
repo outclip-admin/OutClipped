@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { createCampaign, updateCampaign, getCampaign } from "@/lib/api";
+import { createCampaign, updateCampaign, getCampaign, uploadFile, API_BASE } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { Check, Info, FileText, FolderOpen, IndianRupee } from "lucide-react";
+import { Check, Info, FileText, FolderOpen, IndianRupee, ImagePlus, X } from "lucide-react";
 
 const TYPES = ["GAMING", "PODCAST", "COMMENTARY", "IRL", "SPORTS", "EDUCATION", "OTHER"];
 const STEPS = [
@@ -30,7 +30,7 @@ export default function CreateCampaign() {
 
   const [form, setForm] = useState({
     // step 1
-    title: "", content_type: "", description: "",
+    title: "", content_type: "", description: "", thumbnail_url: "",
     // step 2 - brief
     brief: {
       objective: "", target_audience: "", content_style: "",
@@ -68,6 +68,7 @@ export default function CreateCampaign() {
             title: res.title || "",
             content_type: res.content_type || "",
             description: res.description || "",
+            thumbnail_url: res.thumbnail_url || "",
             brief: res.brief || {
               objective: "", target_audience: "", content_style: "",
               topics_focus: "", topics_avoid: "",
@@ -78,7 +79,8 @@ export default function CreateCampaign() {
               drive_links: res.assets?.drive_links || (res.source_video_urls ? res.source_video_urls.join("\n") : ""),
               raw_footage: "", logos: "", brand_assets: "", notes: "",
             },
-            bounty_pool: res.bounty_pool || 10000,
+            // done by freebuff: budget input is the total the creator pays (editor pool + platform fee)
+            bounty_pool: res.bounty_pool != null ? Number(res.bounty_pool) + Number(res.platform_fee_amount || 0) : 10000,
             max_clips_per_editor: res.max_clips_per_editor || 10,
             start_date: res.start_date || "",
             end_date: res.end_date || "",
@@ -101,6 +103,30 @@ export default function CreateCampaign() {
   const setF = (k, v) => setForm((s) => ({ ...s, [k]: v }));
   const setB = (k, v) => setForm((s) => ({ ...s, brief: { ...s.brief, [k]: v } }));
   const setA = (k, v) => setForm((s) => ({ ...s, assets: { ...s.assets, [k]: v } }));
+
+  const [thumbUploading, setThumbUploading] = useState(false);
+  const [thumbError, setThumbError] = useState("");
+  const handleThumbUpload = async (file) => {
+    if (!file) return;
+    setThumbError("");
+    if (!/^image\/(png|jpe?g|webp|gif)$/i.test(file.type)) {
+      setThumbError("Use a PNG, JPG, WEBP or GIF image.");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setThumbError("Image must be under 8MB.");
+      return;
+    }
+    setThumbUploading(true);
+    try {
+      const up = await uploadFile(file);
+      setF("thumbnail_url", `${API_BASE}/files/${up.path}`);
+    } catch (e) {
+      setThumbError(e?.response?.data?.detail || "Upload failed. Please try again.");
+    } finally {
+      setThumbUploading(false);
+    }
+  };
 
   const submit = async (publish) => {
     if (!isStep1Valid) {
@@ -136,23 +162,26 @@ export default function CreateCampaign() {
     }
   };
 
-  const PLATFORM_FEE_RATE = 0.15; // 15% platform fee added on top
-  const fee = (form.bounty_pool || 0) * PLATFORM_FEE_RATE;
-  const totalPayable = (form.bounty_pool || 0) + fee;
+  // done by freebuff: the creator pays the budget total; 15% is the platform fee and the rest is the editor pool
+  const PLATFORM_FEE_RATE = 0.15;
+  const budgetTotal = form.bounty_pool || 0;
+  const fee = budgetTotal * PLATFORM_FEE_RATE;
+  const editorPool = budgetTotal - fee;
+  const totalPayable = budgetTotal;
 
   return (
     <div data-testid="create-campaign">
-      <header className="mb-6">
-        <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text)]">
+      <header className="mb-5">
+        <h1 className="text-[24px] font-bold leading-[1.33] text-[var(--text)]">
           {editId ? "Edit campaign" : "Create campaign"}
         </h1>
-        <p className="text-[13.5px] text-[var(--muted)] mt-1">
+        <p className="text-[14px] text-[var(--muted)] mt-1">
           Configure your campaign details, editor brief, assets, and budget.
         </p>
       </header>
 
       {/* Stepper */}
-      <div className="flex items-center gap-2 mb-6 max-w-3xl overflow-x-auto pb-1">
+      <div className="flex items-center gap-2 mb-5 max-w-3xl overflow-x-auto pb-1">
         {STEPS.map((s, i) => {
           const isActive = step === s.id;
           const isCompleted = step > s.id;
@@ -169,9 +198,9 @@ export default function CreateCampaign() {
                     setStep(s.id);
                   }
                 }}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-[10px] border flex-shrink-0 text-[12.5px] font-medium transition-colors ${
+                className={`flex items-center gap-2 px-4 h-10 rounded-[12px] border flex-shrink-0 text-[14px] font-medium transition-colors ${
                   isActive
-                    ? "bg-[var(--accent-soft)] text-[var(--text)] border-[var(--accent-mid)] font-semibold"
+                    ? "bg-[var(--nav-active)] text-[var(--text)] border-[var(--border-hover)]"
                     : isCompleted
                     ? "bg-[var(--card)] text-[var(--text)] border-[var(--border)]"
                     : "bg-transparent text-[var(--muted)] border-[var(--border)] hover:text-[var(--text)]"
@@ -197,10 +226,10 @@ export default function CreateCampaign() {
       </div>
 
       {/* Form Card */}
-      <div className="cp-card p-6 sm:p-7 max-w-3xl">
+      <div className="cp-card p-5 sm:p-6 max-w-3xl">
         {step === 1 && (
           <div className="space-y-4">
-            <h2 className="text-[17px] font-bold text-[var(--text)]">Campaign information</h2>
+            <h2 className="text-[20px] font-bold leading-[1.4] text-[var(--text)]">Campaign information</h2>
             <Field label="Campaign name">
               <input
                 value={form.title}
@@ -235,6 +264,50 @@ export default function CreateCampaign() {
                 </p>
               )}
             </Field>
+            <Field label="Campaign thumbnail">
+              <div className="flex items-center gap-4 flex-wrap" data-testid="f-thumbnail">
+                <div className="w-[120px] h-[120px] rounded-[16px] border border-[var(--border)] bg-[var(--elevated)] overflow-hidden flex items-center justify-center shrink-0 relative">
+                  {form.thumbnail_url ? (
+                    <>
+                      <img src={form.thumbnail_url} alt="Thumbnail preview" className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setF("thumbnail_url", "")}
+                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white flex items-center justify-center"
+                        aria-label="Remove thumbnail"
+                        data-testid="thumb-remove"
+                      >
+                        <X size={13} />
+                      </button>
+                    </>
+                  ) : (
+                    <ImagePlus size={26} className="text-[var(--muted)]" />
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  <label className="cp-btn-ghost cursor-pointer">
+                    {thumbUploading ? "Uploading…" : form.thumbnail_url ? "Replace image" : "Upload image"}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      disabled={thumbUploading}
+                      onChange={(e) => {
+                        handleThumbUpload(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                      data-testid="thumb-input"
+                    />
+                  </label>
+                  <p className="text-[12px] text-[var(--muted)]">
+                    Square image recommended (1:1). PNG, JPG, WEBP or GIF up to 8MB.
+                  </p>
+                  {thumbError && (
+                    <p className="text-[12px] text-red-400 font-medium" data-testid="thumb-error">{thumbError}</p>
+                  )}
+                </div>
+              </div>
+            </Field>
             <Field label="Campaign description">
               <textarea
                 rows={5}
@@ -251,8 +324,8 @@ export default function CreateCampaign() {
         {step === 2 && (
           <div className="space-y-4">
             <div>
-              <h2 className="text-[17px] font-bold text-[var(--text)]">Campaign brief</h2>
-              <p className="text-[13px] text-[var(--muted)] mt-0.5">
+              <h2 className="text-[20px] font-bold leading-[1.4] text-[var(--text)]">Campaign brief</h2>
+              <p className="text-[14px] text-[var(--muted)] mt-0.5">
                 Your SOPs — visible to every participating editor.
               </p>
             </div>
@@ -350,8 +423,8 @@ export default function CreateCampaign() {
         {step === 3 && (
           <div className="space-y-4">
             <div>
-              <h2 className="text-[17px] font-bold text-[var(--text)]">Assets</h2>
-              <p className="text-[13px] text-[var(--muted)] mt-0.5">
+              <h2 className="text-[20px] font-bold leading-[1.4] text-[var(--text)]">Assets</h2>
+              <p className="text-[14px] text-[var(--muted)] mt-0.5">
                 Make sure all Drive links are set to "Anyone with the link can view".
               </p>
             </div>
@@ -406,10 +479,10 @@ export default function CreateCampaign() {
 
         {step === 4 && (
           <div className="space-y-5">
-            <h2 className="text-[17px] font-bold text-[var(--text)]">Funding</h2>
+            <h2 className="text-[20px] font-bold leading-[1.4] text-[var(--text)]">Funding</h2>
 
             <div className="grid md:grid-cols-2 gap-3.5">
-              <Field label="Campaign budget (₹)">
+              <Field label="Campaign budget (₹, total you pay)">
                 <input
                   type="number"
                   value={form.bounty_pool}
@@ -431,9 +504,9 @@ export default function CreateCampaign() {
 
             {/* Fund split */}
             <div className="grid md:grid-cols-3 gap-3" data-testid="fund-split">
-              <Pill label="Campaign amount" value={`₹${fmt(form.bounty_pool)}`} />
+              <Pill label="Campaign budget (you pay)" value={`₹${fmt(totalPayable)}`} highlighted />
               <Pill label="Platform service fee (15%)" value={`₹${fmt(fee)}`} />
-              <Pill label="Total payable" value={`₹${fmt(totalPayable)}`} highlighted />
+              <Pill label="Editor pool" value={`₹${fmt(editorPool)}`} />
             </div>
 
             <div className="p-4 rounded-[12px] border border-[var(--border)] bg-[var(--bg)] space-y-1.5">
@@ -441,7 +514,7 @@ export default function CreateCampaign() {
                 Campaign checkout &amp; payment
               </p>
               <p className="text-[13px] text-[var(--muted)]">
-                Upon proceeding, you will check out and pay the total campaign fee.
+                The 15% platform fee is included in your budget. You pay ₹{fmt(totalPayable)} and editors see a pool of ₹{fmt(editorPool)}.
               </p>
               <p className="text-[13px] text-[var(--text)] font-medium">
                 India payments use UPI / Razorpay checkout. International campaigns are handled manually.
@@ -513,22 +586,22 @@ export default function CreateCampaign() {
 
 const Field = ({ label, children }) => (
   <label className="block">
-    <span className="text-[12px] font-medium text-[var(--muted)]">{label}</span>
+    <span className="text-[14px] font-medium text-[var(--muted)]">{label}</span>
     <div className="mt-1.5">{children}</div>
   </label>
 );
 
 const Pill = ({ label, value, highlighted = false }) => (
   <div
-    className={`p-3.5 rounded-[12px] border ${
+    className={`p-4 rounded-[12px] border tabular-nums ${
       highlighted
         ? "bg-[var(--accent-soft)] border-[var(--accent-mid)]"
-        : "bg-[var(--bg)] border-[var(--border)]"
+        : "bg-[var(--elevated)] border-[var(--border)]"
     }`}
   >
-    <p className="text-[11.5px] text-[var(--muted)]">{label}</p>
+    <p className="text-[12px] text-[var(--muted)]">{label}</p>
     <p
-      className="text-[18px] font-bold mt-1 leading-tight"
+      className="text-[20px] font-bold mt-1 leading-[1.4] cp-heading"
       style={{ color: highlighted ? "var(--accent)" : "var(--text)" }}
     >
       {value}
