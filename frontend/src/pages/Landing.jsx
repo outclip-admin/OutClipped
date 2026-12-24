@@ -1,92 +1,164 @@
-import React, { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { motion } from "framer-motion";
+import React, { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { AlertTriangle, X } from "lucide-react";
 import { Logo } from "@/components/Logo";
-import { ArrowRight, Coins, Sparkles, Megaphone, Instagram, AlertTriangle } from "lucide-react";
-import { listCampaigns, redirectToGoogleLogin } from "@/lib/api";
+import LandingFooter from "@/components/LandingFooter";
+import { redirectToGoogleLogin } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
+import "@/styles/landing.css";
 
-const heroTitleContainer = {
-  hidden: { opacity: 0 },
-  visible: {
-    opacity: 1,
-    transition: {
-      staggerChildren: 0.08,
-      delayChildren: 0.02,
-    },
-  },
-};
+const FRAMES = [
+  { cls: "p0", offset: "0px" },
+  { cls: "p1", offset: "-150px" },
+  { cls: "p2", offset: "-300px" },
+  { cls: "p3", offset: "-450px" },
+  { cls: "p4", offset: "-600px" },
+];
 
-const heroWordVariant = {
-  hidden: {
-    opacity: 0,
-    y: 18,
-    filter: "blur(4px)",
-    scale: 0.98,
-  },
-  visible: {
-    opacity: 1,
-    y: 0,
-    filter: "blur(0px)",
-    scale: 1,
-    transition: {
-      duration: 0.38,
-      ease: [0.22, 1, 0.36, 1], // Snappy fast easeOut
-    },
-  },
-};
+const CUT_LINES = [
+  { left: "150px", delay: "0.1s" },
+  { left: "300px", delay: "0.2s" },
+  { left: "450px", delay: "0.3s" },
+  { left: "600px", delay: "0.4s" },
+];
 
-const heroFadeUp = {
-  hidden: { opacity: 0, y: 14 },
-  visible: (customDelay = 0.28) => ({
-    opacity: 1,
-    y: 0,
-    transition: {
-      duration: 0.35,
-      delay: customDelay,
-      ease: [0.22, 1, 0.36, 1],
-    },
-  }),
-};
-
-
-const DiscordIcon = ({ size = 22, className = "" }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className}>
-    <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.929 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.893.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/>
-  </svg>
-);
-
-const SOCIALS = [
+const REACTION_CHIPS = [
   {
-    Icon: Instagram,
-    label: "Instagram",
-    handle: "@out.clippedu",
-    href: "https://www.instagram.com/out.clippedu?igsh=YzI3eTYyY3NxODNn",
-    iconBg: "bg-gradient-to-tr from-[#f09433] via-[#dc2743] to-[#bc1888]",
+    cls: "c0",
+    style: { left: "-70px", top: "-22px", animationDelay: ".15s" },
+    title: "Group chat",
+    body: "bro what is this??",
   },
   {
-    Icon: DiscordIcon,
-    label: "Discord",
-    handle: "@outclip",
-    href: "https://discord.gg/outclip",
-    iconBg: "bg-[#5865F2]",
+    cls: "c1",
+    style: { left: "265px", top: "318px", animationDelay: ".3s" },
+    title: "2:07 am",
+    body: "ok I need one",
+  },
+  {
+    cls: "c2",
+    style: { right: "-75px", top: "-14px", animationDelay: ".45s" },
+    title: "Comments",
+    body: "link please",
+  },
+  {
+    cls: "c3",
+    style: { left: "-240px", top: "190px", animationDelay: "0s" },
+    title: "Story reply",
+    body: "where do I get it?",
+  },
+  {
+    cls: "c4",
+    style: { right: "-250px", top: "200px", animationDelay: ".6s" },
+    title: "Shared",
+    body: "sent to college gang",
   },
 ];
+
+const MARQUEE_ITEMS = [
+  "Product launches",
+  "Film promos",
+  "Music releases",
+  "Podcasts",
+  "Streamers",
+  "App launches",
+  "D2C brands",
+  "College fests",
+];
+
+const INFO_CONTENT = {
+  how: {
+    title: "How OutClipped works",
+    paragraphs: [
+      <>
+        <strong>1. Launch a drop:</strong> Brands and creators set a campaign budget, share source
+        footage, and define clear clip guidelines.
+      </>,
+      <>
+        <strong>2. Editors compete:</strong> Independent short-form editors cut your video into
+        punchy vertical clips and post them on their own verified accounts.
+      </>,
+      <>
+        <strong>3. Pay for verified views:</strong> Payouts split transparently across approved
+        submissions based on verified performance metrics (OCV).
+      </>,
+    ],
+    showCtas: true,
+  },
+  about: {
+    title: "About OutClipped",
+    paragraphs: [
+      "OutClipped turns a single flagship video into a coordinated wave of short-form clips across independent editor accounts.",
+      "No favoritism, no gatekeepers, no flat retainers for guesswork — creators get measurable distribution and editors earn strictly on verified results.",
+    ],
+    showCtas: true,
+  },
+  terms: {
+    title: "Terms of Service",
+    paragraphs: [
+      "Creators must hold distribution rights for all source footage submitted to a campaign.",
+      "Editors must post original, watermark-free edits from verified channels and comply with platform policies and campaign briefs. Artificial or manipulated views are disqualified.",
+      "Campaign payouts are finalized strictly from approved, verified submissions recorded in the OutClipped settlement ledger.",
+    ],
+  },
+  privacy: {
+    title: "Privacy Policy",
+    paragraphs: [
+      "OutClipped collects only the account, profile, verified channel, and payout details required to operate campaigns, verify clip metrics, and settle earnings.",
+      "Authentication is handled via Google OAuth. We do not sell personal user data to third parties. For data removal requests, email hello@outclip.io.",
+    ],
+  },
+  refunds: {
+    title: "Refunds & Settlements",
+    paragraphs: [
+      "Campaign budgets are allocated per campaign and released to editors only after settlement verification.",
+      "If a funded campaign is cancelled before clips are settled, unallocated funds are refunded via the original payment method or recorded UPI refund reference.",
+      "For billing or settlement questions, reach out to hello@outclip.io with your campaign ID.",
+    ],
+  },
+};
 
 export default function Landing() {
   const { user } = useAuth();
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [activeInfo, setActiveInfo] = useState(null);
+  const signInDetailsRef = useRef(null);
   const location = useLocation();
   const navigate = useNavigate();
 
   const searchParams = new URLSearchParams(location.search);
   const authError = searchParams.get("error");
 
-  const login = () => {
-    redirectToGoogleLogin();
+  const closeSignInMenu = () => {
+    if (signInDetailsRef.current) {
+      signInDetailsRef.current.open = false;
+    }
   };
 
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (signInDetailsRef.current && signInDetailsRef.current.open && !signInDetailsRef.current.contains(e.target)) {
+        signInDetailsRef.current.open = false;
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        if (activeInfo) {
+          setActiveInfo(null);
+        }
+        closeSignInMenu();
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [activeInfo]);
+
   const handleStartEarning = () => {
+    closeSignInMenu();
     if (user) {
       setIsSigningIn(true);
       setTimeout(() => {
@@ -98,6 +170,7 @@ export default function Landing() {
   };
 
   const handleCreateCampaign = () => {
+    closeSignInMenu();
     if (user) {
       setIsSigningIn(true);
       setTimeout(() => {
@@ -112,49 +185,56 @@ export default function Landing() {
     }
   };
 
-  const [liveCampaigns, setLiveCampaigns] = useState([]);
+  const handleSignInCreator = () => {
+    closeSignInMenu();
+    if (user && (user.role === "CREATOR" || user.role === "ADMIN")) {
+      navigate("/app/dashboard");
+    } else {
+      navigate("/creator-apply");
+    }
+  };
 
-  useEffect(() => {
+  const handleContactOrCall = () => {
+    closeSignInMenu();
+    if (user) {
+      navigate("/app/contact");
+    } else {
+      window.open(
+        "https://mail.google.com/mail/?view=cm&fs=1&to=hello@outclip.io&su=" +
+          encodeURIComponent("Book a call with OutClipped"),
+        "_blank",
+        "noopener,noreferrer"
+      );
+    }
+  };
+
+  const handleNavigateProtected = (targetPath) => {
+    closeSignInMenu();
     if (!user) {
-      setLiveCampaigns([]);
+      redirectToGoogleLogin();
       return;
     }
-    // Fetch active campaigns (status = ACTIVE) once authenticated
-    listCampaigns({ status: "ACTIVE" })
-      .then((data) => {
-        // Ensure we have an array and only active/approved campaigns
-        const raw = Array.isArray(data) ? data : [];
-        const campaigns = raw.filter(c => ["active", "published", "approved"].includes(String(c?.status).trim().toLowerCase()));
-        setLiveCampaigns(campaigns);
-      })
-      .catch(() => {
-        setLiveCampaigns([]);
-      });
-  }, [user]);
+    if (targetPath === "/app/earnings" && user.role !== "EDITOR" && user.role !== "ADMIN") {
+      navigate("/app/dashboard");
+      return;
+    }
+    navigate(targetPath);
+  };
 
-  // Build ticker items based on the number of active campaigns
-  const ticker = (() => {
-    const count = liveCampaigns.length;
-    if (count === 0) {
-      return [{ name: "Campaigns launching soon.", bounty: 0 }];
+  const handleFooterSignIn = () => {
+    if (user) {
+      navigate("/app/dashboard");
+      return;
     }
-    if (count === 1) {
-      return [
-        { name: liveCampaigns[0].title, bounty: liveCampaigns[0].bounty_pool },
-        { name: "More campaigns coming soon.", bounty: 0 },
-        { name: "More campaigns coming soon.", bounty: 0 },
-      ];
-    }
-    if (count === 2) {
-      return [
-        { name: liveCampaigns[0].title, bounty: liveCampaigns[0].bounty_pool },
-        { name: liveCampaigns[1].title, bounty: liveCampaigns[1].bounty_pool },
-        { name: "More campaigns coming soon.", bounty: 0 },
-      ];
-    }
-    // 3 or more
-    return liveCampaigns.slice(0, 3).map(c => ({ name: c.title, bounty: c.bounty_pool }));
-  })();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    setTimeout(() => {
+      if (signInDetailsRef.current) {
+        signInDetailsRef.current.open = true;
+        const summary = signInDetailsRef.current.querySelector("summary");
+        if (summary) summary.focus();
+      }
+    }, 300);
+  };
 
   if (isSigningIn) {
     return (
@@ -167,178 +247,232 @@ export default function Landing() {
     );
   }
 
+  const infoData = activeInfo ? INFO_CONTENT[activeInfo] : null;
+
   return (
-    <div className="min-h-screen bg-black text-white overflow-x-hidden" data-testid="landing-page">
+    <div className="oc-landing" data-testid="landing-page">
+      {/* Keep tan(atan2(...)) container-query scaling outside cssnano/postcss-calc */}
+      <style>{`@media (min-width:861px){.oc-landing .oc-rig{transform:scale(tan(atan2(min(100cqh,44cqw),405px)))}}`}</style>
+
       {authError && (
-        <div className="bg-red-600 text-white font-mono text-xs tracking-[0.1em] text-center py-3 px-4 flex items-center justify-center gap-2" data-testid="auth-error-banner">
+        <div className="oc-banner-error" data-testid="auth-error-banner">
           <AlertTriangle size={16} />
           <span>Login failed: {decodeURIComponent(authError)}</span>
         </div>
       )}
       {location.state?.fromDashboard && (
-        <div className="bg-[#BF00FF] text-white font-mono text-xs tracking-[0.1em] text-center py-2 px-4 uppercase" data-testid="dashboard-cta">
+        <div className="oc-banner-info" data-testid="dashboard-cta">
           Sign in to access your dashboard
         </div>
       )}
-      {/* nav */}
-      <header className="w-full max-w-7xl mx-auto px-4 sm:px-6 md:px-10 py-5 sm:py-6 flex items-center justify-between">
-        <Logo size={40} />
-        <button onClick={login} className="oc-btn oc-btn-primary" data-testid="header-login-btn">
-          Sign in with Google <ArrowRight size={16} />
-        </button>
-      </header>
 
-      {/* hero */}
-      <section className="w-full max-w-7xl mx-auto px-4 sm:px-6 md:px-10 pt-10 sm:pt-14 pb-8 sm:pb-10">
-        <div className="max-w-4xl">
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, ease: "easeOut" }}
-          >
-            <span className="oc-chip" style={{ background: "#2CFF05", color: "#000" }}>MERIT-BASED · NO GATEKEEPERS</span>
-          </motion.div>
+      <section className="oc-hero">
+        <nav className="oc-nav" aria-label="Primary navigation">
+          <Link to="/" className="oc-brand">
+            OutClipped
+          </Link>
 
-          <motion.h1
-            className="font-display font-black text-4xl sm:text-5xl md:text-6xl lg:text-7xl mt-5 sm:mt-6 leading-[0.95] tracking-tight"
-            variants={heroTitleContainer}
-            initial="hidden"
-            animate="visible"
-          >
-            <motion.span variants={heroWordVariant} className="inline-block text-white">
-              Outperform.
-            </motion.span>
-            <br />
-            <motion.span
-              variants={heroWordVariant}
-              className="inline-block text-[#2CFF05] drop-shadow-[0_0_30px_rgba(44,255,5,0.35)]"
-            >
-              Climb.
-            </motion.span>
-            <br />
-            <motion.span
-              variants={heroWordVariant}
-              className="inline-block text-[#BF00FF] drop-shadow-[0_0_30px_rgba(191,0,255,0.35)]"
-            >
-              Earn.
-            </motion.span>
-          </motion.h1>
-
-          <motion.p
-            variants={heroFadeUp}
-            custom={0.28}
-            initial="hidden"
-            animate="visible"
-            className="mt-5 sm:mt-6 text-base sm:text-lg text-gray-300 max-w-xl"
-          >
-            The first bounty marketplace for short-form video editors where pay is a pure
-            function of performance. Views × Retention × Engagement × Hit Multiplier.
-            That's it.
-          </motion.p>
-          <motion.div
-            variants={heroFadeUp}
-            custom={0.35}
-            initial="hidden"
-            animate="visible"
-            className="mt-8 flex flex-wrap gap-3"
-          >
-            <button onClick={handleStartEarning} className="oc-btn oc-btn-primary" data-testid="hero-login-btn">
-              Start earning <ArrowRight size={16} />
+          <div className="oc-nav-links">
+            <button type="button" className="oc-link-btn" onClick={handleCreateCampaign}>
+              For brands
             </button>
-            <button onClick={handleCreateCampaign} className="oc-btn oc-btn-secondary" data-testid="hero-creator-btn">
-              Create Campaign
+            <button type="button" className="oc-link-btn" onClick={handleCreateCampaign}>
+              For creators
             </button>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* live ticker */}
-      <section className="border-y-2 border-[#2D2D2D] bg-black" data-testid="live-ticker">
-        <div className="flex items-stretch">
-          <div className="flex items-center gap-2 px-5 py-4 bg-[#2CFF05] text-black font-mono text-xs tracking-[0.25em] flex-shrink-0 border-r-2 border-black z-10">
-            <span className="oc-live-dot" />
-            LIVE
+            <button type="button" className="oc-link-btn" onClick={handleStartEarning}>
+              For editors
+            </button>
+            <button type="button" className="oc-link-btn" onClick={() => setActiveInfo("how")}>
+              How it works
+            </button>
           </div>
-          <div className="flex-1 overflow-hidden relative">
-            <div className="oc-ticker-track flex gap-8 py-4 px-6 whitespace-nowrap">
-              {ticker.map((c, i) => (
-                <span key={i} className="font-mono text-sm tracking-wider text-white" data-testid={`ticker-item-${i}`}>
-                  {c.name} <span className="text-[#2CFF05] font-bold">${c.bounty.toLocaleString()}</span>
-                  <span className="text-[#2D2D2D] ml-8">|</span>
-                </span>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
 
-      {/* how */}
-      <section className="bg-white text-black py-12 sm:py-16 md:py-20" data-testid="how-section">
-        <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 md:px-10">
-          <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">HOW IT WORKS</p>
-          <h2 className="font-display text-3xl sm:text-4xl md:text-5xl font-black mt-3">A formula, not an opinion.</h2>
-          <div className="mt-8 sm:mt-12 grid sm:grid-cols-2 md:grid-cols-3 gap-5 sm:gap-6">
-            {[
-              { icon: Megaphone, color: "#2CFF05", title: "Creators post a bounty", body: "Set a pool, drop source video links from Drive, pick guidelines. Escrow funds instantly." },
-              { icon: Sparkles, color: "#BF00FF", title: "Editors compete", body: "Submit unlimited clips. Every view, retention point and engagement % gets weighed and scored." },
-              { icon: Coins, color: "#2D2D2D", title: "Pool splits by performance", body: "Reward = your OCV ÷ campaign OCV × pool. Hit a million? +50% multiplier on top." },
-            ].map((s, i) => (
-              <div key={i} className="oc-card" style={{ background: s.color, color: s.color === "#2D2D2D" ? "#fff" : (s.color === "#2CFF05" ? "#000" : "#fff") }}>
-                <s.icon size={28} />
-                <h3 className="font-display text-2xl font-black mt-4">{s.title}</h3>
-                <p className="text-sm mt-2 opacity-90">{s.body}</p>
+          <div className="oc-nav-acts">
+            <details className="oc-signin" ref={signInDetailsRef}>
+              <summary>Sign in</summary>
+              <div className="oc-signin-menu">
+                <button
+                  type="button"
+                  onClick={handleSignInCreator}
+                  data-testid="signin-creator-btn"
+                >
+                  Sign in as creator
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartEarning}
+                  data-testid="header-login-btn"
+                >
+                  Sign in as editor
+                </button>
+              </div>
+            </details>
+            <button type="button" className="oc-btn oc-btn-line" onClick={handleContactOrCall}>
+              Book a call
+            </button>
+            <button type="button" className="oc-btn oc-btn-lime" onClick={handleCreateCampaign}>
+              Launch a campaign
+            </button>
+          </div>
+        </nav>
+
+        <h1 className="oc-hero-title">The new era of distribution</h1>
+
+        <p className="oc-hero-sub">
+          We cut your video into clips that independent editors post on their own accounts. You pay
+          for verified views.
+        </p>
+
+        <div className="oc-hero-ctas">
+          <button
+            type="button"
+            className="oc-btn oc-btn-lime oc-btn-hero"
+            onClick={handleCreateCampaign}
+            data-testid="hero-creator-btn"
+          >
+            Launch a campaign
+          </button>
+          <button
+            type="button"
+            className="oc-btn oc-btn-line oc-btn-hero"
+            onClick={handleStartEarning}
+            data-testid="hero-login-btn"
+          >
+            Earn as an editor
+          </button>
+        </div>
+
+        <div
+          className="oc-wrap"
+          role="img"
+          aria-label="A new drop video is sliced into five film frames that spread apart and draw reactions"
+        >
+          <div className="oc-rig">
+            {FRAMES.map((frame) => (
+              <div key={frame.cls} className={`oc-ph ${frame.cls}`}>
+                <div className="oc-scene" style={{ left: frame.offset }}>
+                  <div className="oc-sun" />
+                  <svg className="oc-big" viewBox="0 0 750 360" aria-hidden="true">
+                    <text x="34" y="248" textLength="248" lengthAdjust="spacingAndGlyphs">
+                      NEW
+                    </text>
+                    <text x="420" y="248" textLength="296" lengthAdjust="spacingAndGlyphs">
+                      DROP
+                    </text>
+                  </svg>
+                  <div className="oc-can">
+                    <b>
+                      YOUR
+                      <br />
+                      PRODUCT
+                    </b>
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            {CUT_LINES.map((cut, i) => (
+              <i
+                key={i}
+                className="oc-cut"
+                style={{ left: cut.left, animationDelay: cut.delay }}
+              />
+            ))}
+
+            {REACTION_CHIPS.map((chip) => (
+              <div
+                key={chip.cls}
+                className={`oc-reaction-chip ${chip.cls}`}
+                style={chip.style}
+              >
+                <b>{chip.title}</b>
+                <br />
+                {chip.body}
               </div>
             ))}
           </div>
         </div>
-      </section>
 
-      {/* footer cta */}
-      <section className="bg-black py-16 sm:py-20 text-center">
-        <h2 className="font-display text-3xl sm:text-4xl md:text-6xl font-black px-6">
-          Start <span className="text-[#2CFF05]">Outclipping</span> Today
-        </h2>
-        <p className="text-gray-400 mt-4 max-w-xl mx-auto px-4 text-sm sm:text-base">No favouritism. No gatekeepers. Just throughput.</p>
-        <button onClick={handleStartEarning} className="oc-btn oc-btn-primary mt-8" data-testid="footer-login-btn">
-          Get in <ArrowRight size={16} />
-        </button>
-      </section>
-
-      {/* socials */}
-      <section className="bg-black pt-12 sm:pt-16 pb-10 sm:pb-12 border-t-2 border-[#2D2D2D]" data-testid="socials-section">
-        <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 md:px-10">
-          <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">FOLLOW · CONNECT · BUILD</p>
-          <h3 className="font-display text-2xl sm:text-3xl md:text-4xl font-black mt-3 text-white">Stay in the loop.</h3>
-          <div className="mt-6 sm:mt-8 flex flex-wrap items-center gap-4 sm:gap-6">
-            {SOCIALS.map(({ Icon, label, handle, href, iconBg }) => (
-              <a
-                key={label}
-                href={href}
-                target="_blank"
-                rel="noreferrer"
-                className="group inline-flex items-center gap-4 p-2 pr-7 rounded-full bg-[#00F0FF] border-2 border-black hover:scale-105 active:scale-95 transition-all shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:shadow-[5px_5px_0px_0px_#2CFF05]"
-                data-testid={`social-${label.toLowerCase().replace(/[^a-z]/g, "")}`}
-              >
-                <div className={`w-11 h-11 rounded-full ${iconBg} flex items-center justify-center text-white shadow-md flex-shrink-0 group-hover:rotate-6 transition-transform`}>
-                  <Icon size={22} className="text-white" />
-                </div>
-                <div className="flex flex-col text-left">
-                  <span className="font-mono text-[9px] uppercase font-bold tracking-widest text-black/70 leading-none">{label}</span>
-                  <span className="font-display font-black text-base sm:text-lg text-black tracking-tight mt-0.5">{handle}</span>
-                </div>
-              </a>
+        <div className="oc-band">
+          <div className="oc-run">
+            {MARQUEE_ITEMS.map((item) => (
+              <span key={item}>{item}</span>
             ))}
           </div>
-          <p className="text-xs text-gray-600 mt-10 sm:mt-14 font-mono">© OUTCLIPPED · OUTPERFORM. CLIMB. EARN.</p>
+          <div className="oc-run" aria-hidden="true">
+            {MARQUEE_ITEMS.map((item) => (
+              <span key={item}>{item}</span>
+            ))}
+          </div>
         </div>
       </section>
 
-      <style>{`
-        @keyframes oc-ticker { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
-        .oc-ticker-track { animation: oc-ticker 38s linear infinite; width: max-content; }
-        @keyframes oc-blink { 0%,100%{opacity:1} 50%{opacity:.25} }
-        .oc-live-dot { width:10px; height:10px; border-radius:50%; background:#FF0033; animation: oc-blink 1s ease-in-out infinite; box-shadow: 0 0 8px #FF0033; }
-      `}</style>
+      <LandingFooter
+        onLaunchCampaign={handleCreateCampaign}
+        onBookCall={handleContactOrCall}
+        onEditorAuth={handleStartEarning}
+        onNavigateProtected={handleNavigateProtected}
+        onOpenInfo={setActiveInfo}
+        onContact={handleContactOrCall}
+        onSignInClick={handleFooterSignIn}
+      />
+
+      {infoData && (
+        <div
+          className="oc-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="oc-info-modal-title"
+          onClick={() => setActiveInfo(null)}
+        >
+          <div className="oc-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="oc-modal-header">
+              <h2 id="oc-info-modal-title" className="oc-modal-title">
+                {infoData.title}
+              </h2>
+              <button
+                type="button"
+                className="oc-modal-close"
+                aria-label="Close modal"
+                onClick={() => setActiveInfo(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="oc-modal-body">
+              {infoData.paragraphs.map((para, idx) => (
+                <p key={idx} style={{ margin: 0 }}>
+                  {para}
+                </p>
+              ))}
+            </div>
+            {infoData.showCtas && (
+              <div className="oc-modal-actions">
+                <button
+                  type="button"
+                  className="oc-btn oc-btn-lime"
+                  onClick={() => {
+                    setActiveInfo(null);
+                    handleCreateCampaign();
+                  }}
+                >
+                  Launch a campaign
+                </button>
+                <button
+                  type="button"
+                  className="oc-btn oc-btn-line"
+                  onClick={() => {
+                    setActiveInfo(null);
+                    handleStartEarning();
+                  }}
+                >
+                  Earn as an editor
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
