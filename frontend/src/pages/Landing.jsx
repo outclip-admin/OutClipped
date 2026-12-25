@@ -27,31 +27,31 @@ const REACTION_CHIPS = [
     cls: "c0",
     style: { left: "-70px", top: "-22px", animationDelay: ".15s" },
     title: "Group chat",
-    body: "bro what is this??",
+    body: "bro what is this?? 😭",
   },
   {
     cls: "c1",
     style: { left: "265px", top: "318px", animationDelay: ".3s" },
     title: "2:07 am",
-    body: "ok I need one",
+    body: "ok I need one 👀",
   },
   {
     cls: "c2",
     style: { right: "-75px", top: "-14px", animationDelay: ".45s" },
     title: "Comments",
-    body: "link please",
+    body: "link please 🔗",
   },
   {
     cls: "c3",
     style: { left: "-240px", top: "190px", animationDelay: "0s" },
     title: "Story reply",
-    body: "where do I get it?",
+    body: "where do I get it? 🔥",
   },
   {
     cls: "c4",
     style: { right: "-250px", top: "200px", animationDelay: ".6s" },
     title: "Shared",
-    body: "sent to college gang",
+    body: "send it to college gng 🚀",
   },
 ];
 
@@ -201,7 +201,7 @@ export default function Landing() {
     } else {
       window.open(
         "https://mail.google.com/mail/?view=cm&fs=1&to=hello@outclip.io&su=" +
-          encodeURIComponent("Book a call with OutClipped"),
+        encodeURIComponent("Book a call with OutClipped"),
         "_blank",
         "noopener,noreferrer"
       );
