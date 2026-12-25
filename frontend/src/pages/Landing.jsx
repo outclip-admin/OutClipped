@@ -200,7 +200,8 @@ export default function Landing() {
       navigate("/app/contact");
     } else {
       window.open(
-        "https://mail.google.com/mail/?view=cm&fs=1&to=hello@outclip.io&su=" +
+        // done by freebuff: Book a call mails the founder
+        "https://mail.google.com/mail/?view=cm&fs=1&to=founder@outclipped.com&su=" +
         encodeURIComponent("Book a call with OutClipped"),
         "_blank",
         "noopener,noreferrer"
