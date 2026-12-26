@@ -41,7 +41,7 @@ export const ConnectInstagramModal = ({ onClose, returnPath = "/app/social-verif
               <Instagram size={14} color="#fff" strokeWidth={2.4} />
             </div>
             <span className="font-mono text-[10px] tracking-[0.2em] font-bold text-[#2D2D2D]">
-              INSTAGRAM LOGIN API
+              META UNIFIED LOGIN
             </span>
           </div>
           <span
@@ -58,8 +58,8 @@ export const ConnectInstagramModal = ({ onClose, returnPath = "/app/social-verif
               Connect Instagram Account
             </h2>
             <p className="text-sm text-[#2D2D2D] mt-1.5">
-              Authorize OutClipped through Instagram&apos;s official sign-in page to verify
-              account ownership and pick your Reels.
+              Sign in with Instagram or Facebook via Meta&apos;s Unified Login and select your
+              professional account to verify ownership and pick your Reels. No Facebook Page required.
             </p>
           </div>
 
@@ -83,10 +83,11 @@ export const ConnectInstagramModal = ({ onClose, returnPath = "/app/social-verif
               <ShieldCheck size={18} className="text-[#16A34A] shrink-0 mt-0.5" />
               <div>
                 <p className="font-bold text-xs uppercase tracking-wide font-mono">
-                  instagram_business_basic
+                  instagram_basic
                 </p>
                 <p className="text-xs text-[#2D2D2D] mt-0.5">
-                  Verifies your account handle and ownership without editing your bio.
+                  Verifies ownership of the Instagram professional account you select and loads your
+                  recent Reels without editing your bio.
                 </p>
               </div>
             </div>
@@ -106,11 +107,11 @@ export const ConnectInstagramModal = ({ onClose, returnPath = "/app/social-verif
               <BarChart3 size={18} className="text-[#BF00FF] shrink-0 mt-0.5" />
               <div>
                 <p className="font-bold text-xs uppercase tracking-wide font-mono">
-                  instagram_business_manage_insights (optional)
+                  instagram_manage_insights
                 </p>
                 <p className="text-xs text-[#2D2D2D] mt-0.5">
-                  Reads Reel views and engagement metrics. OutClipped never posts, messages,
-                  modifies content, or sees your password.
+                  Reads Reel views, reach, likes, comments, shares, and saves for OCV scoring.
+                  OutClipped never posts, messages, modifies content, or sees your password.
                 </p>
               </div>
             </div>

@@ -4,8 +4,8 @@
 Architectural boundary:
 - Shared state machine, timestamp arithmetic, platform-aware refresh eligibility rules,
   provider error classification, and callback-driven refresh orchestration live here.
-- Actual HTTP calls to Google (`oauth2.googleapis.com/token`) and Meta
-  (`graph.instagram.com/refresh_access_token`) are intentionally NOT implemented here;
+- Actual HTTP calls to Google (`oauth2.googleapis.com/token`) and Meta Graph API
+  (`graph.facebook.com/{version}/oauth/access_token`) are intentionally NOT implemented here;
   platform branches (`feature/youtube-oauth`, `feature/instagram-oauth`) pass a
   platform-specific async refresh callback into `execute_token_refresh(...)`.
 """
@@ -334,8 +334,16 @@ def evaluate_refresh_eligibility(
             seconds_until_expiry=remaining,
         )
 
-    # 2. Instagram OAuth lifecycle (60-day long-lived access token, no separate refresh token)
+    # 2. Instagram OAuth lifecycle:
+    #    - Unified Login Business Integration System User Access Tokens (SUAT):
+    #      may be non-expiring (`token_expires_at is None` with `token_kind='SYSTEM_USER'` /
+    #      `non_expiring=True`) or finite-lived; never refreshed via legacy ig_refresh_token.
+    #    - Expiring long-lived user tokens (legacy/expiring): >= 24h old and <= 14d remaining.
     if platform == "instagram":
+        meta = account_row.get("account_metadata") if isinstance(account_row.get("account_metadata"), dict) else {}
+        token_kind = str(meta.get("token_kind") or "").strip().upper()
+        is_suat = token_kind == "SYSTEM_USER" or bool(meta.get("non_expiring"))
+
         if not has_access:
             return RefreshEligibility(
                 eligible=False,
@@ -344,6 +352,33 @@ def evaluate_refresh_eligibility(
                 effective_status=TokenStatus.EXPIRED.value,
                 seconds_until_expiry=remaining,
             )
+
+        if is_suat and status not in (TokenStatus.EXPIRED.value, TokenStatus.REVOKED.value):
+            if remaining is None and account_row.get("token_expires_at") is None:
+                return RefreshEligibility(
+                    eligible=False,
+                    reason="instagram_system_user_token_non_expiring",
+                    requires_reauth=False,
+                    effective_status=TokenStatus.ACTIVE.value,
+                    seconds_until_expiry=None,
+                )
+            if token_kind == "SYSTEM_USER" and remaining is not None:
+                if remaining > skew_seconds:
+                    return RefreshEligibility(
+                        eligible=False,
+                        reason="instagram_system_user_token_active",
+                        requires_reauth=False,
+                        effective_status=TokenStatus.ACTIVE.value,
+                        seconds_until_expiry=remaining,
+                    )
+                return RefreshEligibility(
+                    eligible=False,
+                    reason="instagram_system_user_token_expired",
+                    requires_reauth=True,
+                    effective_status=TokenStatus.EXPIRED.value,
+                    seconds_until_expiry=remaining,
+                )
+
         if status == TokenStatus.EXPIRED.value or remaining is None or remaining <= skew_seconds:
             return RefreshEligibility(
                 eligible=False,

@@ -135,12 +135,14 @@ def format_social_account_public(row: dict) -> dict:
         "scopes": scopes,
         "account_metadata": metadata,
         "reauth_required": reauth_required,
+        "title": safe.get("account_name") or safe.get("account_handle") or "",
+        "handle": safe.get("account_handle") or "",
+        "thumbnail": safe.get("avatar_url"),
+        "followers": metadata.get("followers_count"),
+        "connected_at": safe.get("verified_at") or safe.get("created_at"),
     }
     if platform == "youtube":
         out["channel_id"] = acc_id
-        out["title"] = out["account_name"]
-        out["handle"] = out["account_handle"]
-        out["thumbnail"] = out["avatar_url"]
     return out
 
 

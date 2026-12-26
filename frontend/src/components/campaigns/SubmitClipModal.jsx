@@ -17,23 +17,38 @@ export const SubmitClipModal = ({ campaign, onClose, onDone }) => {
   const [selectedMediaId, setSelectedMediaId] = useState("");
   const [selectedPermalink, setSelectedPermalink] = useState("");
   const [reels, setReels] = useState([]);
+  const [nextCursor, setNextCursor] = useState(null);
   const [reelsLoading, setReelsLoading] = useState(false);
+  const [loadingMoreReels, setLoadingMoreReels] = useState(false);
   const [reelsError, setReelsError] = useState("");
   const [thumbErrors, setThumbErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const loadReels = async (forceRefresh = false) => {
-    setReelsLoading(true);
-    setReelsError("");
+  const loadReels = async (forceRefresh = false, afterCursor = null) => {
+    const isLoadMore = Boolean(afterCursor);
+    if (isLoadMore) {
+      setLoadingMoreReels(true);
+    } else {
+      setReelsLoading(true);
+      setReelsError("");
+    }
     try {
-      const res = await getConnectedInstagramReels(null, 25, { forceRefresh });
+      const res = await getConnectedInstagramReels(null, 25, {
+        forceRefresh,
+        after: afterCursor,
+      });
       const list = Array.isArray(res?.reels)
         ? res.reels
         : Array.isArray(res?.items)
           ? res.items
           : [];
-      setReels(list);
+      setReels((prev) => {
+        if (!isLoadMore) return list;
+        const seen = new Set(prev.map((r) => r.media_id || r.id));
+        return [...prev, ...list.filter((r) => !seen.has(r.media_id || r.id))];
+      });
+      setNextCursor(res?.next_cursor || null);
     } catch (e) {
       const detail = e?.response?.data?.detail;
       setReelsError(
@@ -41,9 +56,16 @@ export const SubmitClipModal = ({ campaign, onClose, onDone }) => {
           ? detail
           : "Could not load recent Reels. You can still paste an Instagram Reel URL below."
       );
-      setReels([]);
+      if (!isLoadMore) {
+        setReels([]);
+        setNextCursor(null);
+      }
     } finally {
-      setReelsLoading(false);
+      if (isLoadMore) {
+        setLoadingMoreReels(false);
+      } else {
+        setReelsLoading(false);
+      }
     }
   };
 
@@ -212,16 +234,27 @@ export const SubmitClipModal = ({ campaign, onClose, onDone }) => {
                           <p className="font-bold text-xs truncate">{title}</p>
                           <div className="flex items-center gap-3 mt-1 font-mono text-[10px] text-[#2D2D2D]">
                             <span className="flex items-center gap-1">
-                              <Heart size={10} /> {Number(reel.like_count ?? 0).toLocaleString()}
+                              <Heart size={10} /> {Number(reel.likes ?? reel.like_count ?? 0).toLocaleString()}
                             </span>
                             <span className="flex items-center gap-1">
-                              <MessageCircle size={10} /> {Number(reel.comments_count ?? 0).toLocaleString()}
+                              <MessageCircle size={10} /> {Number(reel.comments ?? reel.comments_count ?? 0).toLocaleString()}
                             </span>
                           </div>
                         </div>
                       </button>
                     );
                   })}
+                  {nextCursor && (
+                    <button
+                      type="button"
+                      onClick={() => loadReels(true, nextCursor)}
+                      disabled={loadingMoreReels}
+                      className="w-full py-2 px-3 rounded-lg border-2 border-black font-mono text-[11px] font-bold hover:bg-[#F8F8F8] transition-all"
+                      data-testid="load-more-reels-btn"
+                    >
+                      {loadingMoreReels ? "Loading more…" : "Load more Reels"}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

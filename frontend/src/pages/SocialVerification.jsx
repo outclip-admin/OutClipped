@@ -130,11 +130,15 @@ export default function SocialVerification() {
     if (igStatus === "connected") {
       shouldForceRefresh = true;
       const acct = params.get("account");
+      const count = Number(params.get("count") || 1);
       setIgBanner({
         type: "success",
-        message: acct
-          ? `Connected Instagram account @${acct.replace(/^@+/, "")}.`
-          : "Instagram account connected successfully.",
+        message:
+          count > 1
+            ? `Connected ${count} Instagram accounts via Meta Unified Login.`
+            : acct
+              ? `Connected Instagram account @${acct.replace(/^@+/, "")}.`
+              : "Instagram account connected successfully.",
       });
       if (auth?.refresh) {
         auth.refresh();
@@ -342,7 +346,7 @@ export default function SocialVerification() {
               <div>
                 <h3 className="font-display text-lg font-black">Instagram</h3>
                 <p className="text-xs text-[#2D2D2D]">
-                  Connect an Instagram Creator or Business account via official Instagram Login.
+                  Connect an Instagram Creator or Business account via Meta Unified Login.
                 </p>
               </div>
             </div>
@@ -379,11 +383,13 @@ export default function SocialVerification() {
             ) : (
               <ul className="space-y-3" data-testid="ig-accounts-list">
                 {igAccounts.map((acc) => {
-                  const cleanHandle = (acc.handle || "").replace(/^@+/, "");
+                  const cleanHandle = (acc.account_handle || acc.handle || "").replace(/^@+/, "");
+                  const displayName = acc.account_name || acc.title || (cleanHandle ? `@${cleanHandle}` : "Instagram Account");
+                  const avatarUrl = acc.avatar_url || acc.thumbnail;
                   const profileUrl = acc.url || (cleanHandle ? `https://www.instagram.com/${cleanHandle}/` : null);
-                  const followers = acc.followers ?? acc.account_metadata?.followers_count;
+                  const followers = acc.account_metadata?.followers_count ?? acc.followers;
                   const needsReauth = Boolean(acc.reauth_required) || acc.token_status !== "active";
-                  const showAvatar = acc.thumbnail && !igAvatarErrors[acc.id];
+                  const showAvatar = avatarUrl && !igAvatarErrors[acc.id];
                   const connectedDate = acc.connected_at || acc.verified_at;
 
                   return (
@@ -394,7 +400,7 @@ export default function SocialVerification() {
                     >
                       {showAvatar ? (
                         <img
-                          src={acc.thumbnail}
+                          src={avatarUrl}
                           alt=""
                           onError={() => setIgAvatarErrors((prev) => ({ ...prev, [acc.id]: true }))}
                           className="w-10 h-10 rounded-full border-2 border-black object-cover shrink-0"
@@ -406,9 +412,7 @@ export default function SocialVerification() {
                       )}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <p className="font-bold truncate">
-                            {acc.title || (cleanHandle ? `@${cleanHandle}` : "Instagram Account")}
-                          </p>
+                          <p className="font-bold truncate">{displayName}</p>
                           {acc.account_type && (
                             <span
                               className="oc-chip"

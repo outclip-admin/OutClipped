@@ -285,7 +285,7 @@ def _sync_editor_participation_snapshot(
     sb = _db()
     cls_resp = (
         sb.table("clips")
-        .select("clip_url,views,likes,comments,ocv,is_deleted,submitted_at")
+        .select("clip_url,views,likes,comments,ocv,is_deleted,submitted_at,yt_meta")
         .eq("campaign_id", campaign_id)
         .eq("editor_id", editor_id)
         .execute()
@@ -300,8 +300,18 @@ def _sync_editor_participation_snapshot(
     tot_views = sum(int(cl.get("views") or 0) for cl in active_cls)
     tot_likes = sum(int(cl.get("likes") or 0) for cl in active_cls)
     tot_comments = sum(int(cl.get("comments") or 0) for cl in active_cls)
+    tot_shares = 0
+    for cl in active_cls:
+        ym = cl.get("yt_meta") if isinstance(cl.get("yt_meta"), dict) else {}
+        mi = ym.get("media_insights") if isinstance(ym.get("media_insights"), dict) else {}
+        raw_sh = mi.get("shares") if mi.get("shares") is not None else ym.get("shares")
+        if raw_sh is not None:
+            try:
+                tot_shares += max(0, int(raw_sh))
+            except (TypeError, ValueError):
+                pass
     tot_ocv = round(sum(float(cl.get("ocv") or 0.0) for cl in active_cls), 2)
-    agg_metrics = calculate_ocv_metrics(views=tot_views, likes=tot_likes, comments=tot_comments, shares=0)
+    agg_metrics = calculate_ocv_metrics(views=tot_views, likes=tot_likes, comments=tot_comments, shares=tot_shares)
 
     resolved_url = latest_clip_url or (active_cls[0].get("clip_url") if active_cls else None)
     sb.table("participations").update({
@@ -343,16 +353,26 @@ async def _sync_instagram_clips(
     now,
     target_ocv_by_camp: Dict[str, float],
     camp_clip_ocvs: Dict[str, Dict[str, float]],
+    manual: bool = False,
 ) -> dict:
-    """Refresh Instagram Reel metrics. Never zeroes/deletes clips because of token or upstream problems."""
+    """Refresh Instagram Reel metrics via Unified Login Graph API.
+
+    Never zeroes or deletes clips because of token, rate-limit, or upstream errors.
+    Preserves historical analytics snapshots in both `yt_meta.metric_history` and
+    `public.clip_metric_snapshots`.
+    """
     import asyncio
     from fastapi import HTTPException
     from services.instagram_oauth import (
         MEDIA_FIELDS,
         InstagramGraphError,
+        build_clip_analytics_metadata,
+        extract_media_field_metrics,
         fetch_instagram_media_insights_raw,
         get_valid_instagram_access_token,
         graph_get,
+        graph_paginate,
+        record_clip_metric_snapshot,
     )
 
     res = {
@@ -364,10 +384,11 @@ async def _sync_instagram_clips(
         groups[(cl.get("editor_id"), cl.get("channel_id"))].append(cl)
 
     sem = asyncio.Semaphore(5)
+    source_tag = "manual_sync" if manual else "scheduled_sync"
 
     for (editor_id, channel_id), clips in groups.items():
         try:
-            _row, token_secret = await get_valid_instagram_access_token(
+            row, token_secret = await get_valid_instagram_access_token(
                 user_id=str(editor_id or ""), account_id=str(channel_id or "") or None, sb=sb
             )
         except HTTPException as exc:
@@ -379,17 +400,23 @@ async def _sync_instagram_clips(
             logger.warning(f"Instagram sync token lookup failed ({type(exc).__name__}); metrics left unchanged.")
             continue
 
+        ig_account_id = str(row.get("account_id") or channel_id or "").strip()
         token = token_secret.get_secret_value()
         media_by_id: Dict[str, dict] = {}
         list_ok = True
         try:
-            page = await graph_get("me/media", token, {"fields": MEDIA_FIELDS, "limit": 50})
-            for m in (page.get("data") or []):
+            page = await graph_paginate(
+                f"{ig_account_id}/media",
+                token,
+                {"fields": MEDIA_FIELDS, "limit": 50},
+                max_pages=3,
+            )
+            for m in page["items"]:
                 if isinstance(m, dict) and m.get("id"):
                     media_by_id[str(m["id"])] = m
         except InstagramGraphError as exc:
             list_ok = False
-            logger.warning(f"Instagram /me/media failed during sync (HTTP {exc.status_code}).")
+            logger.warning(f"Instagram /{ig_account_id}/media failed during sync (HTTP {exc.status_code}).")
 
         async def _process(c_doc: dict):
             async with sem:
@@ -404,7 +431,7 @@ async def _sync_instagram_clips(
                         except InstagramGraphError as exc:
                             if exc.code == 100 and exc.status_code == 400:
                                 try:
-                                    await graph_get("me", token, {"fields": "id"})
+                                    await graph_get(ig_account_id, token, {"fields": "id"})
                                 except InstagramGraphError:
                                     res["failed_clips"] += 1
                                     return
@@ -424,19 +451,28 @@ async def _sync_instagram_clips(
                             res["failed_clips"] += 1
                             return
 
-                    likes = item.get("like_count")
-                    comments = item.get("comments_count")
-                    likes = int(likes) if likes is not None else int(c_doc.get("likes") or 0)
-                    comments = int(comments) if comments is not None else int(c_doc.get("comments") or 0)
-
+                    prior = c_doc.get("yt_meta") if isinstance(c_doc.get("yt_meta"), dict) else {}
+                    prior_ins = prior.get("media_insights") if isinstance(prior.get("media_insights"), dict) else {}
+                    mf = extract_media_field_metrics(item)
                     insights = await fetch_instagram_media_insights_raw(access_token=token, media_id=vid)
-                    ins = insights.get("metrics") or {}
-                    if insights.get("available") and ins.get("views") is not None:
-                        views = max(0, int(ins["views"]))
-                    else:
-                        views = int(c_doc.get("views") or 0)
+                    ins = insights.get("metrics") or {"views": None, "reach": None, "shares": None, "saved": None}
 
-                    ocv_res = calculate_ocv_metrics(views=views, likes=likes, comments=comments, shares=0)
+                    # Never overwrite previously verified metrics with 0 when insights lag or are unavailable.
+                    likes = mf["likes"] if mf["likes"] is not None else int(c_doc.get("likes") or 0)
+                    comments = mf["comments"] if mf["comments"] is not None else int(c_doc.get("comments") or 0)
+                    views = ins["views"] if ins.get("views") is not None else int(c_doc.get("views") or 0)
+                    prior_shares = prior_ins.get("shares") if prior_ins.get("shares") is not None else prior.get("shares")
+                    if ins.get("shares") is not None:
+                        shares_for_ocv = int(ins["shares"])
+                    elif prior_shares is not None:
+                        try:
+                            shares_for_ocv = max(0, int(prior_shares))
+                        except (TypeError, ValueError):
+                            shares_for_ocv = 0
+                    else:
+                        shares_for_ocv = 0
+
+                    ocv_res = calculate_ocv_metrics(views=views, likes=likes, comments=comments, shares=shares_for_ocv)
                     raw_ocv = float(ocv_res["total_ocv"])
                     target_ocv = target_ocv_by_camp.get(camp_key, 0.0)
                     if target_ocv > 0:
@@ -445,22 +481,41 @@ async def _sync_instagram_clips(
                     else:
                         ocv_val = round(raw_ocv, 2)
 
-                    prior = c_doc.get("yt_meta") if isinstance(c_doc.get("yt_meta"), dict) else {}
-                    new_meta = {**prior, "views": views, "likes": likes, "comments": comments, "raw_ocv": raw_ocv,
-                                "insights_available": bool(insights.get("available"))}
-                    for k in ("shares", "saved", "reach"):
-                        if ins.get(k) is not None:
-                            new_meta[k] = ins[k]
-                    if item.get("thumbnail_url"):
-                        new_meta["thumbnail_url"] = item["thumbnail_url"]
+                    captured_at = now.isoformat()
+                    new_meta = build_clip_analytics_metadata(
+                        prior,
+                        shortcode=item.get("shortcode"),
+                        permalink=item.get("permalink"),
+                        media_product_type=item.get("media_product_type"),
+                        thumbnail_url=item.get("thumbnail_url"),
+                        media_fields=mf,
+                        media_insights=ins,
+                        insights_available=bool(insights.get("available")),
+                        insights_reason=insights.get("reason"),
+                        raw_ocv=raw_ocv,
+                        source=source_tag,
+                        captured_at=captured_at,
+                    )
 
                     await db_exec(sb.table("clips").update({
                         "views": views, "likes": likes, "comments": comments,
                         "engagement_pct": ocv_res["engagement_rate"],
                         "points": ocv_val, "retention_mult": 1.0,
                         "engagement_mult": ocv_res["engagement_multiplier"], "hit_mult": 1.0,
-                        "ocv": ocv_val, "last_synced_at": now.isoformat(), "yt_meta": new_meta,
+                        "ocv": ocv_val, "last_synced_at": captured_at, "yt_meta": new_meta,
                     }).eq("clip_id", c_id_key))
+                    record_clip_metric_snapshot(
+                        sb=sb,
+                        clip_id=c_id_key,
+                        campaign_id=camp_key,
+                        editor_id=str(c_doc.get("editor_id") or ""),
+                        platform="INSTAGRAM_REELS",
+                        source=source_tag,
+                        media_fields=mf,
+                        media_insights=ins,
+                        ocv=ocv_val,
+                        captured_at=captured_at,
+                    )
                     camp_clip_ocvs[camp_key][c_id_key] = ocv_val
                     res["synced"].append(c_id_key)
                     res["campaigns"].add(camp_key)
@@ -470,7 +525,7 @@ async def _sync_instagram_clips(
                     logger.warning(f"Instagram metric sync failed for clip {c_id_key}: {type(exc).__name__}")
 
         if not list_ok:
-            # /me/media failed: still try per-clip lookups, which classify auth/rate problems safely.
+            # Media edge failed: still try per-clip lookups, which classify auth/rate problems safely.
             pass
         # Sequential ordering keeps shared campaign OCV caps deterministic; Semaphore bounds API pressure.
         for c_doc in sorted(clips, key=lambda c: (str(c.get("submitted_at") or ""), str(c.get("clip_id") or ""))):
@@ -567,7 +622,12 @@ async def sync_clips_internal(campaign_id: Optional[str] = None, manual: bool = 
 
     if ig_stale:
         ig_res = await _sync_instagram_clips(
-            ig_stale, sb=sb, now=now, target_ocv_by_camp=target_ocv_by_camp, camp_clip_ocvs=camp_clip_ocvs
+            ig_stale,
+            sb=sb,
+            now=now,
+            target_ocv_by_camp=target_ocv_by_camp,
+            camp_clip_ocvs=camp_clip_ocvs,
+            manual=manual,
         )
         synced_clip_ids.extend(ig_res["synced"])
         removed_clip_ids.extend(ig_res["removed"])

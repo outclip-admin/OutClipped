@@ -314,13 +314,26 @@ export const startInstagramOAuth = (returnPath = "/app/social-verification") =>
 export const getConnectedInstagramReels = (accountId = null, limit = 25, options = {}) =>
   cachedGet(
     "/social/instagram/reels",
-    { params: { ...(accountId ? { account_id: accountId } : {}), limit }, forceRefresh: Boolean(options.forceRefresh) },
+    {
+      params: {
+        ...(accountId ? { account_id: accountId } : {}),
+        limit,
+        ...(options.after ? { after: options.after } : {}),
+      },
+      forceRefresh: Boolean(options.forceRefresh),
+    },
     15000
   );
 export const getInstagramReelInsights = (mediaId, accountId = null, options = {}) =>
   cachedGet(
     `/social/instagram/insights/${encodeURIComponent(mediaId)}`,
     { params: accountId ? { account_id: accountId } : {}, forceRefresh: Boolean(options.forceRefresh) },
+    15000
+  );
+export const getInstagramAccountInsights = (accountId = null, period = "day", options = {}) =>
+  cachedGet(
+    "/social/instagram/account-insights",
+    { params: { ...(accountId ? { account_id: accountId } : {}), period }, forceRefresh: Boolean(options.forceRefresh) },
     15000
   );
 

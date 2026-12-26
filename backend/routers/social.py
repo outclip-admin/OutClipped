@@ -27,7 +27,9 @@ from services.social_accounts import (
 )
 from services.instagram_oauth import (
     complete_instagram_oauth_callback,
+    disconnect_instagram_account,
     fetch_connected_instagram_reels,
+    fetch_instagram_account_insights,
     fetch_instagram_reel_insights,
     handle_instagram_data_deletion_webhook,
     handle_instagram_deauthorize_webhook,
@@ -662,6 +664,24 @@ async def remove_connected_social_account(
     authorization: Optional[str] = Header(None),
 ):
     user = await get_current_user(request, session_token, authorization)
+    plat_norm = str(platform or "").strip().lower()
+    is_ig = plat_norm in ("instagram", "ig", "instagram_reels")
+    if not plat_norm:
+        try:
+            existing = await asyncio.to_thread(
+                lambda: supabase.table("social_accounts").select("id,account_id,platform").eq("user_id", user["user_id"]).execute()
+            )
+            rows = existing.data if hasattr(existing, "data") else (existing.get("data") or [])
+            ref = str(account_ref or "").strip()
+            for r in (rows or []):
+                if isinstance(r, dict) and (str(r.get("id") or "") == ref or str(r.get("account_id") or "") == ref):
+                    if str(r.get("platform") or "").strip().lower() == "instagram":
+                        is_ig = True
+                    break
+        except Exception:
+            pass
+    if is_ig:
+        return await disconnect_instagram_account(user["user_id"], account_ref, sb=supabase)
     return await asyncio.to_thread(
         disconnect_social_account,
         user["user_id"],
@@ -725,8 +745,11 @@ async def instagram_oauth_callback(
     target_origin = _resolve_safe_frontend_origin(ctx.get("frontend_origin"))
     target_path = ctx.get("return_path") if isinstance(ctx.get("return_path"), str) and ctx["return_path"].startswith("/") else fallback_path
     acct = result.get("account") or {}
-    qs = urlencode({"instagram": "connected", "account": str(acct.get("account_handle") or acct.get("account_name") or "")})
-    return RedirectResponse(url=f"{target_origin}{target_path}?{qs}", status_code=302)
+    all_accts = result.get("accounts") or [acct]
+    qs_params = {"instagram": "connected", "account": str(acct.get("account_handle") or acct.get("account_name") or "")}
+    if len(all_accts) > 1:
+        qs_params["count"] = str(len(all_accts))
+    return RedirectResponse(url=f"{target_origin}{target_path}?{urlencode(qs_params)}", status_code=302)
 
 
 @social_oauth_callback_router.post("/social/instagram/webhooks/deauthorize")
@@ -749,11 +772,28 @@ async def instagram_list_reels(
     request: Request,
     account_id: Optional[str] = None,
     limit: int = 25,
+    after: Optional[str] = None,
     session_token: Optional[str] = Cookie(None),
     authorization: Optional[str] = Header(None),
 ):
     user = await get_current_user(request, session_token, authorization)
-    return await fetch_connected_instagram_reels(user_id=user["user_id"], account_id=account_id, limit=limit, sb=supabase)
+    return await fetch_connected_instagram_reels(
+        user_id=user["user_id"], account_id=account_id, limit=limit, after=after, sb=supabase
+    )
+
+
+@router.get("/social/instagram/account-insights")
+async def instagram_account_insights(
+    request: Request,
+    account_id: Optional[str] = None,
+    period: str = "day",
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    return await fetch_instagram_account_insights(
+        user_id=user["user_id"], account_id=account_id, period=period, sb=supabase
+    )
 
 
 @router.get("/social/instagram/insights/{media_id}")
