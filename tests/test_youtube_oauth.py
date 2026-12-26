@@ -59,6 +59,7 @@ from tests.test_p01a2_channel_verification import (  # noqa: E402
 
 
 def _configure_google_oauth_env(monkeypatch):
+    monkeypatch.delenv("FRONTEND_APP_URL", raising=False)
     monkeypatch.setenv(SOCIAL_TOKEN_ENCRYPTION_KEY_ENV, generate_social_encryption_key())
     monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "test-google-client-id.apps.googleusercontent.com")
     monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "test-google-client-secret")
