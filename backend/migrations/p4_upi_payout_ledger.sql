@@ -19,10 +19,16 @@ CREATE TABLE IF NOT EXISTS payout_ledger (
   amount_inr NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
   status TEXT NOT NULL DEFAULT 'READY_FOR_PAYOUT',
   payout_utr TEXT,
-  paid_at TIMESTAMPTZ,-
+  paid_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   CONSTRAINT uq_payout_ledger_campaign_editor UNIQUE (campaign_id, editor_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_payout_ledger_editor_status
   ON payout_ledger (editor_id, status);
+
+-- Lock down direct PostgREST client access; payout_ledger is backend service_role only.
+ALTER TABLE payout_ledger ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE payout_ledger FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE payout_ledger TO service_role;

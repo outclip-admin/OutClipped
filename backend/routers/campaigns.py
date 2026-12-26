@@ -304,7 +304,7 @@ async def publish_campaign(
     if campaign.get("status") != "DRAFT":
         raise HTTPException(400, "Only draft campaigns can be published")
     upd = {
-        "status": "PENDING_PAYMENT",
+        "status": "AWAITING_FUNDING",
         "escrow_order_id": payload["payment_reference"],
         "published_at": now_iso()
     }
@@ -316,7 +316,7 @@ async def publish_campaign(
         description=f"Your campaign '{campaign.get('title')}' has been published and is awaiting funding approval.",
         related_entity={"type": "campaign", "id": campaign_id}
     )
-    return {"ok": True, "campaign_id": campaign_id, "status": "PENDING_PAYMENT", "escrow_order_id": payload["payment_reference"]}
+    return {"ok": True, "campaign_id": campaign_id, "status": "AWAITING_FUNDING", "escrow_order_id": payload["payment_reference"]}
 
 
 class SubmitPaymentRefIn(BaseModel):
