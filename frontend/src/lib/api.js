@@ -250,7 +250,13 @@ export const adminFundingDecision = (id, decision) => api.post(`/admin/campaigns
 export const adminApprovalDecision = (id, decision) => api.post(`/admin/campaigns/${id}/approval-decision`, { decision }).then(r => r.data);
 export const saveBankDetails = (data) => api.post("/profile/bank-details", data).then(r => r.data);
 export const getEarnings = (options = {}) => cachedGet("/earnings", { forceRefresh: Boolean(options.forceRefresh) }, 15000);
-export const joinCampaign = (id, youtube_channel) => api.post(`/campaigns/${id}/join`, { youtube_channel }).then(r => r.data);
+export const joinCampaign = (id, youtube_channel, extra = {}) => {
+  const payload = { ...extra };
+  if (youtube_channel !== undefined && youtube_channel !== null) {
+    payload.youtube_channel = youtube_channel;
+  }
+  return api.post(`/campaigns/${id}/join`, payload).then(r => r.data);
+};
 export const submitShort = (id, short_url) => api.post(`/campaigns/${id}/submit-short`, { short_url }).then(r => r.data);
 export const syncCampaignMetrics = (id) => api.post(`/campaigns/${id}/sync-metrics`).then(r => r.data);
 
@@ -300,11 +306,42 @@ export const startYoutubeVerification = (youtube_channel) => api.post("/social/s
 export const verifyYoutube = (youtube_channel) => api.post("/social/verify-youtube", { youtube_channel }).then(r => r.data);
 export const removeVerifiedChannel = (channelId) => api.delete(`/social/verified-channels/${channelId}`).then(r => r.data);
 export const getVerificationStatus = (options = {}) => cachedGet("/social/verification-status", { forceRefresh: Boolean(options.forceRefresh) }, 15000);
-export const getConnectedSocialAccounts = (platform = null, options = {}) => cachedGet("/social/accounts", { params: platform ? { platform } : {}, forceRefresh: Boolean(options.forceRefresh) }, 15000);
-export const disconnectSocialAccount = (accountRef, platform = null) => api.delete(`/social/accounts/${accountRef}`, { params: platform ? { platform } : {} }).then(r => r.data);
+export const getConnectedSocialAccounts = (platform = null, options = {}) =>
+  cachedGet("/social/accounts", { params: platform ? { platform } : {}, forceRefresh: Boolean(options.forceRefresh) }, 15000);
+export const disconnectSocialAccount = (accountRef, platform = null) =>
+  api.delete(`/social/accounts/${encodeURIComponent(accountRef)}`, { params: platform ? { platform } : {} }).then(r => r.data);
 export const startYouTubeOAuth = (returnPath = "/app/social-verification") => api.post("/social/youtube/oauth/start", { return_path: returnPath }).then(r => r.data);
 export const getConnectedYouTubeVideos = (channelId = null, limit = 25, options = {}) => cachedGet("/social/youtube/videos", { params: { ...(channelId ? { channel_id: channelId } : {}), limit }, forceRefresh: Boolean(options.forceRefresh) }, 30000);
 export const getYouTubeVideoAnalytics = (videoId, channelId = null, days = 90) => api.get(`/social/youtube/analytics/${videoId}`, { params: { ...(channelId ? { channel_id: channelId } : {}), days } }).then(r => r.data);
+
+// Instagram Unified Login OAuth
+export const startInstagramOAuth = (returnPath = "/app/social-verification") =>
+  api.post("/social/instagram/oauth/start", { return_path: returnPath }).then(r => r.data);
+export const getConnectedInstagramReels = (accountId = null, limit = 25, options = {}) =>
+  cachedGet(
+    "/social/instagram/reels",
+    {
+      params: {
+        ...(accountId ? { account_id: accountId } : {}),
+        limit,
+        ...(options.after ? { after: options.after } : {}),
+      },
+      forceRefresh: Boolean(options.forceRefresh),
+    },
+    15000
+  );
+export const getInstagramReelInsights = (mediaId, accountId = null, options = {}) =>
+  cachedGet(
+    `/social/instagram/insights/${encodeURIComponent(mediaId)}`,
+    { params: accountId ? { account_id: accountId } : {}, forceRefresh: Boolean(options.forceRefresh) },
+    15000
+  );
+export const getInstagramAccountInsights = (accountId = null, period = "day", options = {}) =>
+  cachedGet(
+    "/social/instagram/account-insights",
+    { params: { ...(accountId ? { account_id: accountId } : {}), period }, forceRefresh: Boolean(options.forceRefresh) },
+    15000
+  );
 
 // Wallet and Admin
 export const getWithdrawals = () => cachedGet("/wallet/withdrawals", {}, 10000);

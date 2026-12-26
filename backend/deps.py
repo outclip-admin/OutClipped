@@ -959,8 +959,12 @@ class FeaturedClipIn(BaseModel):
     thumbnail_url: Optional[str] = Field(None, max_length=500)
     video_url: Optional[str] = Field(None, max_length=500)
 
+SUPPORTED_CAMPAIGN_PLATFORMS = ("YOUTUBE_SHORTS", "INSTAGRAM_REELS")
+
 class JoinCampaignIn(BaseModel):
-    youtube_channel: str
+    youtube_channel: Optional[str] = None
+    instagram_account: Optional[str] = None
+    platform: Optional[str] = None
 
 class VerifyYouTubeIn(BaseModel):
     youtube_channel: str
@@ -1012,7 +1016,7 @@ class CreateCampaignIn(BaseModel):
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     source_video_urls: List[str] = []
-    allowed_platforms: List[str] = ["YOUTUBE_SHORTS", "TIKTOK", "INSTAGRAM_REELS"]
+    allowed_platforms: List[str] = ["YOUTUBE_SHORTS"]
     brief: Optional[dict] = None
     assets: Optional[dict] = None
     thumbnail_url: Optional[str] = Field(None, max_length=1000)
@@ -1035,6 +1039,7 @@ class SubmitClipIn(BaseModel):
     campaign_id: str
     platform: Optional[str] = "YOUTUBE_SHORTS"
     clip_url: str
+    media_id: Optional[str] = None
 
 class CreatorApplyIn(BaseModel):
     name: str

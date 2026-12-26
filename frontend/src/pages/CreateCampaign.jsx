@@ -31,6 +31,7 @@ export default function CreateCampaign() {
   const [form, setForm] = useState({
     // step 1
     title: "", content_type: "", description: "", thumbnail_url: "",
+    allowed_platforms: ["YOUTUBE_SHORTS"],
     // step 2 - brief
     brief: {
       objective: "", target_audience: "", content_style: "",
@@ -69,6 +70,10 @@ export default function CreateCampaign() {
             content_type: res.content_type || "",
             description: res.description || "",
             thumbnail_url: res.thumbnail_url || "",
+            allowed_platforms:
+              Array.isArray(res.allowed_platforms) && res.allowed_platforms.length > 0
+                ? res.allowed_platforms
+                : ["YOUTUBE_SHORTS"],
             brief: res.brief || {
               objective: "", target_audience: "", content_style: "",
               topics_focus: "", topics_avoid: "",
@@ -103,6 +108,18 @@ export default function CreateCampaign() {
   const setF = (k, v) => setForm((s) => ({ ...s, [k]: v }));
   const setB = (k, v) => setForm((s) => ({ ...s, brief: { ...s.brief, [k]: v } }));
   const setA = (k, v) => setForm((s) => ({ ...s, assets: { ...s.assets, [k]: v } }));
+  const togglePlatform = (platformKey) => {
+    setForm((s) => {
+      const current = Array.isArray(s.allowed_platforms) && s.allowed_platforms.length > 0
+        ? s.allowed_platforms
+        : ["YOUTUBE_SHORTS"];
+      if (current.includes(platformKey)) {
+        if (current.length <= 1) return s;
+        return { ...s, allowed_platforms: current.filter((p) => p !== platformKey) };
+      }
+      return { ...s, allowed_platforms: [...current, platformKey] };
+    });
+  };
 
   const [thumbUploading, setThumbUploading] = useState(false);
   const [thumbError, setThumbError] = useState("");
@@ -311,6 +328,46 @@ export default function CreateCampaign() {
                   )}
                 </div>
               </div>
+            </Field>
+            <Field label="Allowed submission platforms">
+              <div className="grid sm:grid-cols-2 gap-3" data-testid="allowed-platforms-picker">
+                {[
+                  { key: "YOUTUBE_SHORTS", label: "YouTube Shorts", desc: "Public Shorts from verified channels" },
+                  { key: "INSTAGRAM_REELS", label: "Instagram Reels", desc: "Reels from connected Creator/Business accounts" },
+                ].map((opt) => {
+                  const selected = (form.allowed_platforms || ["YOUTUBE_SHORTS"]).includes(opt.key);
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => togglePlatform(opt.key)}
+                      className={`text-left p-3.5 rounded-[12px] border transition-colors ${
+                        selected
+                          ? "bg-[var(--nav-active)] border-[var(--border-hover)] text-[var(--text)]"
+                          : "bg-transparent border-[var(--border)] text-[var(--muted)] hover:border-[var(--border-hover)] hover:text-[var(--text)]"
+                      }`}
+                      data-testid={`toggle-platform-${opt.key}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[14px] font-semibold">{opt.label}</span>
+                        <span
+                          className={`w-5 h-5 rounded-[6px] border flex items-center justify-center ${
+                            selected
+                              ? "border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]"
+                              : "border-[var(--border)] bg-transparent"
+                          }`}
+                        >
+                          {selected && <Check size={12} strokeWidth={3} />}
+                        </span>
+                      </div>
+                      <p className="text-[12px] text-[var(--muted)] mt-1">{opt.desc}</p>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[12px] text-[var(--muted)] mt-1.5">
+                Select at least one platform. Existing campaigns default to YouTube Shorts only.
+              </p>
             </Field>
             <Field label="Campaign description">
               <textarea

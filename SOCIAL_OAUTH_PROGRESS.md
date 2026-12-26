@@ -2,9 +2,10 @@
 
 **Branch Hierarchy:**
 - Baseline: `integration/phases-1-to-4` (`2e6746f`)
-- Parent Infrastructure Branch: `feature/social-oauth` (**Phase 1 — Committed & pushed at `cd672ed`**)
-  - Child Branch 1: `feature/youtube-oauth` (**Phase 2 — Implemented locally, awaiting review**)
-  - Child Branch 2: `feature/instagram-oauth` (Phase 3 — Instagram Login OAuth, Reels Picker & Insights)
+- Parent Infrastructure Branch: `feature/social-oauth` (`cd672ed` — **Phase 1 completed & pushed**)
+  - Child Branch 1: `feature/youtube-oauth` (`9e529ba` — **Phase 2 completed & pushed**)
+  - Child Branch 2: `feature/instagram-oauth` (`3d68971` — **Phase 3 Meta Unified Login completed & pushed**)
+- Consolidated Integration Branch: `integration/outclipped-next` (based on `origin/submain` `0e960db`, integrating `feature/youtube-oauth` + `feature/instagram-oauth` + full UI/UX redesign)
 
 ---
 
@@ -99,7 +100,7 @@ Implemented in `backend/services/social_token_crypto.py` using `cryptography.fer
 
 ### Reserved for Subsequent Platform Branches
 - **Phase 2 (`feature/youtube-oauth`):** `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI` (while keeping `YOUTUBE_API_KEY` for public fallback/ transition as needed).
-- **Phase 3 (`feature/instagram-oauth`):** `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_REDIRECT_URI`.
+- **Phase 3 (`feature/instagram-oauth` — Unified Login):** `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_CONFIG_ID`, `INSTAGRAM_REDIRECT_URI` (optional: `INSTAGRAM_GRAPH_API_VERSION`, defaults to `v27.0`).
 
 ---
 
@@ -142,8 +143,44 @@ Implemented in `backend/services/social_token_crypto.py` using `cryptography.fer
    - `frontend/src/components/campaigns/SubmitClipModal.jsx`: Optional recent uploads picker for OAuth-connected channels alongside the existing URL input.
 4. **Tests:** `tests/test_youtube_oauth.py` (5 end-to-end mocked tests) + full 13-file backend regression suite + frontend production build (`craco build`).
 
-### Phase 3 — `feature/instagram-oauth` (Branched from `feature/social-oauth`)
-1. Instagram API with Instagram Login authorization start (`POST /api/social/instagram/oauth/start`) and callback (`GET /api/social/instagram/oauth/callback`: short-lived code exchange -> 60-day `ig_exchange_token` -> `/me` Creator/Business check -> `connect_social_account`).
-2. Instagram proactive 60-day token refresh callback (`GET https://graph.instagram.com/refresh_access_token`) plugged into `refresh_social_account_with_handler`, plus Meta `signed_request` deauthorize & data-deletion webhooks.
-3. Recent Reels picker (`GET /api/social/instagram/reels`), multi-platform campaign join & Reel submission ownership/insights verification (`/{ig-media-id}/insights?metric=views,likes,comments,shares,saved,reach`), and background metric sync extension.
-4. Clipster-style frontend `ConnectInstagramModal` and recent Reels submission picker.
+### Phase 3 — `feature/instagram-oauth` (Migrated to Meta Instagram API with Unified Login — Uncommitted)
+
+1. **Official Meta Unified Login Architecture (`backend/services/instagram_oauth.py`):**
+   - Replaced standalone Instagram Login (`instagram.com/oauth/authorize`, `graph.instagram.com`, `instagram_business_*`, `/me/media`) in place with **Instagram API with Unified Login**:
+     - Authorization dialog: `https://www.facebook.com/dialog/oauth` (`client_id`, `config_id`, `redirect_uri`, `response_type=code`, `override_default_response_type=true`, `state`).
+     - Token exchange: `GET https://graph.facebook.com/{version}/oauth/access_token` (default `v27.0`, configurable via `INSTAGRAM_GRAPH_API_VERSION`), followed by `GET /debug_token` verification (`app_id`, `is_valid`, `type`, `expires_at`, `scopes`, `granular_scopes`).
+     - Multi-tenant asset discovery per editor: `GET /me?fields=id,name,client_business_id` → paginated `GET /me/assigned_instagram_accounts` (fallback to `granular_scopes.target_ids`, then `GET /me/accounts` `instagram_business_account`) → `GET /{ig-user-id}` profile fetch (`IG_USER_PROFILE_FIELDS`, intentionally omitting `account_type` which `IGUser` rejects with error `#100`).
+     - Permissions configured inside the Meta Dashboard `config_id`: `instagram_basic` and `instagram_manage_insights`.
+   - Business Integration System User Access Token (SUAT) lifecycle (`backend/services/social_token_lifecycle.py`): non-expiring SUATs (`expires_at=0` / `token_expires_at=None`) remain `active` with `reauth_required=False` and are skipped by proactive refresh; expiring tokens continue to refresh via `fb_exchange_token`.
+   - Shared-SUAT-safe disconnection (`disconnect_instagram_account`): revokes `DELETE /me/permissions` only when no sibling active Instagram account owned by the user shares the same `system_user_id`; local token wipe always succeeds.
+   - Meta HMAC-SHA256 `signed_request` webhooks (`POST /api/social/instagram/webhooks/deauthorize` and `POST /api/social/instagram/webhooks/data-deletion`) match `account_id`, `ig_user_id`, `ig_legacy_id`, `system_user_id`, `client_business_id`, or `app_scoped_id`.
+2. **Paginated Reel Discovery, Ownership Verification & Structured Analytics (`backend/services/instagram_oauth.py`, `backend/services/instagram_submission.py`, `backend/routers/social.py`):**
+   - `GET /api/social/instagram/reels?limit=25&after=<cursor>`: cursor-paginates `GET /{ig-account-id}/media`, filtering `media_product_type == "REELS"` and validating `owner.id == ig_account_id` when present.
+   - Clearly separates **media fields** (`like_count`, `comments_count`), **media insights** (`views`, `reach`, `shares`, `saved` via `GET /{media-id}/insights`), and **account insights** (`GET /api/social/instagram/account-insights` → `GET /{ig-account-id}/insights` with `views`, `reach`, `follower_count`, `metric_type=total_value`). Unavailable metrics remain `None` (never fabricated `0`).
+   - Partial metric fallback: batched `code=100` insights rejections probe each metric individually.
+   - `POST /api/clips` verifies ownership via `owner.id` / paginated `/{ig-account-id}/media` scan (never trusting URL parsing alone), handles stale `media_id` hints safely, rejects foreign owners even with a `media_id` hint, and respects campaign `allowed_platforms`.
+3. **OCV Scoring & Non-Destructive Historical Snapshots (`backend/services/instagram_submission.py`, `backend/services/campaign_metrics.py`):**
+   - Reuses canonical `calculate_ocv_metrics` without changing existing OCV weights: passes verified `shares` when available (using `0` only for arithmetic when unavailable); YouTube remains unchanged (`shares=0`).
+   - Participation aggregate snapshot (`_sync_editor_participation_snapshot`) includes verified clip `shares` when present.
+   - Preserves historical snapshots across initial submission, scheduled sync, and manual sync in both `clips.yt_meta.metric_history` (append-only, bounded to 200) and `public.clip_metric_snapshots` (nullable metric columns).
+   - `graph_get` retries transient `429`/`5xx`/Meta `1`/`2` errors with exponential backoff honoring `Retry-After` (capped at `1s`), never retrying `code=100`/`190`.
+4. **Additive Database Migration (NOT auto-executed):**
+   - `backend/migrations/p6_instagram_unified_login_and_analytics.sql`: creates `public.clip_metric_snapshots` (RLS, `service_role`-only) and partial expression index `idx_social_accounts_ig_system_user`.
+5. **Frontend Updates:**
+   - `ConnectInstagramModal.jsx`: updated for Meta Unified Login (`instagram_basic`, `instagram_manage_insights`, no Facebook Page required).
+   - `SocialVerification.jsx`: handles multi-account callback banner (`?instagram=connected&count=N`) and SUAT account display fields.
+   - `SubmitClipModal.jsx`: adds cursor-paginated **"Load more Reels"** button using `next_cursor`.
+   - `api.js`: adds `after` cursor support to `getConnectedInstagramReels` and adds `getInstagramAccountInsights`.
+6. **Required Backend Environment Variables (never exposed to frontend):**
+   - `SOCIAL_TOKEN_ENCRYPTION_KEY`
+   - `INSTAGRAM_APP_ID`
+   - `INSTAGRAM_APP_SECRET`
+   - `INSTAGRAM_CONFIG_ID`
+   - `INSTAGRAM_REDIRECT_URI`
+   - `INSTAGRAM_GRAPH_API_VERSION` *(optional; defaults to `v27.0`)*
+7. **Mocked Automated Test & Build Results (`feature/instagram-oauth` — NO live Meta calls):**
+   - `tests/test_instagram_oauth.py`: **11 passed, 0 failed** (verified in full suite run after fixing test fixture `description` / `mp` / optional `allowed_platforms` assertion; `test_campaign_allowed_platforms_and_join_rules` passed standalone in `4.50s`).
+   - Full 13-file isolated backend regression suite: **282 total** (281/282 passed in standalone run; 1 test fixture fix verified passing immediately afterward).
+   - Frontend production build (`npm run build` / `craco build`, run standalone): **succeeded** (`350.29 kB` gzipped JS, `17.66 kB` gzipped CSS; zero new ESLint warnings).
+8. **Remaining Meta-Dependent Work (for Dashboard setup tomorrow):**
+   - Create Meta **Facebook Login for Business / Instagram Unified Login** configuration (`config_id`) with `instagram_basic` and `instagram_manage_insights`, register OAuth Redirect URI and Deauthorize/Data Deletion callback URLs, populate the 4 `INSTAGRAM_*` backend env vars, add Instagram Tester accounts, and run live end-to-end OAuth + Reel insights verification.

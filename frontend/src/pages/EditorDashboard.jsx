@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, X } from "lucide-react";
 import {
+  getConnectedSocialAccounts,
   getDashboard,
   getEarnings,
   getMyFullProfile,
@@ -217,6 +218,7 @@ export default function EditorDashboard() {
   const [dash, setDash] = useState(null);
   const [earnings, setEarnings] = useState(null);
   const [channels, setChannels] = useState([]);
+  const [igAccounts, setIgAccounts] = useState([]);
   const [profile, setProfile] = useState(null);
 
   const [loading, setLoading] = useState(true);
@@ -270,9 +272,10 @@ export default function EditorDashboard() {
       getDashboard(20, 0, { forceRefresh }),
       getEarnings({ forceRefresh }),
       getVerifiedChannels({ forceRefresh }),
+      getConnectedSocialAccounts("instagram", { forceRefresh }),
       getMyFullProfile({ forceRefresh }),
     ])
-      .then(([campRes, dashRes, earnRes, chRes, profRes]) => {
+      .then(([campRes, dashRes, earnRes, chRes, igRes, profRes]) => {
         if (campRes.status === "fulfilled") {
           const raw = Array.isArray(campRes.value) ? campRes.value : [];
           setCampaigns(
@@ -285,6 +288,14 @@ export default function EditorDashboard() {
         if (earnRes.status === "fulfilled") setEarnings(earnRes.value);
         if (chRes.status === "fulfilled") {
           setChannels(Array.isArray(chRes.value?.youtube) ? chRes.value.youtube : []);
+        }
+        if (igRes.status === "fulfilled") {
+          const igList = Array.isArray(igRes.value?.accounts)
+            ? igRes.value.accounts
+            : Array.isArray(igRes.value?.by_platform?.instagram)
+              ? igRes.value.by_platform.instagram
+              : [];
+          setIgAccounts(igList.filter((a) => a && a.verified !== false));
         }
         if (profRes.status === "fulfilled") {
           setProfile(profRes.value);
@@ -322,7 +333,14 @@ export default function EditorDashboard() {
       ((earnings.payout_method === "UPI" && (earnings.upi_id || earnings.bank_details?.upi_id)) ||
         (earnings.payout_method === "BANK" && earnings.bank_account_number))
   );
-  const hasVerifiedAccount = channels.length > 0;
+  const hasVerifiedAccount = channels.length > 0 || igAccounts.length > 0;
+  const connectedLabel = channels[0]?.handle
+    ? `@${channels[0].handle.replace(/^@+/, "")}`
+    : igAccounts[0]?.account_handle || igAccounts[0]?.handle
+      ? `@${String(igAccounts[0].account_handle || igAccounts[0].handle).replace(/^@+/, "")}`
+      : channels.length > 0
+        ? "YouTube verified"
+        : "Instagram connected";
   const hasJoinedCampaign =
     Number(dash?.stats?.campaigns_joined || 0) > 0 ||
     (Array.isArray(dash?.active_campaigns) && dash.active_campaigns.length > 0);
@@ -354,11 +372,7 @@ export default function EditorDashboard() {
       id: "connect",
       title: "Connect an account",
       done: hasVerifiedAccount,
-      sub: hasVerifiedAccount
-        ? channels[0]?.handle
-          ? `@${channels[0].handle.replace(/^@+/, "")}`
-          : "YouTube verified"
-        : "Needed before you can submit",
+      sub: hasVerifiedAccount ? connectedLabel : "Needed before you can submit",
       onClick: () => navigate("/app/social-verification"),
     },
     {

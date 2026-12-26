@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
 import { getCampaign, listClips, lbCampaign, syncCampaignMetrics, deleteClip } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { ArrowLeft, RefreshCw, AlertCircle, ExternalLink, Trash2, Youtube } from "lucide-react";
+import { ArrowLeft, RefreshCw, AlertCircle, ExternalLink, Trash2, Youtube, Instagram } from "lucide-react";
 import CelebrationAnimation from "@/components/CelebrationAnimation";
 import { SubmitClipModal } from "@/components/campaigns/SubmitClipModal";
 import { SubmissionClipCards } from "@/components/campaigns/SubmissionClipCards";
@@ -153,7 +153,28 @@ export default function CampaignSubmissions() {
   };
 
   if (user?.role === "EDITOR") {
+    const allowed = Array.isArray(c.allowed_platforms) && c.allowed_platforms.length > 0
+      ? c.allowed_platforms
+      : ["YOUTUBE_SHORTS"];
+    const allowsYt = allowed.includes("YOUTUBE_SHORTS");
+    const allowsIg = allowed.includes("INSTAGRAM_REELS");
+    const platformLabel = allowsYt && allowsIg
+      ? "YouTube Shorts or Instagram Reels"
+      : allowsIg
+        ? "Instagram Reels"
+        : "YouTube Shorts";
+    const accountLabel = allowsYt && allowsIg
+      ? "verified YouTube channel or Instagram account"
+      : allowsIg
+        ? "connected Instagram account"
+        : "verified YouTube channel";
+    const isIgClip = (clip) =>
+      clip?.platform === "INSTAGRAM_REELS" ||
+      String(clip?.clip_url || "").toLowerCase().includes("instagram.com");
     const getThumb = (clip) => {
+      if (isIgClip(clip)) {
+        return clip?.yt_meta?.thumbnail_url || clip?.thumbnail_url || null;
+      }
       if (clip?.video_id) return `https://i.ytimg.com/vi/${clip.video_id}/mqdefault.jpg`;
       const m = String(clip?.clip_url || "").match(/(?:shorts\/|v=|\/vi\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
       return m && m[1] ? `https://i.ytimg.com/vi/${m[1]}/mqdefault.jpg` : null;
@@ -208,9 +229,9 @@ export default function CampaignSubmissions() {
           isParticipant ? (
             <div className="ed-card flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4" data-testid="submit-hero">
               <div>
-                <h2 className="text-[16px] font-bold">Submit a new YouTube Short</h2>
+                <h2 className="text-[16px] font-bold">Submit a new {platformLabel}</h2>
                 <p className="text-[12.5px] mt-1" style={{ color: "var(--ed-muted)" }}>
-                  Post your public Short URL from your verified channel to automatically track views and OCV.
+                  Submit from your {accountLabel} to automatically track views and OCV.
                 </p>
               </div>
               <button
@@ -227,7 +248,7 @@ export default function CampaignSubmissions() {
               <div>
                 <h2 className="text-[16px] font-bold">Join this campaign to submit clips</h2>
                 <p className="text-[12.5px] mt-1" style={{ color: "var(--ed-muted)" }}>
-                  Verify and select your YouTube channel on the campaign page first.
+                  Connect and select your {accountLabel} on the campaign page first.
                 </p>
               </div>
               <Link to={`/app/campaigns/${id}`} className="ed-btn-cobalt shrink-0" data-testid="go-join-campaign-btn">
@@ -254,7 +275,18 @@ export default function CampaignSubmissions() {
                       className="w-24 h-16 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
                       style={{ background: "var(--ed-elevated)" }}
                     >
-                      {thumb ? <img src={thumb} alt="" className="w-full h-full object-cover" /> : <Youtube size={20} style={{ color: "var(--ed-muted)" }} />}
+                      {thumb ? (
+                        <img
+                          src={thumb}
+                          alt=""
+                          onError={(e) => { e.currentTarget.style.display = "none"; }}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : isIgClip(cl) ? (
+                        <Instagram size={20} style={{ color: "#E1306C" }} />
+                      ) : (
+                        <Youtube size={20} style={{ color: "var(--ed-muted)" }} />
+                      )}
                     </div>
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-start justify-between gap-2">
@@ -304,7 +336,18 @@ export default function CampaignSubmissions() {
                       className="w-20 h-14 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
                       style={{ background: "var(--ed-elevated)" }}
                     >
-                      {thumb ? <img src={thumb} alt="" className="w-full h-full object-cover" /> : <Youtube size={18} style={{ color: "var(--ed-muted)" }} />}
+                      {thumb ? (
+                        <img
+                          src={thumb}
+                          alt=""
+                          onError={(e) => { e.currentTarget.style.display = "none"; }}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : isIgClip(cl) ? (
+                        <Instagram size={18} style={{ color: "#E1306C" }} />
+                      ) : (
+                        <Youtube size={18} style={{ color: "var(--ed-muted)" }} />
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px] font-semibold truncate">{cl.editor?.name || "Editor"}</p>
@@ -385,12 +428,27 @@ export default function CampaignSubmissions() {
       )}
 
       {/* Submit New Clip Hero Box (only shown when editor has joined the active campaign) */}
-      {c.status === "ACTIVE" && user?.role === "EDITOR" && (
-        isParticipant ? (
+      {c.status === "ACTIVE" && user?.role === "EDITOR" && (() => {
+        const allowed = Array.isArray(c.allowed_platforms) && c.allowed_platforms.length > 0
+          ? c.allowed_platforms
+          : ["YOUTUBE_SHORTS"];
+        const allowsYt = allowed.includes("YOUTUBE_SHORTS");
+        const allowsIg = allowed.includes("INSTAGRAM_REELS");
+        const platformLabel = allowsYt && allowsIg
+          ? "YouTube Shorts or Instagram Reels"
+          : allowsIg
+            ? "Instagram Reels"
+            : "YouTube Shorts";
+        const accountLabel = allowsYt && allowsIg
+          ? "verified YouTube channel or Instagram account"
+          : allowsIg
+            ? "connected Instagram account"
+            : "verified YouTube channel";
+        return isParticipant ? (
           <div className="oc-card bg-[#2CFF05] text-black border-2 border-black flex flex-col md:flex-row items-center justify-between p-6 gap-4 w-full min-w-0" data-testid="submit-hero">
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-2xl font-black">[ Submit New Clip ]</h2>
-              <p className="text-sm mt-1">Submit your verified YouTube Shorts link to fetch metrics automatically and earn rewards from the pool.</p>
+              <p className="text-sm mt-1">Submit your verified {platformLabel} link to fetch metrics automatically and earn rewards from the pool.</p>
             </div>
             <button
               onClick={() => setShowSubmit(true)}
@@ -404,7 +462,7 @@ export default function CampaignSubmissions() {
           <div className="oc-card bg-[#FAF0FF] text-black border-2 border-black flex flex-col md:flex-row items-center justify-between p-6 gap-4 w-full min-w-0" data-testid="join-before-submit-banner">
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-2xl font-black">Join this campaign to submit clips</h2>
-              <p className="text-sm mt-1 text-[#2D2D2D]">Connect a verified YouTube channel on the campaign page before submitting Shorts.</p>
+              <p className="text-sm mt-1 text-[#2D2D2D]">Connect a {accountLabel} on the campaign page before submitting {platformLabel}.</p>
             </div>
             <Link
               to={`/app/campaigns/${id}`}
@@ -414,8 +472,8 @@ export default function CampaignSubmissions() {
               Go to Campaign
             </Link>
           </div>
-        )
-      )}
+        );
+      })()}
 
       <SubmissionClipCards
         user={user}
