@@ -177,7 +177,12 @@ export const CreatorLayout = ({ children }) => {
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [avatarBroken, setAvatarBroken] = useState(false);
   const menuRef = useRef(null);
+
+  useEffect(() => {
+    setAvatarBroken(false);
+  }, [user?.avatar_url]);
 
   useEffect(() => {
     const handleOutside = (e) => {
@@ -236,7 +241,9 @@ export const CreatorLayout = ({ children }) => {
   const userInitial = String(displayName).trim().charAt(0).toUpperCase() || "C";
   const brandInitial = String(brandLabel).trim().charAt(0).toUpperCase() || "B";
   const hasCustomAvatar =
-    Boolean(user?.avatar_url) && !String(user.avatar_url).includes("api.dicebear.com");
+    Boolean(user?.avatar_url) &&
+    !String(user.avatar_url).includes("api.dicebear.com") &&
+    !avatarBroken;
   const topbarTitle = resolveTopbarTitle(location.pathname);
 
   return (
@@ -351,6 +358,8 @@ export const CreatorLayout = ({ children }) => {
               <img
                 src={user.avatar_url}
                 alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarBroken(true)}
                 className="w-8 h-8 rounded-[8px] object-cover shrink-0 border border-[var(--border)]"
               />
             ) : (
@@ -520,6 +529,8 @@ export const CreatorLayout = ({ children }) => {
                 <img
                   src={user.avatar_url}
                   alt=""
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarBroken(true)}
                   className="w-8 h-8 rounded-full object-cover shrink-0 border border-[var(--border)]"
                 />
               ) : (

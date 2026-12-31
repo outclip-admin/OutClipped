@@ -1,22 +1,33 @@
 import React, { useEffect, useState, useRef } from "react";
 import { Link } from "react-router-dom";
 import { listTalent } from "@/lib/api";
-import { Search, Award, TrendingUp, Eye, IndianRupee, ChevronRight, AlertCircle } from "lucide-react";
+import {
+  Search, Award, TrendingUp, Eye, IndianRupee, ChevronRight, AlertCircle, Users
+} from "lucide-react";
 import HireEmailModal from "@/components/HireEmailModal";
+import "@/styles/creator-theme.css";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtViews = (n) => {
   n = Number(n || 0);
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "K";
   return String(n);
 };
 
 const TIERS = ["ALL", "DIAMOND", "PLATINUM", "GOLD", "SILVER", "BRONZE", "ROOKIE"];
-const TIER_BG = {
-  DIAMOND: "#BF00FF", PLATINUM: "#2CFF05", GOLD: "#E8C500",
-  SILVER: "#C0C0C0", BRONZE: "#CD7F32", ROOKIE: "#2D2D2D",
+
+const TIER_DOT = {
+  DIAMOND: "#B69CFF",
+  PLATINUM: "#4CC2FF",
+  GOLD: "#F5B942",
+  SILVER: "#BEBEBE",
+  BRONZE: "#D48B54",
+  ROOKIE: "#868686",
 };
+
+const formatTierLabel = (t) =>
+  t === "ALL" ? "All tiers" : t.charAt(0) + t.slice(1).toLowerCase();
 
 export default function Talent() {
   const [tier, setTier] = useState("ALL");
@@ -50,7 +61,7 @@ export default function Talent() {
     if (minRet > 0) params.min_retention = minRet;
     listTalent(params)
       .then(setItems)
-      .catch(err => {
+      .catch((err) => {
         console.warn("Failed to load editors:", err?.message || err);
         setError("Failed to load editors. Please try again.");
       })
@@ -68,170 +79,333 @@ export default function Talent() {
   }, [tier, niche, minViews, minRet, sort]);
 
   return (
-    <div data-testid="talent-page">
-      <header className="mb-6 sm:mb-8">
-        <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">TALENT</p>
-        <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Discover editors.</h1>
-        <p className="text-sm text-[#2D2D2D] mt-3 max-w-xl">
-          Browse top editors by Elo, tier, retention, and earnings. Click any card to view their full portfolio.
+    <div className="space-y-5" data-testid="talent-page">
+      {/* Header */}
+      <header>
+        <h1 className="text-[24px] font-bold leading-[1.33] text-[var(--text)]">
+          Discover editors
+        </h1>
+        <p className="text-[14px] text-[var(--muted)] mt-1 max-w-2xl">
+          Browse verified editors by ELO, tier, retention, and lifetime performance. Open any profile to inspect their clips or send a direct collab offer.
         </p>
       </header>
 
-      {/* FILTERS */}
-      <div className="oc-card mb-6" data-testid="filters">
-        <div className="grid md:grid-cols-5 gap-3">
-          <label className="block md:col-span-2">
-            <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">SEARCH NICHE / BIO</span>
-            <div className="relative mt-1">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#2D2D2D]" />
-              <input value={niche} onChange={e => setNiche(e.target.value)}
-                placeholder="gaming, podcast, sports…"
-                className="w-full pl-9 p-2.5 border-2 border-black rounded-lg text-sm"
-                data-testid="filter-niche" />
+      {/* Filters Card */}
+      <div className="cp-card p-5 space-y-4" data-testid="filters">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+          <label className="block sm:col-span-2">
+            <span className="block text-[12px] font-medium text-[var(--muted)] mb-1.5">
+              Search niche or bio
+            </span>
+            <div className="relative">
+              <Search
+                size={15}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none"
+              />
+              <input
+                value={niche}
+                onChange={(e) => setNiche(e.target.value)}
+                placeholder="Gaming, podcast, sports, commentary…"
+                className="cp-input !pl-10"
+                data-testid="filter-niche"
+              />
             </div>
           </label>
+
           <label className="block">
-            <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">MIN LIFETIME VIEWS</span>
-            <input type="number" value={minViews} onChange={e => setMinViews(Number(e.target.value))}
-              className="w-full mt-1 p-2.5 border-2 border-black rounded-lg text-sm" data-testid="filter-views" />
+            <span className="block text-[12px] font-medium text-[var(--muted)] mb-1.5">
+              Min lifetime views
+            </span>
+            <input
+              type="number"
+              min="0"
+              value={minViews}
+              onChange={(e) => setMinViews(Number(e.target.value))}
+              className="cp-input tabular-nums"
+              data-testid="filter-views"
+            />
           </label>
+
           <label className="block">
-            <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">MIN RETENTION %</span>
-            <input type="number" value={minRet} onChange={e => setMinRet(Number(e.target.value))}
-              className="w-full mt-1 p-2.5 border-2 border-black rounded-lg text-sm" data-testid="filter-retention" />
+            <span className="block text-[12px] font-medium text-[var(--muted)] mb-1.5">
+              Min retention %
+            </span>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              value={minRet}
+              onChange={(e) => setMinRet(Number(e.target.value))}
+              className="cp-input tabular-nums"
+              data-testid="filter-retention"
+            />
           </label>
+
           <label className="block">
-            <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">SORT BY</span>
-            <select value={sort} onChange={e => setSort(e.target.value)}
-              className="w-full mt-1 p-2.5 border-2 border-black rounded-lg text-sm" data-testid="filter-sort">
-              <option value="elo_desc">Elo (high → low)</option>
+            <span className="block text-[12px] font-medium text-[var(--muted)] mb-1.5">
+              Sort by
+            </span>
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              className="cp-input cursor-pointer"
+              data-testid="filter-sort"
+            >
+              <option value="elo_desc">ELO (high → low)</option>
               <option value="views_desc">Lifetime views</option>
               <option value="retention_desc">Retention rate</option>
             </select>
           </label>
         </div>
-        <div className="flex flex-wrap gap-2 mt-4">
-          {TIERS.map(t => (
-            <button key={t} onClick={() => setTier(t)}
-              className={`oc-tab ${tier === t ? "active" : ""}`}
-              style={tier === t && t !== "ALL" ? { background: TIER_BG[t], color: t === "PLATINUM" ? "#000" : "#fff", borderColor: "#000" } : undefined}
-              data-testid={`tier-${t}`}>
-              {t}
-            </button>
-          ))}
+
+        {/* Tier Filter Pills */}
+        <div className="flex flex-wrap gap-2 pt-1">
+          {TIERS.map((t) => {
+            const active = tier === t;
+            return (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTier(t)}
+                className={
+                  active
+                    ? "inline-flex items-center gap-2 h-9 px-3.5 rounded-[12px] text-[13px] font-medium bg-[var(--accent-soft)] text-[var(--text)] border border-[var(--accent-mid)] transition-colors"
+                    : "inline-flex items-center gap-2 h-9 px-3.5 rounded-[12px] text-[13px] font-medium bg-transparent text-[var(--muted)] hover:text-[var(--text)] border border-[var(--border)] hover:border-[var(--border-hover)] transition-colors"
+                }
+                data-testid={`tier-${t}`}
+              >
+                {t !== "ALL" && (
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ background: TIER_DOT[t] || "#868686" }}
+                  />
+                )}
+                <span>{formatTierLabel(t)}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* GRID */}
+      {/* Results Grid */}
       {loading ? (
         showTimeout ? (
-          <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="talent-timeout">
-            <AlertCircle size={36} className="text-[#BF00FF] mb-3 animate-bounce" />
-            <p className="font-display text-lg font-black text-black">Still loading... This is taking longer than expected.</p>
-            <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+          <div
+            className="cp-card p-12 text-center flex flex-col items-center justify-center gap-3"
+            data-testid="talent-timeout"
+          >
+            <AlertCircle size={28} style={{ color: "var(--accent)" }} />
+            <p className="text-[16px] font-bold text-[var(--text)] cp-heading">
+              Still loading... This is taking longer than expected.
+            </p>
+            <button type="button" onClick={load} className="cp-btn-primary mt-2">
+              Retry
+            </button>
           </div>
         ) : (
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5 animate-fade-in" data-testid="talent-skeleton">
-            {[1, 2, 3].map(i => (
-              <div key={i} className="oc-card h-[22rem] bg-[#F9F9F9] border-2 border-dashed border-gray-300 flex flex-col justify-between p-5">
-                <div>
-                  <div className="flex items-start gap-4">
-                    <div className="w-16 h-16 rounded-xl bg-gray-200 oc-pulse shrink-0" />
-                    <div className="flex-1 space-y-2">
-                      <div className="h-5 bg-gray-200 rounded w-2/3 oc-pulse" />
-                      <div className="h-3 bg-gray-200 rounded w-1/2 oc-pulse" />
-                      <div className="flex gap-2">
-                        <div className="w-12 h-5 bg-gray-200 rounded oc-pulse" />
-                        <div className="w-12 h-5 bg-gray-200 rounded oc-pulse" />
-                      </div>
-                    </div>
+          <div
+            className="grid md:grid-cols-2 lg:grid-cols-3 gap-5 animate-pulse"
+            data-testid="talent-skeleton"
+          >
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="cp-card p-5 h-[320px] flex flex-col justify-between">
+                <div className="flex items-start gap-3.5">
+                  <div
+                    className="w-14 h-14 rounded-[14px] shrink-0"
+                    style={{ background: "var(--elevated)" }}
+                  />
+                  <div className="flex-1 space-y-2 pt-1">
+                    <div
+                      className="h-4 rounded w-2/3"
+                      style={{ background: "var(--elevated)" }}
+                    />
+                    <div
+                      className="h-3 rounded w-1/3"
+                      style={{ background: "var(--elevated)" }}
+                    />
                   </div>
-                  <div className="h-3 bg-gray-200 rounded w-full mt-4 oc-pulse" />
-                  <div className="h-3 bg-gray-200 rounded w-3/4 mt-2 oc-pulse" />
                 </div>
-                <div className="grid grid-cols-2 gap-2 mt-4">
-                  {[1, 2, 3, 4].map(j => (
-                    <div key={j} className="h-12 bg-gray-200 rounded oc-pulse" />
+                <div className="grid grid-cols-2 gap-2.5">
+                  {[1, 2, 3, 4].map((j) => (
+                    <div
+                      key={j}
+                      className="h-14 rounded-[12px]"
+                      style={{ background: "var(--elevated)" }}
+                    />
                   ))}
                 </div>
-                <div className="flex gap-2 mt-4 pt-4 border-t border-dashed border-gray-200">
-                  <div className="h-8 bg-gray-200 rounded flex-1 oc-pulse" />
-                  <div className="h-8 bg-gray-200 rounded flex-1 oc-pulse" />
+                <div className="flex gap-2.5 pt-3 border-t border-[var(--border)]">
+                  <div
+                    className="h-10 rounded-[12px] flex-1"
+                    style={{ background: "var(--elevated)" }}
+                  />
+                  <div
+                    className="h-10 rounded-[12px] flex-1"
+                    style={{ background: "var(--elevated)" }}
+                  />
                 </div>
               </div>
             ))}
           </div>
         )
       ) : error ? (
-        <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center" data-testid="talent-error">
-          <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
-          <p className="font-display text-lg font-black text-black">{error}</p>
-          <button onClick={load} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        <div
+          className="cp-card p-12 text-center flex flex-col items-center justify-center gap-3"
+          data-testid="talent-error"
+        >
+          <AlertCircle size={28} style={{ color: "var(--accent)" }} />
+          <p className="text-[16px] font-bold text-[var(--text)] cp-heading">{error}</p>
+          <button type="button" onClick={load} className="cp-btn-primary mt-2">
+            Retry
+          </button>
         </div>
       ) : items.length === 0 ? (
-        <div className="oc-card text-center py-16"><p className="font-mono text-xs tracking-[0.25em] text-[#2D2D2D]">NO EDITORS MATCH</p></div>
+        <div className="cp-card p-14 text-center">
+          <div
+            className="w-11 h-11 rounded-[12px] mx-auto flex items-center justify-center mb-3"
+            style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
+          >
+            <Users size={20} />
+          </div>
+          <p className="text-[16px] font-bold text-[var(--text)] cp-heading">
+            No editors match your filters
+          </p>
+          <p className="text-[13px] text-[var(--muted)] mt-1">
+            Try clearing the niche query or lowering the minimum views/retention thresholds.
+          </p>
+        </div>
       ) : (
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5" data-testid="talent-grid">
-          {items.map(ed => <EditorCard key={ed.user_id} ed={ed} onHire={setHireEditor} />)}
+          {items.map((ed) => (
+            <EditorCard key={ed.user_id} ed={ed} onHire={setHireEditor} />
+          ))}
         </div>
       )}
 
       {/* Hire Modal */}
-      <HireEmailModal isOpen={!!hireEditor} onClose={() => setHireEditor(null)} editor={hireEditor} />
+      <HireEmailModal
+        isOpen={!!hireEditor}
+        onClose={() => setHireEditor(null)}
+        editor={hireEditor}
+      />
     </div>
   );
 }
 
-const EditorCard = ({ ed, onHire }) => (
-  <div className="oc-card flex flex-col w-full max-w-full overflow-hidden" data-testid={`talent-${ed.user_id}`}>
-    <div className="flex items-start gap-4 min-w-0">
-      <img src={ed.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${ed.name}`}
-        className="w-16 h-16 rounded-xl border-2 border-black shrink-0" alt="" />
-      <div className="flex-1 min-w-0">
-        <p className="font-display text-lg font-black truncate">{ed.name}</p>
-        <p className="font-mono text-[10px] text-[#BF00FF] truncate">@{ed.username}</p>
-        <div className="flex items-center gap-2 mt-2 flex-wrap">
-          <span className="oc-chip shrink-0" style={{ background: TIER_BG[ed.tier], color: ed.tier === "PLATINUM" ? "#000" : "#fff" }}>
-            {ed.tier}
-          </span>
-          <span className="oc-chip shrink-0" style={{ background: "#000", color: "#2CFF05" }}>
-            <Award size={10} /> ELO {ed.elo}
-          </span>
+const EditorCard = ({ ed, onHire }) => {
+  const [imgBroken, setImgBroken] = useState(false);
+  const displayName = ed.display_name || ed.name || "Editor";
+  const initial = String(displayName).trim().charAt(0).toUpperCase() || "E";
+  const hasAvatar =
+    Boolean(ed.avatar_url) &&
+    !String(ed.avatar_url).includes("api.dicebear.com") &&
+    !imgBroken;
+  const tierKey = String(ed.tier || "ROOKIE").toUpperCase();
+
+  return (
+    <div
+      className="cp-card p-5 flex flex-col justify-between w-full max-w-full overflow-hidden hover:border-[var(--border-hover)] transition-colors"
+      data-testid={`talent-${ed.user_id}`}
+    >
+      <div>
+        <div className="flex items-start gap-3.5 min-w-0">
+          {hasAvatar ? (
+            <img
+              src={ed.avatar_url}
+              alt={displayName}
+              referrerPolicy="no-referrer"
+              onError={() => setImgBroken(true)}
+              className="w-14 h-14 rounded-[14px] object-cover border border-[var(--border)] shrink-0"
+            />
+          ) : (
+            <div
+              className="w-14 h-14 rounded-[14px] flex items-center justify-center text-[20px] font-bold shrink-0 select-none cp-heading"
+              style={{
+                background: "var(--accent-soft)",
+                color: "var(--accent)",
+                border: "1px solid var(--accent-mid)",
+              }}
+            >
+              {initial}
+            </div>
+          )}
+
+          <div className="flex-1 min-w-0">
+            <h3 className="text-[16px] font-bold text-[var(--text)] truncate cp-heading">
+              {displayName}
+            </h3>
+            <p className="font-mono text-[12.5px] truncate mt-0.5" style={{ color: "var(--accent)" }}>
+              @{ed.username}
+            </p>
+            <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium border border-[var(--border)] bg-[var(--elevated)] text-[var(--text)]">
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ background: TIER_DOT[tierKey] || "#868686" }}
+                />
+                {formatTierLabel(tierKey)}
+              </span>
+              <span
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium tabular-nums"
+                style={{
+                  background: "var(--accent-soft)",
+                  color: "var(--accent)",
+                  border: "1px solid var(--accent-mid)",
+                }}
+              >
+                <Award size={11} />
+                ELO {ed.elo}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <p className="text-[13px] text-[var(--muted)] mt-3.5 line-clamp-2 break-words [overflow-wrap:anywhere] min-h-[38px]">
+          {ed.bio || "Verified short-form video editor on OutClipped."}
+        </p>
+
+        <div className="mt-3.5 grid grid-cols-2 gap-2.5 tabular-nums">
+          <Stat icon={Eye} label="Lifetime views" value={fmtViews(ed.lifetime_views)} />
+          <Stat
+            icon={IndianRupee}
+            label="Earnings & payouts"
+            value={`₹${fmt(ed.lifetime_earnings)}`}
+          />
+          <Stat icon={TrendingUp} label="Avg retention" value={`${ed.avg_retention || 0}%`} />
+          <Stat icon={Award} label="Campaigns" value={ed.campaigns_completed || 0} />
         </div>
       </div>
-    </div>
 
-    {ed.bio && <p className="text-xs text-[#2D2D2D] mt-3 line-clamp-2 break-words break-all [overflow-wrap:anywhere]">{ed.bio}</p>}
-
-    <div className="mt-4 grid grid-cols-2 gap-2">
-      <Stat icon={Eye} label="LIFETIME VIEWS" value={fmtViews(ed.lifetime_views)} />
-      <Stat icon={IndianRupee} label="EARNINGS & PAYOUTS" value={`₹${fmt(ed.lifetime_earnings)}`} />
-      <Stat icon={TrendingUp} label="AVG RETENTION" value={`${ed.avg_retention}%`} />
-      <Stat icon={Award} label="CAMPAIGNS" value={ed.campaigns_completed} />
+      <div className="mt-4 pt-4 border-t border-[var(--border)] flex gap-2.5">
+        <Link
+          to={`/talent/${ed.username}`}
+          className="cp-btn-ghost flex-1 !h-10 !px-3 !text-[14px]"
+          data-testid={`view-profile-${ed.user_id}`}
+        >
+          View Profile
+        </Link>
+        <button
+          type="button"
+          onClick={() => onHire(ed)}
+          className="cp-btn-primary flex-1 !h-10 !px-3 !text-[14px]"
+          data-testid={`hire-${ed.user_id}`}
+        >
+          <span>Hire</span>
+          <ChevronRight size={15} />
+        </button>
+      </div>
     </div>
-
-    <div className="mt-4 flex gap-2 pt-4 border-t-2 border-black">
-      <Link to={`/talent/${ed.username}`}
-        className="oc-btn oc-btn-ghost flex-1 text-xs py-2 text-center" data-testid={`view-profile-${ed.user_id}`}>
-        View Profile
-      </Link>
-      <button 
-        type="button"
-        onClick={() => onHire(ed)}
-        className="oc-btn oc-btn-primary flex-1 text-xs py-2 text-center flex items-center justify-center gap-1" 
-        data-testid={`hire-${ed.user_id}`}
-      >
-        Hire <ChevronRight size={12} />
-      </button>
-    </div>
-  </div>
-);
+  );
+};
 
 const Stat = ({ icon: Icon, label, value }) => (
-  <div className="p-2 border border-black rounded-md">
-    <div className="flex items-center gap-1.5"><Icon size={10} className="text-[#2D2D2D]" />
-      <p className="font-mono text-[9px] text-[#2D2D2D] tracking-[0.1em]">{label}</p>
+  <div className="p-3 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+    <div className="flex items-center gap-1.5 text-[var(--muted)]">
+      <Icon size={12} className="shrink-0" />
+      <p className="text-[11.5px] truncate">{label}</p>
     </div>
-    <p className="font-display font-black text-sm mt-1">{value}</p>
+    <p className="text-[16px] font-bold text-[var(--text)] mt-1 tabular-nums cp-heading">
+      {value}
+    </p>
   </div>
 );

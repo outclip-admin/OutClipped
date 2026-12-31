@@ -84,10 +84,33 @@ export function PublicProfile() {
 
 // ===== Logged-in profile page =====
 export default function Profile() {
-  const { setUser } = useAuth();
+  const { user, setUser } = useAuth();
   const { data, loading, showTimeout, error, load } = useMyProfileData();
+  const isCreatorUser = user?.role === "CREATOR";
 
   if (loading) {
+    if (isCreatorUser) {
+      if (showTimeout) {
+        return (
+          <div className="cp-card p-12 text-center flex flex-col items-center justify-center gap-3" data-testid="profile-timeout">
+            <AlertCircle size={28} style={{ color: "var(--accent)" }} />
+            <p className="text-[16px] font-bold text-[var(--text)]">Still loading... This is taking longer than expected.</p>
+            <button type="button" onClick={() => load(true)} className="cp-btn-primary mt-2">Retry</button>
+          </div>
+        );
+      }
+      return (
+        <div className="space-y-5 animate-pulse" data-testid="profile-skeleton">
+          <div className="cp-card h-44" />
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="cp-card h-28" />
+            ))}
+          </div>
+          <div className="cp-card h-56" />
+        </div>
+      );
+    }
     if (showTimeout) {
       return (
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="profile-timeout">
@@ -113,6 +136,15 @@ export default function Profile() {
   }
 
   if (error) {
+    if (isCreatorUser) {
+      return (
+        <div className="cp-card p-12 text-center flex flex-col items-center justify-center gap-3" data-testid="profile-error">
+          <AlertCircle size={28} style={{ color: "var(--accent)" }} />
+          <p className="text-[16px] font-bold text-[var(--text)]">{error}</p>
+          <button type="button" onClick={() => load(true)} className="cp-btn-primary mt-2">Retry</button>
+        </div>
+      );
+    }
     return (
       <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="profile-error">
         <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
@@ -351,8 +383,22 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
       </div>
 
       {toast && (
-        <div className="fixed top-6 right-6 z-50 px-5 py-3 rounded-full font-bold text-sm bg-[#2CFF05] text-black shadow-md border-2 border-black"
-          data-testid="profile-toast">
+        <div
+          className={
+            isCreator
+              ? "fixed top-6 right-6 z-50 px-4 py-2.5 rounded-[12px] font-medium text-[14px] shadow-lg"
+              : "fixed top-6 right-6 z-50 px-5 py-3 rounded-full font-bold text-sm bg-[#2CFF05] text-black shadow-md border-2 border-black"
+          }
+          style={
+            isCreator
+              ? {
+                  background: "var(--accent, #4c6ef5)",
+                  color: "var(--on-accent, #ffffff)",
+                }
+              : undefined
+          }
+          data-testid="profile-toast"
+        >
           {toast}
         </div>
       )}
@@ -363,6 +409,7 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
           data={data}
           t={t}
           isOwner={isOwner}
+          wrapStandalone={currentAuthUser?.role !== "CREATOR"}
           editing={editing}
           setEditing={setEditing}
           draft={draft}
