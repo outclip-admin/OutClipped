@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Banknote, X, Calculator, Sparkles } from "lucide-react";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { EditorLayout } from "@/components/layout/EditorLayout";
+import { AdminLayout } from "@/components/layout/AdminLayout";
 import { NotificationsCenter } from "@/components/NotificationsCenter";
 import { useAuth } from "@/contexts/AuthContext";
 import { previewOcv } from "@/lib/api";
@@ -12,6 +13,9 @@ export const AppLayout = ({ children }) => {
 
   if (user?.role === "EDITOR") {
     return <EditorLayout>{children}</EditorLayout>;
+  }
+  if (user?.role === "ADMIN") {
+    return <AdminLayout>{children}</AdminLayout>;
   }
 
   return (
