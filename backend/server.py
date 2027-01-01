@@ -34,7 +34,7 @@ from routers.auth import router as auth_router
 from routers.campaigns import router as campaigns_router, internal_router, recompute_campaign, complete_campaign_and_credit_wallets, sync_clips_internal
 from routers.admin import router as admin_router, map_withdrawal_db_row, map_payout_status_bypass
 from routers.wallet import router as wallet_router, create_razorpay_payout
-from routers.social import router as social_router
+from routers.social import router as social_router, public_router as social_public_router
 from routers.razorpay_payments import router as razorpay_router, webhook_router as razorpay_webhook_router
 
 metrics_scheduler = AsyncIOScheduler()
@@ -184,6 +184,8 @@ app.include_router(campaigns_router, dependencies=PRIVATE_BETA_DEPENDENCIES)
 app.include_router(admin_router, dependencies=PRIVATE_BETA_DEPENDENCIES)
 app.include_router(wallet_router, dependencies=PRIVATE_BETA_DEPENDENCIES)
 app.include_router(social_router, dependencies=PRIVATE_BETA_DEPENDENCIES)
+# done by freebuff — public social routes (creator application) need no session
+app.include_router(social_public_router)
 app.include_router(razorpay_router, dependencies=PRIVATE_BETA_DEPENDENCIES)
 app.include_router(razorpay_webhook_router)
 

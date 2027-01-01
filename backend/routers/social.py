@@ -20,6 +20,8 @@ from deps import (
 )
 
 router = APIRouter(prefix="/api", tags=["social"])
+# done by freebuff — public routes (no session required) for pre-login pages
+public_router = APIRouter(prefix="/api", tags=["public"])
 
 _INITIAL_SOCIAL_YT_KEY = YOUTUBE_API_KEY
 _VALID_YT_CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{2,}$")
@@ -716,7 +718,8 @@ async def read_all_notifications(
     ok = mark_all_notifications_read(user["user_id"])
     return {"ok": ok}
 
-@router.post("/creator/apply")
+# done by freebuff — creator application is a public form, so it must not require sign-in
+@public_router.post("/creator/apply")
 async def creator_apply(payload: CreatorApplyIn):
     existing = (
         (await db_exec(supabase.table("creator_applications")

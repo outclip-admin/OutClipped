@@ -560,7 +560,6 @@ def test_11_supabase_outage_does_not_fallback_to_sqlite_in_production(monkeypatc
         ("GET", "/api/talent", None),
         ("GET", "/api/resources", None),
         ("GET", "/api/files/outclip/uploads/u1/secret.mp4", None),
-        ("POST", "/api/creator/apply", {"name": "Test", "email": "a@b.com", "content_type": "Tech"}),
         ("GET", "/api/notifications", None),
         ("GET", "/api/wallet/calculate-fees?amount=1000&mode=UPI", None),
         ("GET", "/api/wallet/withdrawals", None),
