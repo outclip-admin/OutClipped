@@ -1,6 +1,35 @@
-import React from "react";
+import React, { useState } from "react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
+
+const SmallAvatar = ({ url, name, size = "md" }) => {
+  const [broken, setBroken] = useState(false);
+  const initial = String(name || "?").trim().charAt(0).toUpperCase() || "?";
+  const dim = size === "sm" ? "w-8 h-8 text-[12px]" : "w-10 h-10 text-[14px]";
+  if (url && !String(url).includes("api.dicebear.com") && !broken) {
+    return (
+      <img
+        src={url}
+        alt=""
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(true)}
+        className={`${dim} rounded-full border border-[var(--border)] object-cover shrink-0`}
+      />
+    );
+  }
+  return (
+    <span
+      className={`${dim} rounded-full flex items-center justify-center font-bold shrink-0`}
+      style={{
+        background: "var(--accent-soft)",
+        color: "var(--accent)",
+        border: "1px solid var(--accent-mid)",
+      }}
+    >
+      {initial}
+    </span>
+  );
+};
 
 export const AdminEditorDirectory = ({
   editorTab,
@@ -21,48 +50,59 @@ export const AdminEditorDirectory = ({
     <>
       {/* 2. Editor Directory */}
       {editorTab === "DIRECTORY" && (
-        <div className="oc-card" data-testid="editor-directory-section">
-          <h2 className="font-display text-2xl font-black mb-4">Editor Profiles</h2>
+        <div className="cp-card p-5" data-testid="editor-directory-section">
+          <h2 className="text-[20px] font-bold leading-[1.4] text-[var(--text)] mb-4">
+            Editor Profiles
+          </h2>
 
           {filteredEditors.length === 0 ? (
-            <p className="text-sm text-gray-500 py-10 text-center font-mono">NO EDITORS FOUND</p>
+            <p className="text-[13px] text-[var(--muted)] py-10 text-center">No editors found.</p>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-3">
               {filteredEditors.map((e) => (
-                <div key={e.user_id} className="border-2 border-black rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 w-full max-w-full overflow-hidden">
+                <div
+                  key={e.user_id}
+                  className="rounded-[16px] border border-[var(--border)] bg-[var(--elevated)] p-4 flex flex-wrap items-center justify-between gap-4 w-full max-w-full overflow-hidden hover:border-[var(--border-hover)] transition-colors"
+                >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <img
-                      src={e.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${e.name}`}
-                      className="w-10 h-10 rounded-full border-2 border-black shrink-0"
-                      alt=""
-                    />
+                    <SmallAvatar url={e.avatar_url} name={e.name} />
                     <div className="min-w-0 flex-1">
-                      <p className="font-bold text-base leading-tight truncate">{e.name}</p>
-                      <p className="font-mono text-xs text-gray-500 truncate">@{e.username || "no-username"}</p>
+                      <p className="font-semibold text-[15px] text-[var(--text)] leading-tight truncate">
+                        {e.name}
+                      </p>
+                      <p className="font-mono text-[12px] text-[var(--muted)] truncate mt-0.5">
+                        @{e.username || "no-username"}
+                      </p>
                     </div>
                   </div>
 
-                  <div className="flex gap-6 text-center shrink-0">
+                  <div className="flex gap-6 text-center shrink-0 tabular-nums">
                     <div>
-                      <span className="font-mono text-[9px] text-gray-400 block uppercase">Total Earned</span>
-                      <span className="font-bold text-sm">₹{fmt(e.total_earnings)}</span>
+                      <span className="text-[11px] text-[var(--muted)] block">Total earned</span>
+                      <span className="font-bold text-[14px] text-[var(--text)]">
+                        ₹{fmt(e.total_earnings)}
+                      </span>
                     </div>
                     <div>
-                      <span className="font-mono text-[9px] text-gray-400 block uppercase">Lifetime OCV</span>
-                      <span className="font-bold text-sm text-purple-600">{Number(e.lifetime_ocv ?? 0).toFixed(2)}</span>
+                      <span className="text-[11px] text-[var(--muted)] block">Lifetime OCV</span>
+                      <span className="font-bold text-[14px]" style={{ color: "var(--accent)" }}>
+                        {Number(e.lifetime_ocv ?? 0).toFixed(2)}
+                      </span>
                     </div>
                   </div>
 
                   <div className="flex gap-2 shrink-0">
                     <button
+                      type="button"
                       onClick={() => setSelectedEditor(e)}
-                      className="p-1 px-3 bg-black text-white rounded text-xs font-bold hover:bg-gray-800"
+                      className="cp-btn-ghost !h-8 !px-3 !text-[12.5px]"
                     >
                       Full Details
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleSuspendUser(e.user_id)}
-                      className="p-1 px-2 text-red-600 hover:bg-red-50 border border-red-500 rounded text-xs font-bold"
+                      className="h-8 px-3 rounded-[10px] text-[12.5px] font-medium border border-red-500/40 bg-red-500/10 text-red-400 hover:bg-red-500/20"
                       title="Suspend Editor"
                     >
                       Suspend
@@ -77,29 +117,40 @@ export const AdminEditorDirectory = ({
 
       {/* 3. Top Editors (Leaderboard) */}
       {editorTab === "LEADERBOARD" && (
-        <div className="oc-card" data-testid="editor-leaderboard-section">
-          <div className="flex items-center justify-between flex-wrap gap-4 mb-6">
-            <h2 className="font-display text-2xl font-black">Top Editors</h2>
+        <div className="cp-card p-5" data-testid="editor-leaderboard-section">
+          <div className="flex items-center justify-between flex-wrap gap-4 mb-5">
+            <h2 className="text-[20px] font-bold leading-[1.4] text-[var(--text)]">Top Editors</h2>
 
-            <div className="flex bg-[#F3F4F6] p-0.5 border border-black rounded-lg text-xs font-semibold">
+            <div
+              className="inline-flex p-1 rounded-[10px] border border-[var(--border)] gap-1 text-[12px] font-medium"
+              style={{ background: "var(--elevated)" }}
+            >
               <button
+                type="button"
                 onClick={() => setLeaderboardRankBy("earnings")}
-                className={`px-3 py-1.5 rounded-md ${leaderboardRankBy === "earnings" ? "bg-black text-[#2CFF05]" : "text-gray-500"
-                  }`}
+                className={`px-3 py-1.5 rounded-[7px] transition-colors ${
+                  leaderboardRankBy === "earnings"
+                    ? "bg-[var(--card)] text-[var(--text)] border border-[var(--border-hover)]"
+                    : "text-[var(--muted)] hover:text-[var(--text)] border border-transparent"
+                }`}
               >
                 Rank by Earnings
               </button>
               <button
+                type="button"
                 onClick={() => setLeaderboardRankBy("points")}
-                className={`px-3 py-1.5 rounded-md ${leaderboardRankBy === "points" ? "bg-black text-[#2CFF05]" : "text-gray-500"
-                  }`}
+                className={`px-3 py-1.5 rounded-[7px] transition-colors ${
+                  leaderboardRankBy === "points"
+                    ? "bg-[var(--card)] text-[var(--text)] border border-[var(--border-hover)]"
+                    : "text-[var(--muted)] hover:text-[var(--text)] border border-transparent"
+                }`}
               >
                 Rank by OCV
               </button>
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2.5 tabular-nums">
             {[...editors]
               .sort((a, b) => {
                 if (leaderboardRankBy === "earnings") return b.total_earnings - a.total_earnings;
@@ -109,27 +160,43 @@ export const AdminEditorDirectory = ({
               .map((e, idx) => (
                 <div
                   key={e.user_id}
-                  className={`border-2 border-black rounded-xl p-3 flex items-center justify-between transition-all w-full max-w-full overflow-hidden ${idx === 0 ? "bg-[#2CFF05]/10 border-[#2CFF05]" : idx === 1 ? "bg-purple-50" : ""
-                    }`}
+                  className="rounded-[14px] border p-3.5 flex items-center justify-between gap-3 w-full max-w-full overflow-hidden"
+                  style={
+                    idx === 0
+                      ? {
+                          background: "var(--accent-soft)",
+                          borderColor: "var(--accent-mid)",
+                        }
+                      : {
+                          background: "var(--elevated)",
+                          borderColor: "var(--border)",
+                        }
+                  }
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <span className="font-display font-black text-lg w-6 text-center shrink-0">#{idx + 1}</span>
-                    <img
-                      src={e.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${e.name}`}
-                      className="w-8 h-8 rounded-full border border-black shrink-0"
-                      alt=""
-                    />
+                    <span className="font-bold text-[15px] w-7 text-center shrink-0 text-[var(--text)] cp-heading">
+                      #{idx + 1}
+                    </span>
+                    <SmallAvatar url={e.avatar_url} name={e.name} size="sm" />
                     <div className="min-w-0 flex-1">
-                      <p className="font-bold text-sm leading-tight truncate">{e.name}</p>
-                      <p className="font-mono text-[10px] text-gray-500 truncate">@{e.username}</p>
+                      <p className="font-semibold text-[14px] text-[var(--text)] leading-tight truncate">
+                        {e.name}
+                      </p>
+                      <p className="font-mono text-[11.5px] text-[var(--muted)] truncate mt-0.5">
+                        @{e.username}
+                      </p>
                     </div>
                   </div>
 
                   <div className="text-right shrink-0">
                     {leaderboardRankBy === "earnings" ? (
-                      <p className="font-display font-bold text-sm">₹{fmt(e.total_earnings)}</p>
+                      <p className="font-bold text-[15px] text-[var(--text)] cp-heading">
+                        ₹{fmt(e.total_earnings)}
+                      </p>
                     ) : (
-                      <p className="font-mono font-bold text-xs text-purple-600">{Number(e.lifetime_ocv ?? 0).toFixed(2)} OCV</p>
+                      <p className="font-semibold text-[13.5px]" style={{ color: "var(--accent)" }}>
+                        {Number(e.lifetime_ocv ?? 0).toFixed(2)} OCV
+                      </p>
                     )}
                   </div>
                 </div>
