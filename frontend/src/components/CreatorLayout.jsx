@@ -8,19 +8,18 @@ import "@/styles/creator-theme.css";
 const THEME_STORAGE_KEY = "oc_creator_dark_mode";
 const COLLAPSE_STORAGE_KEY = "oc_creator_sidebar_collapsed";
 
-/* ── Exact Clipster Outline & Brand SVGs ─────────────────────────────────── */
+/* ── OutClipped Trim-Cut Brand & Outline SVGs ───────────────────────────── */
 export const ClapperBrandMark = ({ size = 22 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" className="shrink-0">
+  <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true" className="shrink-0">
     <path
-      d="M4 11H20V19C20 20.1046 19.1046 21 18 21H6C4.89543 21 4 20.1046 4 19V11Z"
+      d="M21 9H13.5C9.91015 9 7 11.9101 7 15.5V48.5C7 52.0899 9.91015 55 13.5 55H21V48H14V16H21V9Z"
       fill="currentColor"
     />
     <path
-      d="M4.3 6.2L6.8 5.5L8.7 9.2L5.1 9.9C4.4 10 3.8 9.5 3.7 8.8L3.4 7.3C3.3 6.7 3.7 6.3 4.3 6.2Z"
+      d="M43 9H50.5C54.0899 9 57 11.9101 57 15.5V48.5C57 52.0899 54.0899 55 50.5 55H43V48H50V16H43V9Z"
       fill="currentColor"
     />
-    <path d="M8.5 5.1L12.1 4.4L14 8.1L10.4 8.8L8.5 5.1Z" fill="currentColor" />
-    <path d="M13.8 4.1L17.4 3.4L19.3 7.1L15.7 7.8L13.8 4.1Z" fill="currentColor" />
+    <path d="M25.5 19.5L44.5 32L25.5 44.5V19.5Z" fill="currentColor" />
   </svg>
 );
 
@@ -177,7 +176,12 @@ export const CreatorLayout = ({ children }) => {
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [avatarBroken, setAvatarBroken] = useState(false);
   const menuRef = useRef(null);
+
+  useEffect(() => {
+    setAvatarBroken(false);
+  }, [user?.avatar_url]);
 
   useEffect(() => {
     const handleOutside = (e) => {
@@ -236,7 +240,9 @@ export const CreatorLayout = ({ children }) => {
   const userInitial = String(displayName).trim().charAt(0).toUpperCase() || "C";
   const brandInitial = String(brandLabel).trim().charAt(0).toUpperCase() || "B";
   const hasCustomAvatar =
-    Boolean(user?.avatar_url) && !String(user.avatar_url).includes("api.dicebear.com");
+    Boolean(user?.avatar_url) &&
+    !String(user.avatar_url).includes("api.dicebear.com") &&
+    !avatarBroken;
   const topbarTitle = resolveTopbarTitle(location.pathname);
 
   return (
@@ -351,6 +357,8 @@ export const CreatorLayout = ({ children }) => {
               <img
                 src={user.avatar_url}
                 alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarBroken(true)}
                 className="w-8 h-8 rounded-[8px] object-cover shrink-0 border border-[var(--border)]"
               />
             ) : (
@@ -520,6 +528,8 @@ export const CreatorLayout = ({ children }) => {
                 <img
                   src={user.avatar_url}
                   alt=""
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarBroken(true)}
                   className="w-8 h-8 rounded-full object-cover shrink-0 border border-[var(--border)]"
                 />
               ) : (

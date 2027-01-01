@@ -1,22 +1,57 @@
 import React from "react";
 
-export const Logo = ({ size = 32, withWordmark = true, dark = true }) => {
-  const arrowFill = "#2CFF05";
-  const main = dark ? "#FFFFFF" : "#000000";
+export const TrimCutMark = ({ size = 24, width, height, className = "", style }) => {
+  const w = width ?? size;
+  const h = height ?? size;
   return (
-    <div className="flex items-center gap-2" data-testid="oc-logo">
-      <svg width={size} height={size} viewBox="0 0 64 64" fill="none">
-        <path d="M22 14 C12 14 8 22 8 32 C8 44 14 50 24 50 C30 50 34 47 36 43 L30 40 C29 42 27 44 24 44 C19 44 16 40 16 32 C16 24 19 20 24 20 C27 20 29 22 30 24 L36 21 C34 17 30 14 22 14 Z" fill={main}/>
-        <path d="M40 50 L40 18 L46 18 L46 50 Z" fill={main}/>
-        <rect x="49" y="10" width="3" height="9" fill={arrowFill} transform="rotate(20 50 14)"/>
-        <rect x="53" y="13" width="3" height="9" fill={arrowFill} transform="rotate(20 54 17)"/>
-        <rect x="57" y="16" width="3" height="9" fill={arrowFill} transform="rotate(20 58 20)"/>
-      </svg>
+    <svg
+      width={w}
+      height={h}
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={`shrink-0 ${className}`.trim()}
+      style={style}
+      aria-hidden="true"
+    >
+      {/* Left bracket [ */}
+      <path
+        d="M21 9H13.5C9.91015 9 7 11.9101 7 15.5V48.5C7 52.0899 9.91015 55 13.5 55H21V48H14V16H21V9Z"
+        fill="currentColor"
+      />
+      {/* Right bracket ] */}
+      <path
+        d="M43 9H50.5C54.0899 9 57 11.9101 57 15.5V48.5C57 52.0899 54.0899 55 50.5 55H43V48H50V16H43V9Z"
+        fill="currentColor"
+      />
+      {/* Center play triangle */}
+      <path d="M25.5 19.5L44.5 32L25.5 44.5V19.5Z" fill="currentColor" />
+    </svg>
+  );
+};
+
+export const Logo = ({ size = 28, withWordmark = true, dark = true }) => {
+  const fg = dark ? "#F4EFE4" : "#141414";
+  return (
+    <div
+      className="inline-flex items-center gap-2.5 select-none"
+      style={{ color: fg }}
+      data-testid="oc-logo"
+    >
+      <TrimCutMark size={size} />
       {withWordmark && (
-        <span className="font-display font-black text-xl tracking-tight" style={{ color: main }}>
-          OUT<span style={{ color: arrowFill }}>CLIPPED</span>
+        <span
+          className="font-bold text-[18px] tracking-[-0.02em]"
+          style={{
+            color: fg,
+            fontFamily: "'Geist', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+          }}
+        >
+          OutClipped
         </span>
       )}
     </div>
   );
 };
+
+export default Logo;

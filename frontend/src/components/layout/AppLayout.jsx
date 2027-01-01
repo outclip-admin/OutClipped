@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Banknote, X, Calculator, Sparkles } from "lucide-react";
 import { Sidebar } from "@/components/layout/Sidebar";
+import { EditorLayout } from "@/components/layout/EditorLayout";
 import { NotificationsCenter } from "@/components/NotificationsCenter";
 import { useAuth } from "@/contexts/AuthContext";
 import { previewOcv } from "@/lib/api";
@@ -8,6 +9,11 @@ import { previewOcv } from "@/lib/api";
 export const AppLayout = ({ children }) => {
   const { user } = useAuth();
   const [showConversion, setShowConversion] = React.useState(false);
+
+  if (user?.role === "EDITOR") {
+    return <EditorLayout>{children}</EditorLayout>;
+  }
+
   return (
     <div className="flex bg-white min-h-screen">
       <Sidebar />

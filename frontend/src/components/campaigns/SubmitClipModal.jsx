@@ -1,14 +1,25 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { submitClip } from "@/lib/api";
 import { AlertCircle } from "lucide-react";
+import { ClipSubmitted, primeSound } from "./ClipSubmittedAnimation";
 
 export const SubmitClipModal = ({ campaign, onClose, onDone }) => {
   const [clipUrl, setClipUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [submitted, setSubmitted] = useState(false);
+
+  useEffect(() => {
+    if (!submitted) return;
+    const timer = setTimeout(() => {
+      onDone();
+    }, 2200);
+    return () => clearTimeout(timer);
+  }, [submitted, onDone]);
 
   const submit = async () => {
     if (!clipUrl.trim()) return;
+    primeSound();
     setBusy(true);
     setError("");
     try {
@@ -17,7 +28,7 @@ export const SubmitClipModal = ({ campaign, onClose, onDone }) => {
         platform: "YOUTUBE_SHORTS",
         clip_url: clipUrl.trim(),
       });
-      onDone();
+      setSubmitted(true);
     } catch (e) {
       let errMsg = "Failed to submit clip.";
       const detail = e.response?.data?.detail;
@@ -37,6 +48,23 @@ export const SubmitClipModal = ({ campaign, onClose, onDone }) => {
       setBusy(false);
     }
   };
+
+  if (submitted) {
+    return (
+      <div className="fixed inset-0 bg-black/85 z-50 flex items-center justify-center p-4" data-testid="submit-modal">
+        <div className="w-full max-w-sm rounded-2xl bg-[#0B0B0C] border border-[#2C2C2C] shadow-2xl flex flex-col items-center pb-6">
+          <ClipSubmitted sound />
+          <button
+            type="button"
+            onClick={onDone}
+            className="px-5 py-2 rounded-full border border-[#4A453D] text-[#F4EFE4] text-xs font-medium hover:bg-white/5 transition-colors cursor-pointer"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="submit-modal">

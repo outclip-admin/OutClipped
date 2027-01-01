@@ -12,9 +12,7 @@ import {
   SubmissionHeatmap, ContributionHeatmap
 } from "@/components/profile/SubmissionHeatmap";
 import { CreatorProfileSection } from "@/components/profile/CreatorProfileSection";
-import { EditorSidebarColumn } from "@/components/profile/EditorSidebarColumn";
-import { EditorShowcaseColumn } from "@/components/profile/EditorShowcaseColumn";
-import { EditorMilestonesColumn } from "@/components/profile/EditorMilestonesColumn";
+import EditorProfile from "@/pages/EditorProfile";
 import { AddFeaturedClipModal } from "@/components/profile/AddFeaturedClipModal";
 import { usePublicProfileData, useMyProfileData } from "@/components/profile/useProfileData";
 
@@ -86,10 +84,33 @@ export function PublicProfile() {
 
 // ===== Logged-in profile page =====
 export default function Profile() {
-  const { setUser } = useAuth();
+  const { user, setUser } = useAuth();
   const { data, loading, showTimeout, error, load } = useMyProfileData();
+  const isCreatorUser = user?.role === "CREATOR";
 
   if (loading) {
+    if (isCreatorUser) {
+      if (showTimeout) {
+        return (
+          <div className="cp-card p-12 text-center flex flex-col items-center justify-center gap-3" data-testid="profile-timeout">
+            <AlertCircle size={28} style={{ color: "var(--accent)" }} />
+            <p className="text-[16px] font-bold text-[var(--text)]">Still loading... This is taking longer than expected.</p>
+            <button type="button" onClick={() => load(true)} className="cp-btn-primary mt-2">Retry</button>
+          </div>
+        );
+      }
+      return (
+        <div className="space-y-5 animate-pulse" data-testid="profile-skeleton">
+          <div className="cp-card h-44" />
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="cp-card h-28" />
+            ))}
+          </div>
+          <div className="cp-card h-56" />
+        </div>
+      );
+    }
     if (showTimeout) {
       return (
         <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="profile-timeout">
@@ -115,6 +136,15 @@ export default function Profile() {
   }
 
   if (error) {
+    if (isCreatorUser) {
+      return (
+        <div className="cp-card p-12 text-center flex flex-col items-center justify-center gap-3" data-testid="profile-error">
+          <AlertCircle size={28} style={{ color: "var(--accent)" }} />
+          <p className="text-[16px] font-bold text-[var(--text)]">{error}</p>
+          <button type="button" onClick={() => load(true)} className="cp-btn-primary mt-2">Retry</button>
+        </div>
+      );
+    }
     return (
       <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center animate-fade-in" data-testid="profile-error">
         <AlertCircle size={36} className="text-[#BF00FF] mb-3" />
@@ -353,8 +383,22 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
       </div>
 
       {toast && (
-        <div className="fixed top-6 right-6 z-50 px-5 py-3 rounded-full font-bold text-sm bg-[#2CFF05] text-black shadow-md border-2 border-black"
-          data-testid="profile-toast">
+        <div
+          className={
+            isCreator
+              ? "fixed top-6 right-6 z-50 px-4 py-2.5 rounded-[12px] font-medium text-[14px] shadow-lg"
+              : "fixed top-6 right-6 z-50 px-5 py-3 rounded-full font-bold text-sm bg-[#2CFF05] text-black shadow-md border-2 border-black"
+          }
+          style={
+            isCreator
+              ? {
+                  background: "var(--accent, #4c6ef5)",
+                  color: "var(--on-accent, #ffffff)",
+                }
+              : undefined
+          }
+          data-testid="profile-toast"
+        >
           {toast}
         </div>
       )}
@@ -365,6 +409,7 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
           data={data}
           t={t}
           isOwner={isOwner}
+          wrapStandalone={currentAuthUser?.role !== "CREATOR"}
           editing={editing}
           setEditing={setEditing}
           draft={draft}
@@ -378,132 +423,48 @@ export const ProfileView = ({ data, editable = false, theme = "light", onReload,
 
       {/* UNIFIED EDITOR DASHBOARD & PUBLIC PROFILE */}
       {!isCreator && (
-        <div className="space-y-6">
-          {/* Header Bar */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-black/10">
-            <div className="min-w-0 flex-1">
-              <h1 className="font-display text-3xl font-black tracking-tight text-black truncate" data-testid="display-name" title={data.display_name || data.name || "Editor"}>
-                {isOwner ? `Welcome back, ${data.display_name || data.name || "Editor"}` : `${data.display_name || data.name || "Editor"}'s Profile`}
-              </h1>
-              <p className="font-mono text-xs text-gray-600 mt-0.5 truncate">
-                {isOwner ? "Where your creativity turns into value." : "Video Editor & Content Creation Specialist"}
-              </p>
-            </div>
-
-            {isOwner ? (
-              <div className="flex flex-wrap items-center gap-4 shrink-0">
-                <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-full border border-black/10 shrink-0">
-                  {["Overview", "This Month", "Campaigns", "Payouts"].map((scope) => (
-                    <button
-                      key={scope}
-                      onClick={() => setActiveTab(scope.toLowerCase())}
-                      className={`px-4 py-1.5 rounded-full font-mono text-xs font-bold transition-all shrink-0 ${activeTab === scope.toLowerCase()
-                        ? "bg-[#2CFF05] text-black shadow-sm"
-                        : "text-gray-600 hover:text-black"
-                        }`}
-                    >
-                      {scope}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-4 ml-2 border-l border-black/10 pl-4 shrink-0">
-                  <div className="text-right">
-                    <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Lifetime OCV</p>
-                    <p className="font-display font-black text-lg text-emerald-600">{Number(stats.lifetime_ocv ?? data.lifetime_ocv ?? 0).toFixed(2)}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Earnings</p>
-                    <p className="font-display font-black text-lg text-[#BF00FF]">₹{fmt(stats.total_earnings)}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Rank</p>
-                    <p className="font-display font-black text-lg text-blue-600">{stats.current_rank ? `#${stats.current_rank}` : "—"}</p>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="flex items-center gap-4 border-l border-black/10 pl-4 shrink-0">
-                <div className="text-right">
-                  <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Lifetime Views</p>
-                  <p className="font-display font-black text-lg text-black">{fmtViews(data.total_views)}</p>
-                </div>
-                <div className="text-right">
-                  <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Verified OCV</p>
-                  <p className="font-display font-black text-lg text-emerald-600">{Number(data.lifetime_ocv ?? 0).toFixed(2)}</p>
-                </div>
-                <div className="text-right">
-                  <p className="font-mono text-[9px] text-gray-500 uppercase tracking-widest">Tier</p>
-                  <p className="font-display font-black text-lg text-[#BF00FF]">{tierInfo.current}</p>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 3-Column Layout */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <EditorSidebarColumn
-              data={data}
-              t={t}
-              isOwner={isOwner}
-              editing={editing}
-              setEditing={setEditing}
-              draft={draft}
-              setDraft={setDraft}
-              saveField={saveField}
-              handleAvatarUpload={handleAvatarUpload}
-              copyShare={copyShare}
-              setShowInquiryModal={setShowInquiryModal}
-              saveAvailability={saveAvailability}
-              rateType={rateType}
-              setRateType={setRateType}
-              rateAmount={rateAmount}
-              setRateAmount={setRateAmount}
-              saveRate={saveRate}
-              selectedTools={selectedTools}
-              toggleTool={toggleTool}
-              otherToolText={otherToolText}
-              setOtherToolText={setOtherToolText}
-              handleAddOtherTool={handleAddOtherTool}
-              saveTools={saveTools}
-              selectedNiches={selectedNiches}
-              toggleNiche={toggleNiche}
-              otherNicheText={otherNicheText}
-              setOtherNicheText={setOtherNicheText}
-              handleAddOtherNiche={handleAddOtherNiche}
-              saveNiches={saveNiches}
-            />
-
-            <EditorShowcaseColumn
-              data={data}
-              t={t}
-              theme={theme}
-              isOwner={isOwner}
-              weeklyChartData={weeklyChartData}
-              weeklySubmissions={weeklySubmissions}
-              weeklyGoal={weeklyGoal}
-              nearestDeadline={nearestDeadline}
-              recentClips={recentClips}
-              totalClips={totalClips}
-              setShowAddClip={setShowAddClip}
-              activeCampaigns={activeCampaigns}
-              pendingReviewCampaigns={pendingReviewCampaigns}
-              completedCampaigns={completedCampaigns}
-            />
-
-            <EditorMilestonesColumn
-              data={data}
-              t={t}
-              isOwner={isOwner}
-              tierInfo={tierInfo}
-              stats={stats}
-              activeCampaigns={activeCampaigns}
-              approvalRate={approvalRate}
-              winRate={winRate}
-              navigate={navigate}
-            />
-          </div>
-        </div>
+        <EditorProfile
+          data={data}
+          isOwner={isOwner}
+          wrapStandalone={currentAuthUser?.role !== "EDITOR"}
+          editing={editing}
+          setEditing={setEditing}
+          draft={draft}
+          setDraft={setDraft}
+          saveField={saveField}
+          handleAvatarUpload={handleAvatarUpload}
+          copyShare={copyShare}
+          setShowInquiryModal={setShowInquiryModal}
+          saveAvailability={saveAvailability}
+          rateType={rateType}
+          setRateType={setRateType}
+          rateAmount={rateAmount}
+          setRateAmount={setRateAmount}
+          saveRate={saveRate}
+          selectedTools={selectedTools}
+          toggleTool={toggleTool}
+          otherToolText={otherToolText}
+          setOtherToolText={setOtherToolText}
+          handleAddOtherTool={handleAddOtherTool}
+          saveTools={saveTools}
+          selectedNiches={selectedNiches}
+          toggleNiche={toggleNiche}
+          otherNicheText={otherNicheText}
+          setOtherNicheText={setOtherNicheText}
+          handleAddOtherNiche={handleAddOtherNiche}
+          saveNiches={saveNiches}
+          weeklyChartData={weeklyChartData}
+          recentClips={recentClips}
+          totalClips={totalClips}
+          setShowAddClip={setShowAddClip}
+          activeCampaigns={activeCampaigns}
+          pendingReviewCampaigns={pendingReviewCampaigns}
+          completedCampaigns={completedCampaigns}
+          tierInfo={tierInfo}
+          stats={stats}
+          approvalRate={approvalRate}
+          winRate={winRate}
+        />
       )}
 
       {/* Inquiry / Hire Modal */}
