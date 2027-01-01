@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { authSession } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
-import { Logo } from "@/components/Logo";
+import AuthLoadingScreen from "@/components/AuthLoadingScreen";
 import { AlertCircle } from "lucide-react";
 
 export default function AuthCallback() {
@@ -99,23 +99,42 @@ export default function AuthCallback() {
 
   if (errorMsg) {
     return (
-      <div className="min-h-screen bg-black text-white flex items-center justify-center p-6" data-testid="auth-callback-error">
-        <div className="text-center max-w-md p-8 border-2 border-red-500 rounded-2xl bg-neutral-900 shadow-2xl">
-          <AlertCircle size={48} className="text-red-500 mx-auto mb-4 animate-bounce" />
-          <h2 className="font-display font-black text-xl mb-2">Authentication Failed</h2>
-          <p className="text-sm text-gray-400 mb-6">{errorMsg}</p>
-          <p className="font-mono text-xs text-gray-500">Redirecting you back to home...</p>
+      <div
+        className="min-h-screen flex items-center justify-center p-6"
+        style={{
+          background:
+            "radial-gradient(ellipse 55% 45% at 50% 46%, #1f211a 0%, #141414 58%, #0b0b0c 100%)",
+          color: "#f4efe4",
+        }}
+        data-testid="auth-callback-error"
+      >
+        <div
+          className="text-center max-w-md w-full p-7 rounded-[24px]"
+          style={{
+            background: "#1b1b1d",
+            border: "1px solid rgba(255, 107, 107, 0.35)",
+            boxShadow: "0 20px 50px rgba(0, 0, 0, 0.5)",
+          }}
+        >
+          <div
+            className="w-12 h-12 rounded-[14px] mx-auto mb-4 flex items-center justify-center"
+            style={{ background: "rgba(255, 107, 107, 0.14)", color: "#ff6b6b" }}
+          >
+            <AlertCircle size={24} />
+          </div>
+          <h2 className="text-[20px] font-bold tracking-[-0.02em] mb-2">
+            Authentication failed
+          </h2>
+          <p className="text-[14px] mb-5 leading-relaxed" style={{ color: "#bebebe" }}>
+            {errorMsg}
+          </p>
+          <p className="text-[12px]" style={{ color: "#868686" }}>
+            Redirecting back to home…
+          </p>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-black flex items-center justify-center" data-testid="auth-callback">
-      <div className="text-center">
-        <Logo size={64} />
-        <p className="mt-6 font-mono text-xs tracking-[0.3em] text-[#2CFF05] oc-pulse">SIGNING YOU IN…</p>
-      </div>
-    </div>
-  );
+  return <AuthLoadingScreen label="Signing you in…" testId="auth-callback" />;
 }

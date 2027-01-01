@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { submitCreatorApplication, openGoogleLoginPopup } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { PartyPopper, Home, CheckCircle2 } from "lucide-react";
+import { Logo } from "@/components/Logo";
 
 function PopperAnimation() {
   const canvasRef = useRef(null);
@@ -191,9 +192,14 @@ export default function CreatorApply() {
       data-testid="creator-apply-page"
     >
       <div className="max-w-xl mx-auto">
-        <Link to="/" className="font-mono text-xs tracking-[0.2em] text-[#c9c5bb]/70 hover:text-[#c6f432] mb-8 inline-block transition-colors" data-testid="back-to-home">
-          ← BACK TO HOME
-        </Link>
+        <div className="flex items-center justify-between gap-4 mb-8">
+          <Link to="/" className="hover:opacity-85 transition-opacity" aria-label="OutClipped Home">
+            <Logo size={24} />
+          </Link>
+          <Link to="/" className="font-mono text-xs tracking-[0.2em] text-[#c9c5bb]/70 hover:text-[#c6f432] transition-colors" data-testid="back-to-home">
+            ← BACK TO HOME
+          </Link>
+        </div>
         <h1 className="font-display text-4xl md:text-5xl font-black mb-2 text-[#f4efe4]">Apply as Creator</h1>
         <p className="text-[#c9c5bb] mb-6">Join the merit-based bounty marketplace and start sourcing the best clips for your content.</p>
         

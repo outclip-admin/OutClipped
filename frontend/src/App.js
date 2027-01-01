@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { EditorLayout } from "@/components/layout/EditorLayout";
 import CreatorLayout, { RoleAwareLayout } from "@/components/CreatorLayout";
+import AuthLoadingScreen from "@/components/AuthLoadingScreen";
 import Landing from "@/pages/Landing";
 import AuthCallback from "@/pages/AuthCallback";
 import DashboardRouter from "@/pages/DashboardRouter";
@@ -32,7 +33,7 @@ import "@/App.css";
 const Protected = ({ children, role, state, allowRoleless = false }) => {
   const { user, loading } = useAuth();
   const location = useLocation();
-  if (loading) return <p className="font-mono text-sm p-10">LOADING…</p>;
+  if (loading) return <AuthLoadingScreen label="Loading workspace…" testId="app-auth-loading" />;
   if (!user) {
     const campMatch = location.pathname.match(/^\/(?:app\/)?campaigns\/([^/]+)/);
     if (campMatch && campMatch[1] && campMatch[1] !== "new") {

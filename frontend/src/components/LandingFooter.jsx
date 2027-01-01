@@ -1,4 +1,5 @@
 import React from "react";
+import { TrimCutMark } from "@/components/Logo";
 
 export default function LandingFooter({
   onLaunchCampaign,
@@ -13,7 +14,10 @@ export default function LandingFooter({
     <footer className="oc-footer" data-testid="landing-footer">
       <div className="oc-footer-top">
         <div>
-          <div className="oc-footer-brand">OutClipped</div>
+          <div className="oc-footer-brand inline-flex items-center gap-2.5">
+            <TrimCutMark size={28} />
+            <span>OutClipped</span>
+          </div>
           <p className="oc-footer-tagline">
             Clipped once.
             <br />

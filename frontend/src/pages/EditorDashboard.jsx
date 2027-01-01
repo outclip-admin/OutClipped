@@ -160,18 +160,22 @@ const CoverArt = ({ campaign, size = "compact" }) => {
       }}
     >
       <svg
-        width={isFeatured ? 64 : 34}
-        height={isFeatured ? 70 : 37}
-        viewBox="0 0 20.6166 22.42"
+        width={isFeatured ? 68 : 36}
+        height={isFeatured ? 68 : 36}
+        viewBox="0 0 64 64"
         fill="none"
         aria-hidden="true"
         style={{ opacity: 0.94 }}
       >
-        <path d="M20.6164 22.42H0V11.6602H20.6164V22.42Z" fill="#fff" />
-        <path d="M8.05638 9.86779H0V6.11097H12.2336L8.05638 9.86779Z" fill="#fff" />
-        <path d="M20.6164 9.86779H10.9689L15.1056 6.11097H20.6164V9.86779Z" fill="#fff" />
-        <path d="M12.3517 4.52192L6.66102 5.65896H0V3.59978L8.17549 2.08643L12.3517 4.52192Z" fill="#fff" />
-        <path d="M20.6166 2.88988L15.0632 3.89644L10.9999 1.4948L19.5122 0L20.6166 2.88988Z" fill="#fff" />
+        <path
+          d="M21 9H13.5C9.91015 9 7 11.9101 7 15.5V48.5C7 52.0899 9.91015 55 13.5 55H21V48H14V16H21V9Z"
+          fill="#F4EFE4"
+        />
+        <path
+          d="M43 9H50.5C54.0899 9 57 11.9101 57 15.5V48.5C57 52.0899 54.0899 55 50.5 55H43V48H50V16H43V9Z"
+          fill="#F4EFE4"
+        />
+        <path d="M25.5 19.5L44.5 32L25.5 44.5V19.5Z" fill="#F4EFE4" />
       </svg>
     </div>
   );

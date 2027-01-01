@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { AlertTriangle, X } from "lucide-react";
-import { Logo } from "@/components/Logo";
+import { TrimCutMark } from "@/components/Logo";
+import AuthLoadingScreen from "@/components/AuthLoadingScreen";
 import LandingFooter from "@/components/LandingFooter";
 import { redirectToGoogleLogin } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -238,14 +239,7 @@ export default function Landing() {
   };
 
   if (isSigningIn) {
-    return (
-      <div className="min-h-screen bg-black flex items-center justify-center z-[9999]" data-testid="auth-callback">
-        <div className="text-center animate-in fade-in duration-200">
-          <Logo size={80} />
-          <p className="mt-8 font-mono text-sm tracking-[0.3em] text-[#2CFF05] oc-pulse">SIGNING YOU IN…</p>
-        </div>
-      </div>
-    );
+    return <AuthLoadingScreen label="Signing you in…" testId="auth-callback" />;
   }
 
   const infoData = activeInfo ? INFO_CONTENT[activeInfo] : null;
@@ -269,50 +263,51 @@ export default function Landing() {
 
       <section className="oc-hero">
         <nav className="oc-nav" aria-label="Primary navigation">
-          <Link to="/" className="oc-brand">
-            OutClipped
-          </Link>
+            <Link to="/" className="oc-brand inline-flex items-center gap-2">
+              <TrimCutMark size={22} />
+              <span>OutClipped</span>
+            </Link>
 
-          <div className="oc-nav-links">
-            <button type="button" className="oc-link-btn" onClick={handleCreateCampaign}>
-              For brands
-            </button>
-            <button type="button" className="oc-link-btn" onClick={handleCreateCampaign}>
-              For creators
-            </button>
-            <button type="button" className="oc-link-btn" onClick={handleStartEarning}>
-              For editors
-            </button>
-            <button type="button" className="oc-link-btn" onClick={() => setActiveInfo("how")}>
-              How it works
-            </button>
-          </div>
+            <div className="oc-nav-links">
+              <button type="button" className="oc-link-btn" onClick={handleCreateCampaign}>
+                For brands
+              </button>
+              <button type="button" className="oc-link-btn" onClick={handleCreateCampaign}>
+                For creators
+              </button>
+              <button type="button" className="oc-link-btn" onClick={handleStartEarning}>
+                For editors
+              </button>
+              <button type="button" className="oc-link-btn" onClick={() => setActiveInfo("how")}>
+                How it works
+              </button>
+            </div>
 
-          <div className="oc-nav-acts">
-            <details className="oc-signin" ref={signInDetailsRef}>
-              <summary>Sign in</summary>
-              <div className="oc-signin-menu">
-                <button
-                  type="button"
-                  onClick={handleSignInCreator}
-                  data-testid="signin-creator-btn"
-                >
-                  Sign in as creator
-                </button>
-                <button
-                  type="button"
-                  onClick={handleStartEarning}
-                  data-testid="header-login-btn"
-                >
-                  Sign in as editor
-                </button>
-              </div>
-            </details>
-            <button type="button" className="oc-btn oc-btn-line" onClick={handleContactOrCall}>
-              Book a call
-            </button>
-            {/* top-right "Launch a campaign" button removed done by freebuff */}
-          </div>
+            <div className="oc-nav-acts">
+              <details className="oc-signin" ref={signInDetailsRef}>
+                <summary>Sign in</summary>
+                <div className="oc-signin-menu">
+                  <button
+                    type="button"
+                    onClick={handleSignInCreator}
+                    data-testid="signin-creator-btn"
+                  >
+                    Sign in as creator
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartEarning}
+                    data-testid="header-login-btn"
+                  >
+                    Sign in as editor
+                  </button>
+                </div>
+              </details>
+              <button type="button" className="oc-btn oc-btn-line" onClick={handleContactOrCall}>
+                Book a call
+              </button>
+              {/* top-right "Launch a campaign" button removed done by freebuff */}
+            </div>
         </nav>
 
         <h1 className="oc-hero-title">The new era of distribution</h1>
