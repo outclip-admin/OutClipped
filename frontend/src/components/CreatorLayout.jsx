@@ -585,6 +585,7 @@ export const CreatorLayout = ({ children }) => {
 
 export const RoleAwareLayout = ({ children }) => {
   const { user } = useAuth();
+  // done by freebuff — creator accounts get the creator layout
   if (user?.role === "CREATOR") {
     return <CreatorLayout>{children}</CreatorLayout>;
   }

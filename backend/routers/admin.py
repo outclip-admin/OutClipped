@@ -1116,6 +1116,55 @@ async def admin_mark_payout_paid(
     return {"ok": True, "payout_id": payout_id, "status": "PAID", "payout_utr": utr, "paid_at": paid_at}
 
 
+# done by freebuff — creator application review (Applications tab)
+class CreatorApplicationDecisionIn(BaseModel):
+    status: str  # APPROVED | REJECTED
+
+
+@router.get("/admin/creator-applications")
+async def admin_list_creator_applications(
+    status: Optional[str] = "PENDING",
+    request: Request = None,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    try:
+        q = supabase.table("creator_applications").select("*").order("created_at", desc=True)
+        status_clean = (status or "").strip().upper()
+        if status_clean and status_clean != "ALL":
+            q = q.eq("status", status_clean)
+        res = q.limit(500).execute()
+        return res.data or []
+    except Exception as e:
+        logger.warning(f"creator_applications query failed: {e}")
+        raise HTTPException(503, "Creator applications could not be loaded.")
+
+
+@router.post("/admin/creator-applications/{application_id}/status")
+async def admin_set_creator_application_status(
+    application_id: str,
+    payload: CreatorApplicationDecisionIn,
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    await require_role(user, "ADMIN")
+    new_status = (payload.status or "").strip().upper()
+    if new_status not in {"APPROVED", "REJECTED"}:
+        raise HTTPException(400, "Invalid status. Must be APPROVED or REJECTED.")
+    res = supabase.table("creator_applications").select("*").eq("application_id", application_id).execute()
+    row = (res.data or [None])[0]
+    if not row:
+        raise HTTPException(404, "Application not found")
+    if str(row.get("status") or "").upper() != "PENDING":
+        raise HTTPException(400, "Application has already been reviewed")
+    supabase.table("creator_applications").update({"status": new_status}).eq("application_id", application_id).execute()
+    return {"ok": True, "application_id": application_id, "status": new_status, "email": row.get("email")}
+
+
 router.include_router(admin_moderation_router)
 router.include_router(admin_reviews_router)
 

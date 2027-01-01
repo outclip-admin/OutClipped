@@ -721,14 +721,22 @@ async def read_all_notifications(
 # done by freebuff — creator application is a public form, so it must not require sign-in
 @public_router.post("/creator/apply")
 async def creator_apply(payload: CreatorApplyIn):
-    existing = (
-        (await db_exec(supabase.table("creator_applications")
-        .select("application_id")
-        .eq("email", payload.email)
-        .eq("status", "PENDING")))
+    # done by freebuff — match emails without case or space differences
+    email = str(payload.email or "").strip().lower()
+    if not email:
+        raise HTTPException(400, "Email is required")
+    existing = await db_exec(
+        supabase.table("creator_applications")
+        .select("application_id,email")
+        .ilike("email", email)
+        .eq("status", "PENDING")
     )
+    pending_rows = [
+        r for r in (existing.data or [])
+        if str(r.get("email") or "").strip().lower() == email
+    ]
 
-    if existing.data:
+    if pending_rows:
         raise HTTPException(
             400,
             "Application already submitted and awaiting review"
@@ -737,7 +745,7 @@ async def creator_apply(payload: CreatorApplyIn):
     rec = {
         "application_id": app_id,
         "name": payload.name,
-        "email": payload.email,
+        "email": email,
         "youtube": payload.youtube,
         "instagram": payload.instagram,
         "tiktok": payload.tiktok,
@@ -751,3 +759,31 @@ async def creator_apply(payload: CreatorApplyIn):
     }
     (await db_exec(supabase.table("creator_applications").insert(rec)))
     return {"ok": True, "application_id": app_id}
+
+
+# done by freebuff — signed-in user can check their own creator application status
+@router.get("/creator/application-status")
+async def creator_application_status(
+    request: Request,
+    session_token: Optional[str] = Cookie(None),
+    authorization: Optional[str] = Header(None),
+):
+    user = await get_current_user(request, session_token, authorization)
+    email = str(user.get("email") or "").strip().lower()
+    if not email:
+        return {"status": None}
+    try:
+        res = (await db_exec(
+            supabase.table("creator_applications")
+            .select("status,email,created_at")
+            .ilike("email", email)
+            .order("created_at", desc=True)
+            .limit(20)
+        ))
+        rows = [r for r in (res.data or []) if str(r.get("email") or "").strip().lower() == email]
+        if not rows:
+            return {"status": None}
+        return {"status": rows[0].get("status")}
+    except Exception as e:
+        logger.warning(f"creator application status lookup failed: {e}")
+        return {"status": None}
