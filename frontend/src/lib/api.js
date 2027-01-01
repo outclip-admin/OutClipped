@@ -279,6 +279,8 @@ export const removeFeaturedClip = (clipId) => api.delete(`/profile/featured-clip
 
 // Creator Application
 export const submitCreatorApplication = (data) => api.post("/creator/apply", data).then(r => r.data);
+// done by freebuff — signed-in user checks own application status
+export const getCreatorApplicationStatus = () => api.get("/creator/application-status").then(r => r.data);
 
 // Upload
 export const uploadFile = (file) => {
@@ -307,6 +309,9 @@ export const adminGetOverview = (options = {}) => cachedGet("/admin/overview", {
 export const adminGetCreators = (options = {}) => cachedGet("/admin/creators", { forceRefresh: Boolean(options.forceRefresh) }, 10000);
 export const adminGetEditors = (options = {}) => cachedGet("/admin/editors", { forceRefresh: Boolean(options.forceRefresh) }, 10000);
 export const adminSuspendUser = (userId) => api.post(`/admin/users/${userId}/suspend`).then(r => r.data);
+// done by freebuff — creator applications review
+export const adminGetCreatorApplications = (status = "PENDING", options = {}) => cachedGet("/admin/creator-applications", { params: { status }, forceRefresh: Boolean(options.forceRefresh) }, 10000);
+export const adminUpdateCreatorApplicationStatus = (applicationId, status) => api.post(`/admin/creator-applications/${applicationId}/status`, { status }).then(r => r.data);
 export const adminListWithdrawalRequests = (status) => cachedGet("/admin/withdrawal-requests", { params: { status } }, 10000);
 export const adminSetWithdrawalStatus = (requestId, status) => api.post(`/admin/withdrawal-requests/${requestId}/status`, { status }).then(r => r.data);
 export const adminListAllCampaigns = (status, options = {}) => cachedGet("/admin/campaigns", { params: { status }, forceRefresh: Boolean(options.forceRefresh) }, 10000);

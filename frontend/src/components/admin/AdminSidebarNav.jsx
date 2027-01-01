@@ -44,6 +44,7 @@ export const AdminSidebarNav = ({
   pendingCampsCount,
   activeCampsCount,
   readyPayoutsCount = 0,
+  applicationsCount = 0,
 }) => {
   return (
     <aside className="lg:col-span-1 space-y-5">
@@ -77,6 +78,13 @@ export const AdminSidebarNav = ({
               active={creatorTab === "DIRECTORY"}
               label="Creator Directory"
               onClick={() => setCreatorTab("DIRECTORY")}
+            />
+            <NavTabButton
+              active={creatorTab === "APPLICATIONS"}
+              label="Applications"
+              count={applicationsCount}
+              onClick={() => setCreatorTab("APPLICATIONS")}
+              testId="tab-applications"
             />
           </>
         ) : (

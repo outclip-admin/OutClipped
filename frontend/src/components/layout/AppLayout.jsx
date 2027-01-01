@@ -10,11 +10,13 @@ import { previewOcv } from "@/lib/api";
 export const AppLayout = ({ children }) => {
   const { user } = useAuth();
   const [showConversion, setShowConversion] = React.useState(false);
+  // done by freebuff — layout follows the real account role
+  const role = user?.role;
 
-  if (user?.role === "EDITOR") {
+  if (role === "EDITOR") {
     return <EditorLayout>{children}</EditorLayout>;
   }
-  if (user?.role === "ADMIN") {
+  if (role === "ADMIN") {
     return <AdminLayout>{children}</AdminLayout>;
   }
 
