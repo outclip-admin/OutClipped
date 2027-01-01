@@ -27,9 +27,9 @@ export default function ContactUs() {
   return (
     <div data-testid="contact-page">
       <header className="mb-6 sm:mb-8">
-        <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">CONTACT US</p>
+        <p className="font-mono text-xs tracking-[0.3em] text-[color:var(--muted,var(--ed-muted,#5c5c5c))]">CONTACT US</p>
         <h1 className="font-display text-4xl md:text-5xl font-black mt-1">We're listening.</h1>
-        <p className="text-[#2D2D2D] mt-3 max-w-2xl">
+        <p className="text-[color:var(--muted,var(--ed-muted,#5c5c5c))] mt-3 max-w-2xl">
           Hit us up on any of the channels below or shoot us a message. We typically reply within 24 hours on weekdays.
         </p>
       </header>
@@ -41,14 +41,21 @@ export default function ContactUs() {
           <div className="grid sm:grid-cols-2 gap-4">
             {SOCIALS.map(({ Icon, label, handle, href }) => (
               <a key={label} href={href} target="_blank" rel="noreferrer"
-                 className="oc-card group flex items-center gap-4 hover:bg-[#2CFF05] hover:border-black transition-colors"
+                 className="oc-card group flex items-center gap-4 transition-colors hover:border-[color:var(--border-hover,#868686)]"
                  data-testid={`contact-${label.toLowerCase().replace(/[^a-z]/g, "")}`}>
-                <div className="w-12 h-12 rounded-full bg-black text-[#2CFF05] flex items-center justify-center flex-shrink-0 group-hover:bg-white group-hover:text-black transition-colors">
+                <div
+                  className="w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0"
+                  style={{
+                    background: "var(--elevated, #000)",
+                    color: "var(--accent, #2CFF05)",
+                    border: "1px solid var(--border, #000)",
+                  }}
+                >
                   <Icon size={22} />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-display font-black text-lg leading-tight">{label}</p>
-                  <p className="font-mono text-xs text-[#2D2D2D] truncate group-hover:text-black">{handle}</p>
+                  <p className="font-mono text-xs truncate" style={{ color: "var(--muted, var(--ed-muted, #5c5c5c))" }}>{handle}</p>
                 </div>
                 <ExternalLink size={16} className="opacity-50 group-hover:opacity-100" />
               </a>
@@ -61,22 +68,22 @@ export default function ContactUs() {
           <h2 className="font-display text-2xl font-black mb-4">Drop a message</h2>
           <div className="oc-card space-y-4">
             <label className="block">
-              <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">SUBJECT</span>
+              <span className="font-mono text-[10px] tracking-[0.2em] text-[color:var(--muted,var(--ed-muted,#5c5c5c))]">SUBJECT</span>
               <input value={form.subject} onChange={e => setForm({ ...form, subject: e.target.value })}
                      placeholder="What's this about?"
-                     className="w-full mt-1 p-3 border-2 border-black rounded-lg" data-testid="contact-subject" />
+                     className="oc-input mt-1" data-testid="contact-subject" />
             </label>
             <label className="block">
-              <span className="font-mono text-[10px] tracking-[0.2em] text-[#2D2D2D]">MESSAGE</span>
+              <span className="font-mono text-[10px] tracking-[0.2em] text-[color:var(--muted,var(--ed-muted,#5c5c5c))]">MESSAGE</span>
               <textarea rows={6} value={form.message} onChange={e => setForm({ ...form, message: e.target.value })}
                         placeholder="Tell us more…"
-                        className="w-full mt-1 p-3 border-2 border-black rounded-lg" data-testid="contact-message" />
+                        className="oc-input mt-1" data-testid="contact-message" />
             </label>
             <button onClick={send} disabled={!form.subject || !form.message}
                     className="oc-btn oc-btn-primary w-full" data-testid="contact-send">
               <Send size={16}/> {sent ? "Opened your email…" : "Send via email"}
             </button>
-            <p className="font-mono text-[10px] tracking-[0.15em] text-[#2D2D2D] text-center">
+            <p className="font-mono text-[10px] tracking-[0.15em] text-[color:var(--muted,var(--ed-muted,#5c5c5c))] text-center">
               OPENS YOUR DEFAULT EMAIL APP → HELLO@OUTCLIP.IO
             </p>
           </div>

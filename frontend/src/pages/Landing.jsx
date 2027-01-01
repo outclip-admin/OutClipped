@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { AlertTriangle, X } from "lucide-react";
 import { TrimCutMark } from "@/components/Logo";
-import AuthLoadingScreen from "@/components/AuthLoadingScreen";
 import LandingFooter from "@/components/LandingFooter";
 import { redirectToGoogleLogin } from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -121,7 +120,6 @@ const INFO_CONTENT = {
 
 export default function Landing() {
   const { user } = useAuth();
-  const [isSigningIn, setIsSigningIn] = useState(false);
   const [activeInfo, setActiveInfo] = useState(null);
   const signInDetailsRef = useRef(null);
   const location = useLocation();
@@ -158,41 +156,22 @@ export default function Landing() {
     };
   }, [activeInfo]);
 
+  // done by freebuff — editor sign-in always goes through Google sign-in first
   const handleStartEarning = () => {
     closeSignInMenu();
-    if (user) {
-      setIsSigningIn(true);
-      setTimeout(() => {
-        navigate("/app/dashboard");
-      }, 2000);
-    } else {
-      redirectToGoogleLogin();
-    }
+    redirectToGoogleLogin();
   };
 
+  // done by freebuff — "Launch a campaign" uses the same path as "Sign in as creator"
   const handleCreateCampaign = () => {
     closeSignInMenu();
-    if (user) {
-      setIsSigningIn(true);
-      setTimeout(() => {
-        if (user.role === "CREATOR" || user.role === "ADMIN") {
-          navigate("/app/campaigns/new");
-        } else {
-          navigate("/creator-apply");
-        }
-      }, 2000);
-    } else {
-      navigate("/creator-apply");
-    }
+    navigate("/creator-apply");
   };
 
+  // done by freebuff — "Sign in as creator" always opens the creator application form
   const handleSignInCreator = () => {
     closeSignInMenu();
-    if (user && (user.role === "CREATOR" || user.role === "ADMIN")) {
-      navigate("/app/dashboard");
-    } else {
-      navigate("/creator-apply");
-    }
+    navigate("/creator-apply");
   };
 
   const handleContactOrCall = () => {
@@ -238,10 +217,6 @@ export default function Landing() {
     }, 300);
   };
 
-  if (isSigningIn) {
-    return <AuthLoadingScreen label="Signing you in…" testId="auth-callback" />;
-  }
-
   const infoData = activeInfo ? INFO_CONTENT[activeInfo] : null;
 
   return (
@@ -270,16 +245,10 @@ export default function Landing() {
 
             <div className="oc-nav-links">
               <button type="button" className="oc-link-btn" onClick={handleCreateCampaign}>
-                For brands
-              </button>
-              <button type="button" className="oc-link-btn" onClick={handleCreateCampaign}>
                 For creators
               </button>
               <button type="button" className="oc-link-btn" onClick={handleStartEarning}>
                 For editors
-              </button>
-              <button type="button" className="oc-link-btn" onClick={() => setActiveInfo("how")}>
-                How it works
               </button>
             </div>
 

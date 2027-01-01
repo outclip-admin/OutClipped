@@ -10,7 +10,9 @@ import {
   adminApprovalDecision,
   getAdminPayouts,
   markAdminPayoutPaid,
-  adminSuspendUser
+  adminSuspendUser,
+  adminGetCreatorApplications,
+  adminUpdateCreatorApplicationStatus
 } from "@/lib/api";
 import { Search, X, AlertCircle } from "lucide-react";
 import { AdminOverviewCards } from "@/components/admin/AdminOverviewCards";
@@ -18,6 +20,7 @@ import { AdminSidebarNav } from "@/components/admin/AdminSidebarNav";
 import { AdminCreatorOperations } from "@/components/admin/AdminCreatorOperations";
 import { AdminEditorDirectory } from "@/components/admin/AdminEditorDirectory";
 import { AdminPayoutLedgerTable } from "@/components/admin/AdminPayoutLedgerTable";
+import { AdminCreatorApplications } from "@/components/admin/AdminCreatorApplications";
 import {
   AdminCampaignReviewModal,
   AdminCreatorHistoryModal,
@@ -27,7 +30,7 @@ import {
 export default function AdminDashboard() {
   // Navigation & Tabs
   const [viewMode, setViewMode] = useState("CREATOR"); // CREATOR | EDITOR
-  const [creatorTab, setCreatorTab] = useState("FUNDING"); // FUNDING | PENDING | ACTIVE | DIRECTORY
+  const [creatorTab, setCreatorTab] = useState("FUNDING"); // FUNDING | PENDING | ACTIVE | DIRECTORY | APPLICATIONS
   const [editorTab, setEditorTab] = useState("PAYOUTS"); // PAYOUTS | DIRECTORY | LEADERBOARD
 
   // Core Data
@@ -38,6 +41,7 @@ export default function AdminDashboard() {
   const [pendingCamps, setPendingCamps] = useState([]);
   const [activeCamps, setActiveCamps] = useState([]);
   const [payoutLedger, setPayoutLedger] = useState([]);
+  const [creatorApplications, setCreatorApplications] = useState([]);
 
   // Loading & Busy States
   const [loading, setLoading] = useState(true);
@@ -76,6 +80,7 @@ export default function AdminDashboard() {
         adminListAllCampaigns("AWAITING_FUNDING", { forceRefresh }),
         adminGetPendingCampaigns({ forceRefresh }),
         getAdminPayouts(null, { forceRefresh }),
+        adminGetCreatorApplications("PENDING", { forceRefresh }),
       ]);
       const val = (idx, fallback) => (results[idx].status === "fulfilled" ? results[idx].value : fallback);
       if (results.every((r) => r.status === "rejected")) {
@@ -88,6 +93,7 @@ export default function AdminDashboard() {
       setFundingQueue(val(4, []) || []);
       setPendingCamps(val(5, []) || []);
       setPayoutLedger(val(6, []) || []);
+      setCreatorApplications(val(7, []) || []);
     } catch (e) {
       console.error("Failed to load admin data", e);
       setError("Failed to load platform control panel. Please try again.");
@@ -172,6 +178,21 @@ export default function AdminDashboard() {
     } catch (e) {
       const detail = e?.response?.data?.detail;
       setActionError(typeof detail === "string" ? detail : "Suspend action failed.");
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  // Creator application approve / reject
+  const handleApplicationDecision = async (applicationId, status) => {
+    setActionBusyId(applicationId);
+    setActionError("");
+    try {
+      await adminUpdateCreatorApplicationStatus(applicationId, status);
+      await loadData(true);
+    } catch (e) {
+      const detail = e?.response?.data?.detail;
+      setActionError(typeof detail === "string" ? detail : "Application update failed.");
     } finally {
       setActionBusyId(null);
     }
@@ -291,6 +312,7 @@ export default function AdminDashboard() {
             pendingCampsCount={pendingCamps.length}
             activeCampsCount={activeCamps.length}
             readyPayoutsCount={readyPayoutsCount}
+            applicationsCount={creatorApplications.length}
           />
 
           {/* MAIN OPERATIONS WORKSPACE */}
@@ -323,7 +345,14 @@ export default function AdminDashboard() {
             )}
 
             {/* CREATOR OPERATIONS WORKSPACE */}
-            {viewMode === "CREATOR" && (
+            {viewMode === "CREATOR" && creatorTab === "APPLICATIONS" && (
+              <AdminCreatorApplications
+                applications={creatorApplications}
+                actionBusyId={actionBusyId}
+                handleApplicationDecision={handleApplicationDecision}
+              />
+            )}
+            {viewMode === "CREATOR" && creatorTab !== "APPLICATIONS" && (
               <AdminCreatorOperations
                 creatorTab={creatorTab}
                 fundingQueue={fundingQueue}

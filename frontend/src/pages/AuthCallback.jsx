@@ -71,6 +71,13 @@ export default function AuthCallback() {
         if (savedCampaignId) {
           sessionStorage.removeItem("redirect_to_campaign");
           navigate(`/campaigns/${savedCampaignId}`, { replace: true });
+          return;
+        }
+        // done by freebuff — send each account to the page for its real role
+        if (!user?.role) {
+          navigate("/onboarding", { replace: true });
+        } else if (user.role === "ADMIN") {
+          navigate("/app/admin", { replace: true });
         } else {
           navigate("/app/dashboard", { replace: true });
         }
