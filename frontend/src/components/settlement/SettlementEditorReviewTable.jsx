@@ -1,24 +1,39 @@
-import React from "react";
+import React, { useState } from "react";
 import { Play, Check, X, Eye, ExternalLink } from "lucide-react";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
 const fmtOcv = (n) => (n !== undefined && n !== null ? Number(n).toFixed(2) : "0.00");
 
 const EditorAvatar = ({ url, name }) => {
-  if (url) {
+  const [broken, setBroken] = useState(false);
+  if (url && !String(url).includes("api.dicebear.com") && !broken) {
     return (
       <img
         src={url}
         alt={name}
-        className="w-8 h-8 rounded-full border border-black object-cover"
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(true)}
+        className="w-8 h-8 rounded-full border border-[var(--border)] object-cover"
         data-testid="editor-avatar-img"
       />
     );
   }
-  const initials = name ? name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase() : "?";
+  const initials = name
+    ? name
+        .split(" ")
+        .map((n) => n[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase()
+    : "?";
   return (
     <div
-      className="w-8 h-8 rounded-full border border-black bg-zinc-800 flex items-center justify-center font-bold text-xs font-mono text-zinc-300"
+      className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-[11.5px]"
+      style={{
+        background: "var(--accent-soft)",
+        color: "var(--accent)",
+        border: "1px solid var(--accent-mid)",
+      }}
       data-testid="editor-avatar-placeholder"
     >
       {initials}
@@ -38,25 +53,35 @@ export const SettlementEditorReviewTable = ({
   openRejectClipModal,
 }) => {
   return (
-    <div className="oc-card overflow-hidden">
-      <header className="mb-6">
-        <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">EDITOR WORKSPACE</p>
-        <h3 className="font-display text-xl font-bold mt-1">Review editor contributions and submissions</h3>
+    <div className="cp-card p-5 overflow-hidden">
+      <header className="mb-4">
+        <p
+          className="text-[12px] font-semibold uppercase tracking-wider"
+          style={{ color: "var(--accent)" }}
+        >
+          Editor Workspace
+        </p>
+        <h3 className="text-[18px] font-bold mt-0.5 text-[var(--text)] cp-heading">
+          Review editor contributions and submissions
+        </h3>
       </header>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse text-sm" data-testid="editor-table">
+        <table
+          className="w-full text-left border-collapse text-[13.5px] tabular-nums"
+          data-testid="editor-table"
+        >
           <thead>
-            <tr className="border-b border-[#2D2D2D] text-zinc-400 font-mono text-[10px] uppercase tracking-wider">
-              <th className="py-3 px-4 w-12">Rank</th>
-              <th className="py-3 px-4">Editor</th>
-              <th className="py-3 px-4 text-right">OCV Generated</th>
-              <th className="py-3 px-4 text-right">Contribution %</th>
-              <th className="py-3 px-4 text-right">Expected Reward</th>
-              <th className="py-3 px-4 text-center">Clip Count</th>
-              <th className="py-3 px-4 text-center">Review Status</th>
-              <th className="py-3 px-4 text-center">Payout Ledger</th>
-              <th className="py-3 px-4 text-right w-48">Actions</th>
+            <tr className="border-b border-[var(--border)] text-[var(--muted)] text-[12px] font-medium">
+              <th className="py-3 px-3 w-12 font-medium">Rank</th>
+              <th className="py-3 px-3 font-medium">Editor</th>
+              <th className="py-3 px-3 text-right font-medium">OCV generated</th>
+              <th className="py-3 px-3 text-right font-medium">Share %</th>
+              <th className="py-3 px-3 text-right font-medium">Expected reward</th>
+              <th className="py-3 px-3 text-center font-medium">Clips</th>
+              <th className="py-3 px-3 text-center font-medium">Review status</th>
+              <th className="py-3 px-3 text-center font-medium">Payout ledger</th>
+              <th className="py-3 px-3 text-right w-52 font-medium">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -65,50 +90,95 @@ export const SettlementEditorReviewTable = ({
 
               return (
                 <React.Fragment key={editor.editor_id}>
-                  <tr className="border-b border-[#2D2D2D] hover:bg-zinc-900/20 transition-colors" data-testid={`editor-row-${editor.editor_id}`}>
-                    <td className="py-4 px-4 font-mono font-bold text-[#2CFF05]">
+                  <tr
+                    className="border-b border-[var(--border)] hover:bg-[var(--nav-hover)] transition-colors"
+                    data-testid={`editor-row-${editor.editor_id}`}
+                  >
+                    <td
+                      className="py-3.5 px-3 font-bold"
+                      style={{ color: "var(--accent)" }}
+                    >
                       #{editor.rank || "—"}
                     </td>
-                    <td className="py-4 px-4 flex items-center gap-3 min-w-[200px]">
+                    <td className="py-3.5 px-3 flex items-center gap-3 min-w-[200px]">
                       <div className="shrink-0">
                         <EditorAvatar url={editor.avatar_url} name={editor.name} />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="font-bold text-sm leading-snug truncate" title={editor.name}>{editor.name}</p>
-                        <a href={`/u/${editor.username}`} target="_blank" rel="noreferrer" className="text-xs text-zinc-500 hover:text-[#2CFF05] font-mono leading-none block truncate">
+                        <p
+                          className="font-semibold text-[14px] text-[var(--text)] leading-snug truncate"
+                          title={editor.name}
+                        >
+                          {editor.name}
+                        </p>
+                        <a
+                          href={`/u/${editor.username}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[12px] text-[var(--muted)] hover:underline font-mono leading-none block truncate mt-0.5"
+                        >
                           @{editor.username}
                         </a>
                       </div>
                     </td>
-                    <td className="py-4 px-4 text-right font-mono font-semibold">
+                    <td className="py-3.5 px-3 text-right font-semibold text-[var(--text)]">
                       {fmtOcv(editor.ocv_generated)}
                     </td>
-                    <td className="py-4 px-4 text-right font-mono font-semibold">
+                    <td className="py-3.5 px-3 text-right font-medium text-[var(--muted)]">
                       {editor.contribution_pct}%
                     </td>
-                    <td className="py-4 px-4 text-right font-bold text-[#2CFF05]">
+                    <td
+                      className="py-3.5 px-3 text-right font-bold"
+                      style={{ color: "var(--success)" }}
+                    >
                       ₹{fmt(editor.expected_reward)}
                     </td>
-                    <td className="py-4 px-4 text-center font-mono">
+                    <td className="py-3.5 px-3 text-center text-[var(--text)]">
                       {editor.clip_count}
                     </td>
-                    <td className="py-4 px-4 text-center">
-                      <span className={`inline-block px-2.5 py-1 text-[10px] font-bold rounded-full font-mono uppercase ${editor.review_status === "APPROVED" ? "bg-green-500/10 text-green-400 border border-green-500/30" : editor.review_status === "REJECTED" ? "bg-red-500/10 text-red-400 border border-red-500/30" : "bg-amber-500/10 text-amber-400 border border-amber-500/30"}`}>
+                    <td className="py-3.5 px-3 text-center">
+                      <span
+                        className={`inline-block px-2.5 py-0.5 text-[11px] font-semibold rounded-full border ${
+                          editor.review_status === "APPROVED"
+                            ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                            : editor.review_status === "REJECTED"
+                            ? "bg-red-500/15 text-red-400 border-red-500/30"
+                            : "bg-amber-500/15 text-amber-400 border-amber-500/30"
+                        }`}
+                      >
                         {editor.review_status}
                       </span>
                       {editor.review_status === "REJECTED" && editor.rejection_reason && (
-                        <p className="text-[10px] text-zinc-500 mt-1 italic leading-tight">Reason: {editor.rejection_reason}</p>
+                        <p className="text-[11px] text-[var(--muted)] mt-1 italic leading-tight">
+                          Reason: {editor.rejection_reason}
+                        </p>
                       )}
                     </td>
-                    <td className="py-4 px-4 text-center">
-                      <span className={`inline-block px-2.5 py-1 text-[10px] font-bold rounded-full font-mono uppercase ${editor.wallet_status === "Transferred" ? "bg-[#2CFF05]/10 text-[#2CFF05] border border-[#2CFF05]/30" : "bg-zinc-800 text-zinc-400"}`}>
+                    <td className="py-3.5 px-3 text-center">
+                      <span
+                        className="inline-block px-2.5 py-0.5 text-[11px] font-semibold rounded-full border"
+                        style={
+                          editor.wallet_status === "Transferred"
+                            ? {
+                                background: "rgba(37, 211, 102, 0.14)",
+                                color: "var(--success)",
+                                borderColor: "rgba(37, 211, 102, 0.35)",
+                              }
+                            : {
+                                background: "var(--elevated)",
+                                color: "var(--muted)",
+                                borderColor: "var(--border)",
+                              }
+                        }
+                      >
                         {editor.wallet_status}
                       </span>
                     </td>
-                    <td className="py-4 px-4 text-right space-x-1">
+                    <td className="py-3.5 px-3 text-right space-x-1.5 whitespace-nowrap">
                       <button
+                        type="button"
                         onClick={() => toggleExpand(editor.editor_id)}
-                        className="p-2 bg-zinc-800 hover:bg-[#2D2D2D] rounded-lg transition-colors inline-flex items-center gap-1 text-xs text-zinc-300 font-medium"
+                        className="h-8 px-2.5 rounded-[9px] border border-[var(--border)] bg-[var(--elevated)] hover:border-[var(--border-hover)] transition-colors inline-flex items-center gap-1.5 text-[12px] text-[var(--text)] font-medium"
                         title="View Uploads"
                         data-testid={`view-uploads-${editor.editor_id}`}
                       >
@@ -116,22 +186,32 @@ export const SettlementEditorReviewTable = ({
                         <span>View Uploads</span>
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleApprove(editor.editor_id)}
                         disabled={editor.wallet_status === "Transferred" || isReadOnly || busy}
-                        className={`p-2 rounded-lg transition-colors inline-flex ${editor.review_status === "APPROVED" ? "bg-green-500 text-black border border-green-600" : "bg-zinc-800 hover:bg-green-500/20 text-green-400"}`}
+                        className={`h-8 w-8 rounded-[9px] border transition-colors inline-flex items-center justify-center disabled:opacity-40 ${
+                          editor.review_status === "APPROVED"
+                            ? "bg-emerald-500 text-white border-emerald-500"
+                            : "bg-[var(--elevated)] border-[var(--border)] text-emerald-400 hover:bg-emerald-500/15"
+                        }`}
                         title="Approve"
                         data-testid={`approve-btn-${editor.editor_id}`}
                       >
-                        <Check size={13} />
+                        <Check size={14} />
                       </button>
                       <button
+                        type="button"
                         onClick={() => openRejectModal(editor.editor_id)}
                         disabled={editor.wallet_status === "Transferred" || isReadOnly || busy}
-                        className={`p-2 rounded-lg transition-colors inline-flex ${editor.review_status === "REJECTED" ? "bg-red-500 text-black border border-red-600" : "bg-zinc-800 hover:bg-red-500/20 text-red-400"}`}
+                        className={`h-8 w-8 rounded-[9px] border transition-colors inline-flex items-center justify-center disabled:opacity-40 ${
+                          editor.review_status === "REJECTED"
+                            ? "bg-red-500 text-white border-red-500"
+                            : "bg-[var(--elevated)] border-[var(--border)] text-red-400 hover:bg-red-500/15"
+                        }`}
                         title="Reject"
                         data-testid={`reject-btn-${editor.editor_id}`}
                       >
-                        <X size={13} />
+                        <X size={14} />
                       </button>
                     </td>
                   </tr>
@@ -139,16 +219,25 @@ export const SettlementEditorReviewTable = ({
                   {/* VIEW UPLOADS DROPDOWN */}
                   {isExpanded && (
                     <tr data-testid={`uploads-dropdown-${editor.editor_id}`}>
-                      <td colSpan={9} className="p-4 bg-zinc-955/40 border-b border-[#2D2D2D]">
-                        <div className="space-y-4">
-                          <h4 className="font-mono text-xs font-bold text-zinc-400 tracking-wider">
-                            SUBMITTED CLIPS BY {editor.name.toUpperCase()}
+                      <td
+                        colSpan={9}
+                        className="p-4 border-b border-[var(--border)]"
+                        style={{ background: "var(--elevated)" }}
+                      >
+                        <div className="space-y-3.5">
+                          <h4 className="text-[12px] font-semibold text-[var(--muted)] uppercase tracking-wider">
+                            Submitted clips by {editor.name}
                           </h4>
 
                           {editor.clips.length === 0 ? (
-                            <p className="text-xs text-zinc-500 italic py-2">No clips submitted.</p>
+                            <p className="text-[13px] text-[var(--muted)] italic py-2">
+                              No clips submitted.
+                            </p>
                           ) : (
-                            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="clips-grid">
+                            <div
+                              className="grid md:grid-cols-2 lg:grid-cols-3 gap-4"
+                              data-testid="clips-grid"
+                            >
                               {editor.clips.map((clip) => {
                                 const isRejected = clip.is_deleted || clip.status === "REJECTED";
                                 const isApproved = clip.status === "APPROVED" && !clip.is_deleted;
@@ -156,11 +245,15 @@ export const SettlementEditorReviewTable = ({
                                 return (
                                   <div
                                     key={clip.clip_id}
-                                    className={`flex flex-col gap-3 bg-[#1e1e1e] border p-3 rounded-lg ${isRejected ? "border-red-900/60 opacity-80" : "border-zinc-800"}`}
+                                    className={`flex flex-col gap-3 rounded-[14px] border p-3.5 bg-[var(--card)] ${
+                                      isRejected
+                                        ? "border-red-500/40 opacity-80"
+                                        : "border-[var(--border)]"
+                                    }`}
                                     data-testid={`clip-card-${clip.clip_id}`}
                                   >
                                     <div className="flex gap-3">
-                                      <div className="relative w-16 h-24 bg-zinc-900 rounded overflow-hidden flex-shrink-0 flex items-center justify-center border border-zinc-800">
+                                      <div className="relative w-16 h-24 rounded-[10px] overflow-hidden shrink-0 flex items-center justify-center border border-[var(--border)] bg-[var(--elevated)]">
                                         {clip.video_id ? (
                                           <img
                                             src={`https://img.youtube.com/vi/${clip.video_id}/hqdefault.jpg`}
@@ -173,78 +266,121 @@ export const SettlementEditorReviewTable = ({
                                             }}
                                           />
                                         ) : (
-                                          <Play size={20} className="text-[#2CFF05]" />
+                                          <Play size={18} style={{ color: "var(--accent)" }} />
                                         )}
-                                        <span className="absolute top-1 left-1 px-1 py-0.5 text-[7px] font-mono font-bold bg-black/80 text-white rounded border border-white/20">
+                                        <span className="absolute top-1 left-1 px-1.5 py-0.5 text-[8px] font-semibold bg-black/80 text-white rounded">
                                           {clip.platform ? clip.platform.replace("_", " ") : "SHORT"}
                                         </span>
                                       </div>
 
                                       <div className="flex-grow min-w-0 flex flex-col justify-between">
                                         <div>
-                                          <div className="flex items-start justify-between gap-1 min-w-0">
-                                            <p className="text-xs font-bold truncate text-white min-w-0 flex-1" title={clip.title}>{clip.title || "Untitled Clip"}</p>
-                                            <span className={`px-1.5 py-0.5 text-[8px] font-bold font-mono rounded-full uppercase shrink-0 ${isRejected ? "bg-red-500/20 text-red-400 border border-red-500/40" : isApproved ? "bg-green-500/20 text-green-400 border border-green-500/40" : "bg-amber-500/20 text-amber-400 border border-amber-500/40"}`}>
-                                              {isRejected ? "REJECTED" : (clip.status || "APPROVED")}
+                                          <div className="flex items-start justify-between gap-1.5 min-w-0">
+                                            <p
+                                              className="text-[13px] font-semibold truncate text-[var(--text)] min-w-0 flex-1"
+                                              title={clip.title}
+                                            >
+                                              {clip.title || "Untitled Clip"}
+                                            </p>
+                                            <span
+                                              className={`px-2 py-0.5 text-[9.5px] font-semibold rounded-full uppercase shrink-0 border ${
+                                                isRejected
+                                                  ? "bg-red-500/15 text-red-400 border-red-500/35"
+                                                  : isApproved
+                                                  ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/35"
+                                                  : "bg-amber-500/15 text-amber-400 border-amber-500/35"
+                                              }`}
+                                            >
+                                              {isRejected ? "REJECTED" : clip.status || "APPROVED"}
                                             </span>
                                           </div>
-                                          <a href={clip.clip_url} target="_blank" rel="noreferrer" className="text-[10px] text-[#2CFF05] hover:underline font-mono truncate flex items-center gap-1 mt-1 font-bold" data-testid="watch-link">
+                                          <a
+                                            href={clip.clip_url}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="text-[12px] hover:underline truncate inline-flex items-center gap-1 mt-1 font-medium"
+                                            style={{ color: "var(--accent)" }}
+                                            data-testid="watch-link"
+                                          >
                                             <span>Watch Link</span>
-                                            <ExternalLink size={10} />
+                                            <ExternalLink size={11} />
                                           </a>
                                           {clip.rejection_reason && (
-                                            <p className="text-[9px] text-red-400 mt-1 font-mono italic">Reason: {clip.rejection_reason}</p>
+                                            <p className="text-[11px] text-red-400 mt-1 italic">
+                                              Reason: {clip.rejection_reason}
+                                            </p>
                                           )}
                                         </div>
 
-                                        <div className="text-[9px] font-mono text-zinc-400 mt-1">
-                                          <span className="text-zinc-500">Date: </span>
-                                          <span className="font-bold text-zinc-300" data-testid="clip-date">
-                                            {clip.submitted_at ? new Date(clip.submitted_at).toLocaleDateString() : "—"}
+                                        <div className="text-[11px] text-[var(--muted)] mt-1">
+                                          <span>Date: </span>
+                                          <span
+                                            className="font-medium text-[var(--text)]"
+                                            data-testid="clip-date"
+                                          >
+                                            {clip.submitted_at
+                                              ? new Date(clip.submitted_at).toLocaleDateString()
+                                              : "—"}
                                           </span>
                                         </div>
                                       </div>
                                     </div>
 
                                     {/* STATS BREAKDOWN */}
-                                    <div className="grid grid-cols-5 gap-1 text-[9px] font-mono text-zinc-400 bg-zinc-900/60 p-2 rounded border border-zinc-800/80 text-center">
+                                    <div className="grid grid-cols-5 gap-1 text-[10.5px] text-[var(--muted)] bg-[var(--elevated)] p-2 rounded-[10px] border border-[var(--border)] text-center tabular-nums">
                                       <div>
-                                        <p className="text-[7px] text-zinc-500 uppercase font-bold">Views</p>
-                                        <p className="font-bold text-zinc-200" data-testid="clip-views">{fmt(clip.views)}</p>
+                                        <p className="text-[9px] uppercase">Views</p>
+                                        <p className="font-semibold text-[var(--text)]" data-testid="clip-views">
+                                          {fmt(clip.views)}
+                                        </p>
                                       </div>
                                       <div>
-                                        <p className="text-[7px] text-zinc-500 uppercase font-bold">Likes</p>
-                                        <p className="font-bold text-zinc-200" data-testid="clip-likes">{fmt(clip.likes)}</p>
+                                        <p className="text-[9px] uppercase">Likes</p>
+                                        <p className="font-semibold text-[var(--text)]" data-testid="clip-likes">
+                                          {fmt(clip.likes)}
+                                        </p>
                                       </div>
                                       <div>
-                                        <p className="text-[7px] text-zinc-500 uppercase font-bold">Comments</p>
-                                        <p className="font-bold text-zinc-200" data-testid="clip-comments">{fmt(clip.comments)}</p>
+                                        <p className="text-[9px] uppercase">Comments</p>
+                                        <p className="font-semibold text-[var(--text)]" data-testid="clip-comments">
+                                          {fmt(clip.comments)}
+                                        </p>
                                       </div>
                                       <div>
-                                        <p className="text-[7px] text-zinc-500 uppercase font-bold">Shares</p>
-                                        <p className="font-bold text-zinc-200" data-testid="clip-shares">{fmt(clip.shares)}</p>
+                                        <p className="text-[9px] uppercase">Shares</p>
+                                        <p className="font-semibold text-[var(--text)]" data-testid="clip-shares">
+                                          {fmt(clip.shares)}
+                                        </p>
                                       </div>
                                       <div>
-                                        <p className="text-[7px] text-zinc-500 uppercase font-bold">OCV</p>
-                                        <p className="font-bold text-[#2CFF05]" data-testid="clip-ocv">{fmtOcv(clip.ocv)}</p>
+                                        <p className="text-[9px] uppercase">OCV</p>
+                                        <p
+                                          className="font-semibold"
+                                          style={{ color: "var(--accent)" }}
+                                          data-testid="clip-ocv"
+                                        >
+                                          {fmtOcv(clip.ocv)}
+                                        </p>
                                       </div>
                                     </div>
 
                                     {/* CLIP ACTIONS */}
                                     {!isReadOnly && (
-                                      <div className="flex gap-2 justify-end pt-1 border-t border-zinc-800">
+                                      <div className="flex gap-2 justify-end pt-2 border-t border-[var(--border)]">
                                         <button
+                                          type="button"
                                           onClick={() => handleApproveClip(clip.clip_id)}
                                           disabled={busy || isApproved}
-                                          className="px-2 py-1 bg-green-500/10 hover:bg-green-500/20 text-green-400 text-[10px] font-mono font-bold rounded border border-green-500/30 disabled:opacity-40"
+                                          className="h-7 px-2.5 rounded-[8px] bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 text-[11.5px] font-medium border border-emerald-500/35 disabled:opacity-40"
                                           data-testid={`approve-clip-${clip.clip_id}`}
                                         >
                                           Approve Clip
                                         </button>
                                         <button
+                                          type="button"
                                           onClick={() => openRejectClipModal(clip.clip_id)}
                                           disabled={busy || isRejected}
-                                          className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-[10px] font-mono font-bold rounded border border-red-500/30 disabled:opacity-40"
+                                          className="h-7 px-2.5 rounded-[8px] bg-red-500/15 hover:bg-red-500/25 text-red-400 text-[11.5px] font-medium border border-red-500/35 disabled:opacity-40"
                                           data-testid={`reject-clip-${clip.clip_id}`}
                                         >
                                           Reject Clip

@@ -1,6 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { getAdminPayouts, markAdminPayoutPaid } from "@/lib/api";
-import { Search, Filter, AlertCircle, RefreshCw } from "lucide-react";
+import {
+  Search,
+  Filter,
+  AlertCircle,
+  RefreshCw,
+  Clock,
+  CheckCircle2,
+  Receipt,
+} from "lucide-react";
 import { AdminPayoutLedgerTable } from "@/components/admin/AdminPayoutLedgerTable";
 
 const fmt = (n) => Intl.NumberFormat("en-US").format(Math.round(n || 0));
@@ -67,79 +75,130 @@ export default function AdminWithdrawals() {
     .reduce((sum, p) => sum + Number(p.amount_inr || 0), 0);
 
   return (
-    <div data-testid="admin-withdrawals-page" className="space-y-6 sm:space-y-8 text-black">
-      <header className="flex items-end justify-between flex-wrap gap-4 mb-4">
+    <div data-testid="admin-withdrawals-page" className="space-y-5 pb-12">
+      <header className="flex items-center justify-between flex-wrap gap-4">
         <div>
-          <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D] uppercase font-bold">ADMIN PAYOUT LEDGER</p>
-          <h1 className="font-display text-4xl md:text-5xl font-black mt-1">Earnings & Payouts Ledger.</h1>
-          <p className="text-sm text-zinc-600 mt-1">
+          <h1 className="text-[24px] font-bold leading-[1.33] text-[var(--text)]">
+            Earnings &amp; Payouts Ledger
+          </h1>
+          <p className="text-[14px] text-[var(--muted)] mt-1">
             Immutable OCV settlement ledger. Transfer approved clipper shares via UPI or Bank and record the outgoing UTR.
           </p>
         </div>
         <button
+          type="button"
           onClick={() => load(true)}
           disabled={loading}
-          className="oc-btn oc-btn-ghost border-2 border-black hover:bg-gray-100 flex items-center gap-2"
+          className="cp-btn-ghost"
         >
-          <RefreshCw size={16} className={loading ? "animate-spin" : ""} /> Refresh
+          <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+          <span>Refresh</span>
         </button>
       </header>
 
       {/* Summary Strip */}
-      <div className="grid sm:grid-cols-3 gap-4">
-        <div className="oc-card border-2 border-black bg-[#BF00FF] text-white">
-          <p className="font-mono text-[10px] tracking-[0.2em] uppercase opacity-80">READY FOR PAYOUT</p>
-          <p className="font-display text-3xl font-black mt-1">₹{fmt(readyTotal)}</p>
+      <div className="grid sm:grid-cols-3 gap-4 tabular-nums">
+        <div
+          className="cp-card p-5"
+          style={
+            readyTotal > 0
+              ? { borderColor: "var(--accent-mid)", background: "var(--accent-soft)" }
+              : undefined
+          }
+        >
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-[12px] font-medium text-[var(--muted)]">Ready for payout</span>
+            <span
+              className="w-8 h-8 rounded-[10px] flex items-center justify-center"
+              style={{ background: "var(--elevated)", color: "var(--accent)" }}
+            >
+              <Clock size={15} />
+            </span>
+          </div>
+          <p className="text-[24px] font-bold leading-[1.33] text-[var(--text)] cp-heading">
+            ₹{fmt(readyTotal)}
+          </p>
         </div>
-        <div className="oc-card border-2 border-black bg-[#2CFF05] text-black">
-          <p className="font-mono text-[10px] tracking-[0.2em] uppercase opacity-80">TOTAL PAID OUT</p>
-          <p className="font-display text-3xl font-black mt-1">₹{fmt(paidTotal)}</p>
+
+        <div className="cp-card p-5">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-[12px] font-medium text-[var(--muted)]">Total paid out</span>
+            <span
+              className="w-8 h-8 rounded-[10px] flex items-center justify-center"
+              style={{ background: "var(--elevated)", color: "var(--success)" }}
+            >
+              <CheckCircle2 size={15} />
+            </span>
+          </div>
+          <p className="text-[24px] font-bold leading-[1.33] text-[var(--text)] cp-heading">
+            ₹{fmt(paidTotal)}
+          </p>
         </div>
-        <div className="oc-card border-2 border-black bg-white text-black">
-          <p className="font-mono text-[10px] tracking-[0.2em] uppercase text-gray-500">LEDGER ROWS</p>
-          <p className="font-display text-3xl font-black mt-1">{payouts.length}</p>
+
+        <div className="cp-card p-5">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-[12px] font-medium text-[var(--muted)]">Ledger rows</span>
+            <span
+              className="w-8 h-8 rounded-[10px] flex items-center justify-center"
+              style={{ background: "var(--elevated)", color: "var(--muted)" }}
+            >
+              <Receipt size={15} />
+            </span>
+          </div>
+          <p className="text-[24px] font-bold leading-[1.33] text-[var(--text)] cp-heading">
+            {payouts.length}
+          </p>
         </div>
       </div>
 
       {error ? (
-        <div className="oc-card text-center py-16 border-2 border-black flex flex-col items-center justify-center bg-red-50">
-          <AlertCircle size={36} className="text-red-500 mb-3" />
-          <p className="font-display text-lg font-black text-black">{error}</p>
-          <button onClick={() => load(true)} className="oc-btn oc-btn-primary mt-4">Retry</button>
+        <div className="cp-card p-12 text-center flex flex-col items-center justify-center gap-3">
+          <AlertCircle size={28} style={{ color: "var(--accent)" }} />
+          <p className="text-[16px] font-bold text-[var(--text)] cp-heading">{error}</p>
+          <button type="button" onClick={() => load(true)} className="cp-btn-primary mt-2">
+            Retry
+          </button>
         </div>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {/* SEARCH & FILTER BAR */}
-          <div className="flex flex-wrap gap-4 items-center justify-between border-4 border-black rounded-3xl p-4 bg-white shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
+          <div className="cp-card p-4 flex flex-wrap gap-3.5 items-center justify-between">
             <div className="flex-1 min-w-[260px] relative">
-              <span className="absolute left-3 top-3.5 text-gray-400">
-                <Search size={18} />
-              </span>
+              <Search
+                size={16}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--muted)] pointer-events-none"
+              />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by editor, campaign, UPI ID, or UTR..."
-                className="w-full pl-10 p-3 border-2 border-black rounded-xl font-bold font-mono text-xs text-black"
+                className="cp-input !pl-10"
                 data-testid="withdrawals-search-input"
               />
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-[10px] tracking-[0.1em] text-gray-500 font-bold uppercase flex items-center gap-1">
-                <Filter size={12} /> Status:
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="text-[12px] text-[var(--muted)] font-medium inline-flex items-center gap-1.5">
+                <Filter size={13} /> Status
               </span>
-              <div className="flex rounded-xl border-2 border-black overflow-hidden font-mono text-xs font-black">
+              <div
+                className="inline-flex p-1 rounded-[12px] border border-[var(--border)] gap-1"
+                style={{ background: "var(--elevated)" }}
+              >
                 {[
-                  { key: "ALL", label: "ALL" },
-                  { key: "READY_FOR_PAYOUT", label: "READY" },
-                  { key: "PAID", label: "PAID" },
+                  { key: "ALL", label: "All" },
+                  { key: "READY_FOR_PAYOUT", label: "Ready" },
+                  { key: "PAID", label: "Paid" },
                 ].map(({ key, label }) => (
                   <button
                     key={key}
+                    type="button"
                     onClick={() => setStatusFilter(key)}
-                    className={`px-3 py-2 border-r-2 last:border-r-0 border-black transition-all ${
-                      statusFilter === key ? "bg-[#BF00FF] text-white" : "bg-white text-black hover:bg-gray-50"
+                    className={`px-3 h-8 rounded-[8px] text-[12.5px] font-medium transition-colors ${
+                      statusFilter === key
+                        ? "bg-[var(--card)] text-[var(--text)] border border-[var(--border-hover)]"
+                        : "text-[var(--muted)] hover:text-[var(--text)] border border-transparent"
                     }`}
                     data-testid={`filter-btn-${key.toLowerCase()}`}
                   >
@@ -150,10 +209,10 @@ export default function AdminWithdrawals() {
             </div>
           </div>
 
-          <div className="oc-card border-4 border-black rounded-3xl bg-white shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]">
+          <div className="cp-card p-5">
             {loading ? (
-              <p className="text-center py-12 font-mono text-xs font-bold text-gray-400">
-                LOADING PAYOUT LEDGER…
+              <p className="text-center py-12 text-[13px] text-[var(--muted)]">
+                Loading payout ledger…
               </p>
             ) : (
               <AdminPayoutLedgerTable

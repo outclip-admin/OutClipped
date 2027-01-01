@@ -202,30 +202,48 @@ export default function CampaignSettlementDashboard() {
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[50vh]" data-testid="loading-state">
-        <div className="w-10 h-10 border-4 border-black border-t-[#2CFF05] rounded-full animate-spin mb-4" />
-        <p className="font-mono text-sm tracking-widest text-[#2D2D2D]">LOADING WORKSPACE...</p>
+        <div
+          className="w-9 h-9 border-2 rounded-full animate-spin mb-4"
+          style={{ borderColor: "var(--border)", borderTopColor: "var(--accent)" }}
+        />
+        <p className="text-[13.5px] text-[var(--muted)]">Loading settlement workspace…</p>
       </div>
     );
   }
 
   if (finalizing) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[50vh]" data-testid="finalizing-state">
-        <div className="w-10 h-10 border-4 border-black border-t-[#BF00FF] rounded-full animate-spin mb-4" />
-        <h2 className="font-display text-2xl font-black text-black">Finalizing Settlement...</h2>
-        <p className="font-mono text-sm text-[#2D2D2D] mt-2">Recording immutable Payout Ledger entries for approved clippers. Please wait...</p>
+      <div className="flex flex-col items-center justify-center min-h-[50vh] text-center" data-testid="finalizing-state">
+        <div
+          className="w-9 h-9 border-2 rounded-full animate-spin mb-4"
+          style={{ borderColor: "var(--border)", borderTopColor: "var(--accent)" }}
+        />
+        <h2 className="text-[20px] font-bold text-[var(--text)] cp-heading">Finalizing settlement…</h2>
+        <p className="text-[13.5px] text-[var(--muted)] mt-1.5 max-w-md">
+          Recording immutable Payout Ledger entries for approved clippers. Please wait…
+        </p>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="oc-card border-red-500 bg-red-50/10 text-red-500 p-6 rounded-xl flex items-center gap-4" data-testid="error-state">
-        <AlertTriangle size={24} />
+      <div className="cp-card p-6 border-red-500/40 flex items-center gap-4" data-testid="error-state">
+        <AlertTriangle size={22} className="text-red-400 shrink-0" />
         <div>
-          <h3 className="font-bold">Error</h3>
-          <p className="text-sm mt-1">{error}</p>
-          <button onClick={() => selectedCampId ? loadWorkspace(selectedCampId, true) : (activeTab === "PENDING" ? loadCampaigns(true) : loadReports(true))} className="mt-3 oc-btn oc-btn-secondary text-xs">
+          <h3 className="font-semibold text-[15px] text-[var(--text)]">Error</h3>
+          <p className="text-[13px] text-[var(--muted)] mt-1">{error}</p>
+          <button
+            type="button"
+            onClick={() =>
+              selectedCampId
+                ? loadWorkspace(selectedCampId, true)
+                : activeTab === "PENDING"
+                ? loadCampaigns(true)
+                : loadReports(true)
+            }
+            className="mt-3 cp-btn-ghost !h-8 !px-3.5 !text-[12.5px]"
+          >
             Retry
           </button>
         </div>
@@ -250,33 +268,56 @@ export default function CampaignSettlementDashboard() {
     const hasDiscrepancy = discrepancy > 0.05;
 
     return (
-      <div data-testid="settlement-workspace" className="space-y-6 sm:space-y-8">
+      <div data-testid="settlement-workspace" className="space-y-5 pb-12">
         {finalizeSuccess && (
-          <div className="p-6 border-4 border-black rounded-2xl bg-[#D2FFC4] flex flex-col md:flex-row items-center justify-between gap-6 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]" data-testid="finalize-success-banner">
+          <div
+            className="p-5 rounded-[20px] flex flex-col md:flex-row items-center justify-between gap-4 border"
+            style={{
+              background: "rgba(37, 211, 102, 0.12)",
+              borderColor: "rgba(37, 211, 102, 0.35)",
+            }}
+            data-testid="finalize-success-banner"
+          >
             <div>
-              <h2 className="font-display font-black text-black text-2xl">Settlement Completed</h2>
-              <p className="text-sm font-semibold text-zinc-700 mt-2">Payout Ledger Entries Created (Ready for Payout)</p>
-              <p className="text-xs text-zinc-500 mt-1 font-mono">Settlement ID: {finalizeResult?.settlement_id} | Total Paid: ₹{fmt(finalizeResult?.total_paid)}</p>
+              <h2 className="text-[20px] font-bold text-[var(--text)] cp-heading">
+                Settlement Completed
+              </h2>
+              <p className="text-[13.5px] font-medium mt-1" style={{ color: "var(--success)" }}>
+                Payout Ledger Entries Created (Ready for Payout)
+              </p>
+              <p className="text-[12px] text-[var(--muted)] mt-1 font-mono tabular-nums">
+                Settlement ID: {finalizeResult?.settlement_id} · Total Paid: ₹{fmt(finalizeResult?.total_paid)}
+              </p>
             </div>
             <button
+              type="button"
               onClick={() => setFinalizeSuccess(false)}
-              className="oc-btn oc-btn-primary font-bold text-black border-2 border-black bg-white hover:bg-zinc-100"
+              className="cp-btn-ghost !h-9 !px-4 !text-[13px]"
             >
               Dismiss
             </button>
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-4">
-          <button onClick={() => { setSelectedCampId(null); setFinalizeSuccess(false); }} className="flex items-center gap-2 text-sm font-semibold hover:text-[#2CFF05] transition-colors" data-testid="back-to-list-btn">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedCampId(null);
+              setFinalizeSuccess(false);
+            }}
+            className="inline-flex items-center gap-2 text-[13.5px] font-medium text-[var(--muted)] hover:text-[var(--text)] transition-colors"
+            data-testid="back-to-list-btn"
+          >
             <ArrowLeft size={16} /> Back to settlements list
           </button>
 
           {!isReadOnly && (
             <button
+              type="button"
               onClick={() => setShowConfirmModal(true)}
               disabled={hasPendingEditors || hasDiscrepancy || busy}
-              className="oc-btn oc-btn-primary font-bold text-black border-2 border-black bg-[#BF00FF] hover:bg-[#a600e0] disabled:bg-zinc-300 disabled:text-zinc-500 disabled:border-zinc-400 disabled:cursor-not-allowed shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]"
+              className="cp-btn-primary"
               data-testid="finalize-settlement-btn"
             >
               Finalize Settlement
@@ -286,153 +327,238 @@ export default function CampaignSettlementDashboard() {
 
         {/* LOCK BANNER */}
         {isReadOnly && (
-          <div className="p-4 border-2 border-black rounded-lg bg-[#FAF0FF] flex items-center justify-between shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]" data-testid="settlement-completed-banner">
+          <div
+            className="p-4 rounded-[16px] flex items-center justify-between gap-4 flex-wrap border"
+            style={{
+              background: "var(--accent-soft)",
+              borderColor: "var(--accent-mid)",
+            }}
+            data-testid="settlement-completed-banner"
+          >
             <div>
-              <p className="font-display font-black text-black text-base">Settlement Completed</p>
-              <p className="text-sm text-[#2D2D2D] mt-1">This campaign has been settled and finalized. All review actions are locked.</p>
+              <p className="text-[15px] font-bold text-[var(--text)] cp-heading">Settlement Completed</p>
+              <p className="text-[13px] text-[var(--muted)] mt-0.5">
+                This campaign has been settled and finalized. All review actions are locked.
+              </p>
             </div>
-            <span className="inline-block px-3 py-1 font-mono font-bold text-xs uppercase bg-[#2CFF05] text-black border border-black rounded shadow-[1px_1px_0px_0px_rgba(0,0,0,1)]">
+            <span
+              className="px-3 py-1 rounded-full text-[11.5px] font-semibold border"
+              style={{
+                background: "rgba(37, 211, 102, 0.14)",
+                color: "var(--success)",
+                borderColor: "rgba(37, 211, 102, 0.35)",
+              }}
+            >
               Read Only
             </span>
           </div>
         )}
 
         {/* CAMPAIGN OVERVIEW */}
-        <div className="oc-card" data-testid="campaign-overview">
-          <header className="mb-6 min-w-0">
-            <p className="font-mono text-xs tracking-[0.3em] text-[#2D2D2D]">WORKSPACE</p>
-            <h2 className="font-display text-3xl font-black mt-1 break-words [overflow-wrap:anywhere]" data-testid="workspace-title">{campaign.title}</h2>
-            <p className="text-sm text-[#2D2D2D] mt-1 truncate">Creator: <span className="font-bold" data-testid="workspace-creator">{campaign.creator_name}</span></p>
+        <div className="cp-card p-5 space-y-5 tabular-nums" data-testid="campaign-overview">
+          <header className="min-w-0">
+            <p className="text-[12px] font-semibold uppercase tracking-wider" style={{ color: "var(--accent)" }}>
+              Workspace
+            </p>
+            <h2
+              className="text-[24px] font-bold leading-[1.33] text-[var(--text)] mt-1 break-words [overflow-wrap:anywhere]"
+              data-testid="workspace-title"
+            >
+              {campaign.title}
+            </h2>
+            <p className="text-[13.5px] text-[var(--muted)] mt-1 truncate">
+              Creator: <span className="font-semibold text-[var(--text)]" data-testid="workspace-creator">{campaign.creator_name}</span>
+            </p>
           </header>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-            <div>
-              <p className="text-xs text-zinc-400 font-mono">CAMPAIGN BUDGET</p>
-              <p className="text-2xl font-black mt-1" data-testid="workspace-budget">₹{fmt(campaign.bounty_pool)}</p>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+            <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+              <p className="text-[11.5px] text-[var(--muted)]">Campaign budget</p>
+              <p className="text-[22px] font-bold mt-1 text-[var(--text)] cp-heading" data-testid="workspace-budget">
+                ₹{fmt(campaign.bounty_pool)}
+              </p>
             </div>
-            <div>
-              <p className="text-xs text-zinc-400 font-mono">TARGET OCV</p>
-              <p className="text-2xl font-black mt-1" data-testid="workspace-target-ocv">{fmt(campaign.target_ocv)}</p>
+            <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+              <p className="text-[11.5px] text-[var(--muted)]">Target OCV</p>
+              <p className="text-[22px] font-bold mt-1 text-[var(--text)] cp-heading" data-testid="workspace-target-ocv">
+                {fmt(campaign.target_ocv)}
+              </p>
             </div>
-            <div>
-              <p className="text-xs text-zinc-400 font-mono">GENERATED OCV</p>
-              <p className="text-2xl font-black mt-1 text-[#2CFF05]" data-testid="workspace-generated-ocv">{fmtOcv(campaign.total_ocv)}</p>
+            <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+              <p className="text-[11.5px] text-[var(--muted)]">Generated OCV</p>
+              <p className="text-[22px] font-bold mt-1 cp-heading" style={{ color: "var(--accent)" }} data-testid="workspace-generated-ocv">
+                {fmtOcv(campaign.total_ocv)}
+              </p>
             </div>
-            <div>
-              <p className="text-xs text-zinc-400 font-mono">COMPLETION</p>
-              <p className="text-2xl font-black mt-1" data-testid="workspace-completion">{campaign.completion_pct}%</p>
+            <div className="p-3.5 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+              <p className="text-[11.5px] text-[var(--muted)]">Completion</p>
+              <p className="text-[22px] font-bold mt-1 text-[var(--text)] cp-heading" data-testid="workspace-completion">
+                {campaign.completion_pct}%
+              </p>
             </div>
+          </div>
 
-            <div className="border-t border-[#2D2D2D] pt-4 col-span-2 md:col-span-4 grid grid-cols-2 md:grid-cols-4 gap-6">
-              <div>
-                <p className="text-xs text-zinc-400 font-mono">TOTAL EDITORS</p>
-                <p className="text-lg font-bold mt-1" data-testid="workspace-editors-count">{campaign.total_editors}</p>
-              </div>
-              <div>
-                <p className="text-xs text-green-400 font-mono">APPROVED</p>
-                <p className="text-lg font-bold mt-1 text-green-400" data-testid="workspace-approved-count">{campaign.approved_editors}</p>
-              </div>
-              <div>
-                <p className="text-xs text-red-400 font-mono">REJECTED</p>
-                <p className="text-lg font-bold mt-1 text-red-400" data-testid="workspace-rejected-count">{campaign.rejected_editors}</p>
-              </div>
-              <div>
-                <p className="text-xs text-amber-400 font-mono">PENDING REVIEW</p>
-                <p className="text-lg font-bold mt-1 text-amber-400" data-testid="workspace-pending-count">{campaign.pending_reviews}</p>
-              </div>
+          <div className="border-t border-[var(--border)] pt-4 grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div>
+              <p className="text-[12px] text-[var(--muted)]">Total editors</p>
+              <p className="text-[18px] font-bold mt-0.5 text-[var(--text)] cp-heading" data-testid="workspace-editors-count">
+                {campaign.total_editors}
+              </p>
+            </div>
+            <div>
+              <p className="text-[12px]" style={{ color: "var(--success)" }}>Approved</p>
+              <p className="text-[18px] font-bold mt-0.5 cp-heading" style={{ color: "var(--success)" }} data-testid="workspace-approved-count">
+                {campaign.approved_editors}
+              </p>
+            </div>
+            <div>
+              <p className="text-[12px] text-red-400">Rejected</p>
+              <p className="text-[18px] font-bold mt-0.5 text-red-400 cp-heading" data-testid="workspace-rejected-count">
+                {campaign.rejected_editors}
+              </p>
+            </div>
+            <div>
+              <p className="text-[12px] text-amber-400">Pending review</p>
+              <p className="text-[18px] font-bold mt-0.5 text-amber-400 cp-heading" data-testid="workspace-pending-count">
+                {campaign.pending_reviews}
+              </p>
             </div>
           </div>
         </div>
 
         {/* REVIEW SUMMARY CARD */}
-        <div className="oc-card border-l-4 border-l-[#BF00FF] space-y-6" data-testid="review-summary-card">
+        <div className="cp-card p-5 space-y-4 tabular-nums" data-testid="review-summary-card">
           <header>
-            <p className="font-mono text-xs tracking-[0.3em] text-[#BF00FF]">REVIEW SUMMARY</p>
-            <h3 className="font-display text-xl font-bold mt-1">Settlement Payout Verification</h3>
+            <p className="text-[12px] font-semibold uppercase tracking-wider" style={{ color: "var(--accent)" }}>
+              Review Summary
+            </p>
+            <h3 className="text-[18px] font-bold mt-0.5 text-[var(--text)] cp-heading">
+              Settlement Payout Verification
+            </h3>
           </header>
 
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-6 border-t border-[#2D2D2D] pt-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4 border-t border-[var(--border)] pt-4">
             <div>
-              <p className="text-xs text-zinc-400 font-mono">CAMPAIGN BUDGET</p>
-              <p className="text-xl font-black mt-1" data-testid="summary-budget">₹{fmt(campaign.bounty_pool)}</p>
+              <p className="text-[11.5px] text-[var(--muted)]">Campaign budget</p>
+              <p className="text-[18px] font-bold mt-0.5 text-[var(--text)] cp-heading" data-testid="summary-budget">
+                ₹{fmt(campaign.bounty_pool)}
+              </p>
             </div>
             <div>
-              <p className="text-xs text-zinc-400 font-mono">TARGET OCV</p>
-              <p className="text-xl font-black mt-1" data-testid="summary-target-ocv">{fmt(campaign.target_ocv)}</p>
+              <p className="text-[11.5px] text-[var(--muted)]">Target OCV</p>
+              <p className="text-[18px] font-bold mt-0.5 text-[var(--text)] cp-heading" data-testid="summary-target-ocv">
+                {fmt(campaign.target_ocv)}
+              </p>
             </div>
             <div>
-              <p className="text-xs text-zinc-400 font-mono">GENERATED OCV</p>
-              <p className="text-xl font-black mt-1 text-[#2CFF05]" data-testid="summary-generated-ocv">{fmtOcv(campaign.total_ocv)}</p>
+              <p className="text-[11.5px] text-[var(--muted)]">Generated OCV</p>
+              <p className="text-[18px] font-bold mt-0.5 cp-heading" style={{ color: "var(--accent)" }} data-testid="summary-generated-ocv">
+                {fmtOcv(campaign.total_ocv)}
+              </p>
             </div>
             <div>
-              <p className="text-xs text-zinc-400 font-mono">EDITORS</p>
-              <p className="text-xl font-black mt-1" data-testid="summary-editors">{campaign.total_editors}</p>
+              <p className="text-[11.5px] text-[var(--muted)]">Editors</p>
+              <p className="text-[18px] font-bold mt-0.5 text-[var(--text)] cp-heading" data-testid="summary-editors">
+                {campaign.total_editors}
+              </p>
             </div>
             <div>
-              <p className="text-xs text-green-400 font-mono">APPROVED</p>
-              <p className="text-xl font-black mt-1 text-green-400" data-testid="summary-approved">{campaign.approved_editors}</p>
+              <p className="text-[11.5px]" style={{ color: "var(--success)" }}>Approved</p>
+              <p className="text-[18px] font-bold mt-0.5 cp-heading" style={{ color: "var(--success)" }} data-testid="summary-approved">
+                {campaign.approved_editors}
+              </p>
             </div>
             <div>
-              <p className="text-xs text-red-400 font-mono">REJECTED</p>
-              <p className="text-xl font-black mt-1 text-red-400" data-testid="summary-rejected">{campaign.rejected_editors}</p>
+              <p className="text-[11.5px] text-red-400">Rejected</p>
+              <p className="text-[18px] font-bold mt-0.5 text-red-400 cp-heading" data-testid="summary-rejected">
+                {campaign.rejected_editors}
+              </p>
             </div>
             <div>
-              <p className="text-xs text-amber-400 font-mono">PENDING REVIEW</p>
-              <p className="text-xl font-black mt-1 text-amber-400" data-testid="summary-pending">{campaign.pending_reviews}</p>
+              <p className="text-[11.5px] text-amber-400">Pending review</p>
+              <p className="text-[18px] font-bold mt-0.5 text-amber-400 cp-heading" data-testid="summary-pending">
+                {campaign.pending_reviews}
+              </p>
             </div>
             <div>
-              <p className="text-xs text-green-400 font-mono font-bold">APPROVED REWARD</p>
-              <p className="text-xl font-black mt-1 text-green-400" data-testid="summary-approved-reward">₹{fmt(approvedReward)}</p>
+              <p className="text-[11.5px] font-medium" style={{ color: "var(--success)" }}>Approved reward</p>
+              <p className="text-[18px] font-bold mt-0.5 cp-heading" style={{ color: "var(--success)" }} data-testid="summary-approved-reward">
+                ₹{fmt(approvedReward)}
+              </p>
             </div>
             <div>
-              <p className="text-xs text-red-400 font-mono font-bold">REJECTED REWARD</p>
-              <p className="text-xl font-black mt-1 text-red-400" data-testid="summary-rejected-reward">₹{fmt(rejectedReward)}</p>
+              <p className="text-[11.5px] font-medium text-red-400">Rejected reward</p>
+              <p className="text-[18px] font-bold mt-0.5 text-red-400 cp-heading" data-testid="summary-rejected-reward">
+                ₹{fmt(rejectedReward)}
+              </p>
             </div>
             <div>
-              <p className="text-xs text-[#BF00FF] font-mono font-bold">TOTAL REWARD</p>
-              <p className="text-xl font-black mt-1 text-[#BF00FF]" data-testid="summary-total-reward">₹{fmt(totalReward)}</p>
+              <p className="text-[11.5px] font-medium" style={{ color: "var(--accent)" }}>Total reward</p>
+              <p className="text-[18px] font-bold mt-0.5 cp-heading" style={{ color: "var(--accent)" }} data-testid="summary-total-reward">
+                ₹{fmt(totalReward)}
+              </p>
             </div>
           </div>
         </div>
 
         {/* SETTLEMENT PREVIEW CARD */}
-        <div className="oc-card bg-zinc-50 border-2 border-black p-5 rounded-xl shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]" data-testid="settlement-preview">
-          <header className="mb-4">
-            <p className="font-mono text-xs tracking-[0.3em] text-zinc-500">PRE-SETTLEMENT VALIDATION</p>
-            <h3 className="font-display text-lg font-black mt-1">Settlement Preview</h3>
+        <div className="cp-card p-5 space-y-4 tabular-nums" data-testid="settlement-preview">
+          <header>
+            <p className="text-[12px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+              Pre-Settlement Validation
+            </p>
+            <h3 className="text-[18px] font-bold mt-0.5 text-[var(--text)] cp-heading">
+              Settlement Preview
+            </h3>
           </header>
 
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 font-mono text-sm">
-            <div>
-              <p className="text-xs text-zinc-500 uppercase font-bold">Campaign Budget</p>
-              <p className="font-black text-black text-lg mt-1" data-testid="preview-budget">₹{fmt(campaignBudget)}</p>
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
+            <div className="p-3 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+              <p className="text-[11px] text-[var(--muted)]">Campaign budget</p>
+              <p className="font-bold text-[17px] text-[var(--text)] mt-0.5 cp-heading" data-testid="preview-budget">
+                ₹{fmt(campaignBudget)}
+              </p>
             </div>
-            <div>
-              <p className="text-xs text-zinc-500 uppercase font-bold">Approved Reward</p>
-              <p className="font-black text-green-600 text-lg mt-1" data-testid="preview-approved">₹{fmt(approvedReward)}</p>
+            <div className="p-3 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+              <p className="text-[11px] text-[var(--muted)]">Approved reward</p>
+              <p className="font-bold text-[17px] mt-0.5 cp-heading" style={{ color: "var(--success)" }} data-testid="preview-approved">
+                ₹{fmt(approvedReward)}
+              </p>
             </div>
-            <div>
-              <p className="text-xs text-zinc-500 uppercase font-bold">Rejected Reward</p>
-              <p className="font-black text-red-600 text-lg mt-1" data-testid="preview-rejected">₹{fmt(rejectedReward)}</p>
+            <div className="p-3 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+              <p className="text-[11px] text-[var(--muted)]">Rejected reward</p>
+              <p className="font-bold text-[17px] text-red-400 mt-0.5 cp-heading" data-testid="preview-rejected">
+                ₹{fmt(rejectedReward)}
+              </p>
             </div>
-            <div>
-              <p className="text-xs text-zinc-500 uppercase font-bold">Payout Ledger Total</p>
-              <p className="font-black text-[#BF00FF] text-lg mt-1" data-testid="preview-wallet-credit">₹{fmt(ledgerPayoutTotal)}</p>
+            <div className="p-3 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+              <p className="text-[11px] text-[var(--muted)]">Payout ledger total</p>
+              <p className="font-bold text-[17px] mt-0.5 cp-heading" style={{ color: "var(--accent)" }} data-testid="preview-wallet-credit">
+                ₹{fmt(ledgerPayoutTotal)}
+              </p>
             </div>
-            <div>
-              <p className="text-xs text-zinc-500 uppercase font-bold">Difference</p>
-              <p className={`font-black text-lg mt-1 ${hasDiscrepancy ? "text-red-600 animate-pulse" : "text-zinc-600"}`} data-testid="preview-difference">
+            <div className="p-3 rounded-[12px] border border-[var(--border)] bg-[var(--elevated)]">
+              <p className="text-[11px] text-[var(--muted)]">Difference</p>
+              <p
+                className={`font-bold text-[17px] mt-0.5 cp-heading ${
+                  hasDiscrepancy ? "text-red-400 animate-pulse" : "text-[var(--muted)]"
+                }`}
+                data-testid="preview-difference"
+              >
                 ₹{discrepancy.toFixed(2)}
               </p>
             </div>
           </div>
 
           {hasDiscrepancy && (
-            <div className="p-4 border-2 border-red-500 rounded-lg bg-red-50 text-red-700 flex items-center gap-3 mt-4" data-testid="discrepancy-error-banner">
-              <AlertTriangle size={20} className="text-red-500 flex-shrink-0" />
+            <div
+              className="p-4 rounded-[12px] border border-red-500/40 bg-red-500/10 text-red-400 flex items-start gap-3"
+              data-testid="discrepancy-error-banner"
+            >
+              <AlertTriangle size={18} className="shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold">Budget Allocation Discrepancy Detected</p>
-                <p className="text-xs mt-0.5">
+                <p className="font-semibold text-[13.5px]">Budget Allocation Discrepancy Detected</p>
+                <p className="text-[12px] mt-0.5 opacity-90">
                   The sum of Approved Reward (₹{fmt(approvedReward)}) and Rejected Reward (₹{fmt(rejectedReward)}) does not equal the Campaign Budget (₹{fmt(campaignBudget)}). Finalization is disabled to prevent accidental overpayment or underpayment.
                 </p>
               </div>
@@ -466,38 +592,53 @@ export default function CampaignSettlementDashboard() {
           handleRejectConfirm={handleRejectConfirm}
         />
 
-        {/* FINALIZE CONFIRMATION MODAL (preserved untouched in CampaignSettlementDashboard.jsx) */}
+        {/* FINALIZE CONFIRMATION MODAL */}
         {showConfirmModal && (
-          <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" data-testid="confirm-settlement-modal">
-            <div className="bg-white text-black w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border-4 border-black p-6 relative shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]">
-              <h2 className="font-display text-2xl font-black mb-1">Finalize Settlement</h2>
-              <p className="text-sm font-semibold text-zinc-700 mb-4">You are about to permanently settle this campaign.</p>
+          <div
+            className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            data-testid="confirm-settlement-modal"
+          >
+            <div
+              className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-[24px] p-6 relative"
+              style={{
+                background: "var(--card, #252525)",
+                color: "var(--text, #f5f5f5)",
+                border: "1px solid var(--border, #424242)",
+                boxShadow: "0 24px 64px rgba(0, 0, 0, 0.55)",
+              }}
+            >
+              <h2 className="text-[20px] font-bold mb-1 cp-heading">Finalize Settlement</h2>
+              <p className="text-[13.5px] text-[var(--muted)] mb-4">
+                You are about to permanently settle this campaign.
+              </p>
 
-              <div className="space-y-3 text-sm text-[#2D2D2D] mb-6">
-                <p className="font-bold">This action will:</p>
-                <ul className="list-disc list-inside space-y-1 pl-1 font-semibold">
+              <div className="space-y-3 text-[13.5px] text-[var(--text)] mb-6">
+                <p className="font-semibold">This action will:</p>
+                <ul className="list-disc list-inside space-y-1.5 pl-1 text-[var(--muted)]">
                   <li>Create immutable Payout Ledger rows (READY FOR PAYOUT)</li>
                   <li>Mark the campaign as COMPLETED</li>
                   <li>Lock further review changes</li>
                   <li>Generate the permanent settlement report</li>
                 </ul>
-                <p className="font-bold text-red-500 mt-4">This action cannot be undone.</p>
+                <p className="font-semibold text-red-400 pt-1">This action cannot be undone.</p>
               </div>
 
-              <div className="flex gap-3 justify-end">
+              <div className="flex gap-2.5 justify-end">
                 <button
+                  type="button"
                   onClick={() => setShowConfirmModal(false)}
-                  className="oc-btn oc-btn-ghost flex-1 text-black font-bold border-2 border-black"
+                  className="cp-btn-ghost flex-1"
                   data-testid="cancel-finalize-btn"
                 >
                   Cancel
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     setShowConfirmModal(false);
                     handleFinalize();
                   }}
-                  className="oc-btn oc-btn-primary flex-1 font-bold text-black border-2 border-black bg-[#BF00FF] hover:bg-[#a600e0]"
+                  className="cp-btn-primary flex-1 !text-[14px]"
                   data-testid="confirm-finalize-btn"
                 >
                   Finalize Settlement
